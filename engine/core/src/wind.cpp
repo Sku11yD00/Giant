@@ -156,8 +156,10 @@ Vec3 hang_offset(const WindState& wind, const DVec3& base, const Vec3& up, float
     const float bx = static_cast<float>(wrap(base.x, k_gust_tile));
     const float bz = static_cast<float>(wrap(base.z, k_gust_tile));
     const float phase = k_tau * (7.0f * bx + 13.0f * bz) / static_cast<float>(k_gust_tile);
-    const float lean = lean_of(sway, speed);
-    const float rock = lean * (0.3f + 0.6f * wind.gustiness);
+    // (Room is left to swing in: held at the most it leans, it hung still in the hardest storm.)
+    const float share = 0.3f + 0.6f * wind.gustiness;
+    const float lean = std::min(lean_of(sway, speed), k_max_sway_lean / (1.0f + 1.3f * share));
+    const float rock = lean * share;
     const float m = hang_rate(depth);
     const float t = wind.sway_clock;
     const float swing = std::sin(k_tau * m * t + phase) + 0.3f * std::sin(k_tau * 2.0f * m * t + 2.0f * phase);

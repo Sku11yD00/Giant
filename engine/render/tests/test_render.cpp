@@ -2811,6 +2811,163 @@ GIANT_TEST("render: d3d12 a soft shadow's slanting edge is a straight line, not 
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
 }
+GIANT_TEST("render: d3d12 a sharp shadow's edge close up is a straight line, the sun's and a lamp's; a wire's thin shadow stays") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+
+    // The camera 0.5 m over the ground looking down through a narrow lens: about 1.8 mm a pixel, the
+    // finest shadow texel (7.8 mm) over four of them. A plate 0.6 m up, turned, casts an edge through
+    // the middle, sharp at that height; its steps were teeth two pixels deep. Then the plate gone and
+    // a wire 6 mm thick in its place.
+    const DVec3 origin{-40'000.0, 120.0, 70'000.0};
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = origin;
+    instances[0].scale = {40.0f, 1.0f, 40.0f};
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.7f, 0.7f, 0.7f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame = measured_frame();
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.gi = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.view.position = origin + DVec3{0.0, 0.5, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.view.vertical_fov_degrees = 13.2f;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.6f, 0.8f, 0.0f});
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    const auto draw = [&] {
+        for (int i = 0; i < 24; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        GIANT_CHECK(renderer->last_stats().shadows && renderer->last_stats().shadow_waiting == 0);
+        return device->read_texture(target);
+    };
+    // How far the shadow's edge lies off the straight line through it, in pixels (rms).
+    const auto off_line = [&](const std::vector<u8>& image, const char* what, float degrees) {
+        GIANT_CHECK(image.size() == k_w * k_h * 4);
+        if (image.size() != k_w * k_h * 4) {
+            return 99.0;
+        }
+        const auto at = [&](u32 x, u32 y) { return double(image[(static_cast<usize>(y) * k_w + x) * 4]); };
+        std::vector<double> ys, xs;
+        for (u32 y = 2; y + 2 < k_h; ++y) {
+            const double left = at(1, y), right = at(k_w - 2, y);
+            const double half = 0.5 * (left + right);
+            for (u32 x = 1; std::abs(left - right) > 40.0 && x < k_w; ++x) {
+                if ((at(x - 1, y) < half) != (at(x, y) < half)) {
+                    ys.push_back(double(y));
+                    xs.push_back(double(x - 1) + (half - at(x - 1, y)) / (at(x, y) - at(x - 1, y)));
+                    break;
+                }
+            }
+        }
+        GIANT_CHECK(ys.size() >= 50);
+        if (ys.size() < 50) {
+            return 99.0;
+        }
+        double my = 0.0, mx = 0.0, syy = 0.0, sxy = 0.0, squares = 0.0;
+        for (usize i = 0; i < ys.size(); ++i) {
+            my += ys[i] / double(ys.size());
+            mx += xs[i] / double(ys.size());
+        }
+        for (usize i = 0; i < ys.size(); ++i) {
+            syy += (ys[i] - my) * (ys[i] - my);
+            sxy += (ys[i] - my) * (xs[i] - mx);
+        }
+        for (usize i = 0; i < ys.size(); ++i) {
+            const double off = xs[i] - (mx + sxy / syy * (ys[i] - my));
+            squares += off * off;
+        }
+        const double rms = std::sqrt(squares / double(ys.size()));
+        std::printf("%s, turned %.0f: %zu rows, slope %.3f, off the line %.2f pixels rms\n", what, double(degrees), ys.size(), sxy / syy, rms);
+        GIANT_CHECK(std::abs(std::abs(sxy / syy) - std::tan(double(degrees * k_pi / 180.0f))) < 0.04);
+        return rms;
+    };
+    // A wire's shadow: the darkest pixel a row against the lit ground, in the row where it shows least, percent.
+    const auto faintest = [&](const std::vector<u8>& image, const char* what) {
+        int faint = image.size() == k_w * k_h * 4 ? 0 : 100;
+        for (u32 y = 2; faint < 100 && y + 2 < k_h; ++y) {
+            int least = 255, most = 0;
+            for (u32 x = 0; x < k_w; ++x) {
+                least = std::min(least, int(image[(static_cast<usize>(y) * k_w + x) * 4]));
+                most = std::max(most, int(image[(static_cast<usize>(y) * k_w + x) * 4]));
+            }
+            faint = std::max(faint, least * 100 / std::max(most, 1));
+        }
+        std::printf("%s: %d %% of the lit ground's value where it is faintest\n", what, faint);
+        return faint;
+    };
+    const auto turned = [](float degrees) { return quat_from_axis_angle({0.0f, 1.0f, 0.0f}, degrees * k_pi / 180.0f); };
+    for (const float degrees : {5.0f, 8.0f, 17.0f}) {
+        // (The plate's edge towards -x, its middle over where the sun through the picture's middle meets it.)
+        instances[1].position = origin + DVec3{0.45 + 1.0 / std::cos(double(degrees * k_pi / 180.0f)), 0.6, 0.0};
+        instances[1].rotation = turned(degrees);
+        instances[1].scale = {2.0f, 0.004f, 2.0f};
+        // (The 3 x 3 filter alone: 0.35 to 0.76; laid along the edge 0.00 to 0.30, worked out over where the texels fall.)
+        GIANT_CHECK(off_line(draw(), "the sun's shadow", degrees) < 0.34);
+    }
+    instances[1].position = origin + DVec3{0.45, 0.6, 0.0};
+    instances[1].rotation = turned(17.0f);
+    instances[1].scale = {0.006f, 0.006f, 2.0f};
+    GIANT_CHECK(faintest(draw(), "a wire in the sun") < 75);
+    // The same by a lamp 2 m up, plate and wire half way: a texel of its tile is 16 mm there (31 in a
+    // far lamp's), nine pixels.
+    std::vector<LocalLight> lights(1);
+    lights[0].position = origin + DVec3{-0.3, 2.0, 0.1};
+    lights[0].range = 8.0f;
+    lights[0].color = {12.0f, 12.0f, 12.0f};
+    lights[0].shadow_id = 77;
+    frame.lights = lights;
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    for (const float degrees : {8.0f, 17.0f}) {
+        const double turn = double(degrees * k_pi / 180.0f);
+        instances[1].position = origin + DVec3{-0.15 + std::cos(turn), 1.0, 0.05 - std::sin(turn)};
+        instances[1].rotation = turned(degrees);
+        instances[1].scale = {2.0f, 0.004f, 2.0f};
+        // (Four taps alone: 0.5 to 2.2; laid along the edge 0.07 to 0.19, both worked out.)
+        GIANT_CHECK(off_line(draw(), "a lamp's shadow", degrees) < 0.8);
+    }
+    instances[1].position = origin + DVec3{-0.15, 1.0, 0.05};
+    instances[1].scale = {0.014f, 0.014f, 2.0f};
+    GIANT_CHECK(faintest(draw(), "a wire by a lamp") < 75);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 shadows move with the sun between the sun's steps, each as far as its caster, and do not jump at a step") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
@@ -3335,6 +3492,40 @@ GIANT_TEST("render: d3d12 global illumination bounces colour and shuts out the s
                     int{light_only[i + 2]});
         GIANT_CHECK(light_only[i + 1] > 60 && std::abs(int{light_only[i + 1]} - int{light_only[i + 2]}) <= 3);
         GIANT_CHECK(light_only[i] >= light_only[i + 1]);
+    }
+    // A pane of glass lying over the ground beside the wall, under snow: its film's light at half size
+    // (cs_bounce_glass) against each pixel's own, the same picture likewise.
+    frame.settings.debug_view = DebugView::lit;
+    frame.settings.clouds = false;
+    frame.sky.on = true;
+    frame.sky.snow_cover = 1.0f;
+    instances.push_back(instances[1]);
+    instances[2].position = origin + DVec3{-1.0, 1.0, 0.0};
+    instances[2].scale = {4.0f, 0.02f, 4.0f};
+    instances[2].material = 2;
+    materials.emplace_back();
+    materials[2].glass = true;
+    materials[2].roughness = 0.05f;
+    frame.instances = instances;
+    frame.materials = materials;
+    const auto film = draw(true);
+    GIANT_CHECK(renderer->last_stats().glass && renderer->last_stats().glass_film_pass);
+    frame.settings.half_size_bounce = false;
+    const auto film_own = draw(true);
+    GIANT_CHECK(renderer->last_stats().glass && !renderer->last_stats().glass_film_pass);
+    if (film.size() == k_w * k_h * 4 && film_own.size() == film.size()) {
+        int most = 0;
+        double total = 0.0;
+        for (usize i = 0; i < film.size(); ++i) {
+            if (i % 4 == 3) continue;
+            const int d = std::abs(int{film[i]} - int{film_own[i]});
+            most = std::max(most, d);
+            total += d;
+        }
+        const double mean = total / (static_cast<double>(k_w) * k_h * 3.0);
+        std::printf("snowed on glass at half size against each pixel's own: largest step %d, mean %.3f levels\n", most, mean);
+        GIANT_CHECK(most <= 8);
+        GIANT_CHECK(mean <= 0.5);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
@@ -6084,6 +6275,257 @@ GIANT_TEST("render: d3d12 on a road rain gathers in its tracks, sides and holes,
     std::printf("mud: wetted %.0f, muddy %.0f, unpainted %.0f, frozen %.0f, dry %.0f and %.0f\n", wetted, muddy, unpainted, firm, dry, dry_soil);
     GIANT_CHECK(muddy < wetted * 0.95);
     GIANT_CHECK(std::abs(unpainted - wetted) < 2.0 && std::abs(firm - wetted) < 2.0 && std::abs(dry_soil - dry) < 2.0);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 a picture of a road lies on it as a tile of the same road does, bumps too, and its lines stop where a road crosses") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 128;
+    constexpr float k_side = 8.0f, k_repeat = 16.0f; // half the road's width; metres a uv repeat
+    constexpr float k_long = 20.0f;                  // metres of road a picture covers along it (not a repeat)
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    geometry::TriangleMesh slab;
+    for (const float z : {-40.0f, 40.0f}) {
+        for (const float x : {-k_side, k_side}) {
+            geometry::Vertex v;
+            v.position = {x, 0.0f, z};
+            v.normal = {0.0f, 1.0f, 0.0f};
+            v.uv = {x / k_repeat, z / k_repeat};
+            slab.vertices.push_back(v);
+        }
+    }
+    slab.indices = {0, 2, 1, 1, 2, 3};
+    geometry::generate_tangents(slab);
+    const auto road_mesh = [&](bool left, bool right) {
+        geometry::ClusterMesh road = geometry::build_clusters(slab);
+        road.grow.assign(road.vertices.size(), geometry::pack_laid(k_side, left || right, left, right));
+        const MeshId id = renderer->add_mesh(road);
+        GIANT_CHECK(id != k_no_mesh);
+        return id;
+    };
+    const MeshId open = road_mesh(false, false), crossed = road_mesh(true, true), joined = road_mesh(false, true);
+    // The road as it should look `x` metres right of its middle and `z` along it: grey, a line in its middle and one
+    // each side, brown verges, and a blue mark along part of it. `lopsided`: and a green mark on its right alone.
+    const auto color = [](float x, float z, bool lopsided) {
+        const float off = std::abs(x);
+        if (lopsided && x > 1.5f && x < 3.0f && z > 10.0f && z < 13.0f) return Vec3{0.1f, 0.8f, 0.1f};
+        if (off < 0.4f || (off > 4.6f && off < 5.2f)) return Vec3{0.95f, 0.95f, 0.95f};
+        if (off > 5.7f) return Vec3{0.6f, 0.35f, 0.1f};
+        if (off > 1.5f && off < 3.0f && z > 3.0f && z < 6.0f) return Vec3{0.1f, 0.1f, 0.9f};
+        return Vec3{0.4f, 0.4f, 0.4f};
+    };
+    // Its bumps: how its surface leans right and along, the same on both sides but mirrored.
+    const auto lean = [](float x, float z) {
+        const float off = std::abs(x);
+        const float out = off > 1.0f && off < 4.0f ? 0.5f : 0.0f;
+        return Vec3{x < 0.0f ? -out : out, z > 7.0f && z < 12.0f ? 0.4f : 0.0f, 0.0f};
+    };
+    // (Every image has 8 texels a metre, so what is told apart is where things lie, not how fine an image is.)
+    struct Size {
+        u32 w, h;
+    };
+    constexpr u32 k_across = 128, k_along = 160;
+    const auto texture = [&](Size size, const auto& texel, rhi::Format format = rhi::Format::rgba8_unorm) {
+        const auto [w, h] = size;
+        std::vector<u8> texels(usize{w} * h * 4, 255);
+        for (u32 r = 0; r < h; ++r) {
+            for (u32 c = 0; c < w; ++c) {
+                const Vec3 v = texel((static_cast<float>(c) + 0.5f) / static_cast<float>(w), (static_cast<float>(r) + 0.5f) / static_cast<float>(h));
+                u8* t = &texels[(usize{r} * w + c) * 4];
+                t[0] = static_cast<u8>(v.x * 255.0f + 0.5f);
+                t[1] = static_cast<u8>(v.y * 255.0f + 0.5f);
+                t[2] = static_cast<u8>(v.z * 255.0f + 0.5f);
+            }
+        }
+        const TextureId id = renderer->add_texture(material_desc(w, h, format), texels);
+        GIANT_CHECK(id != k_no_texture);
+        return id;
+    };
+    const auto picture = [&](Size size, const auto& texel) { return texture(size, texel, rhi::Format::rgba8_srgb); }; // (colours)
+    // (A normal map's red leans right in its image and its green up it.)
+    const auto normal = [](float right, float up) { return Vec3{0.5f + 0.5f * right, 0.5f + 0.5f * up, 1.0f}; };
+    // As a tile: u from the road's middle on, round to its left.
+    const auto of_tile = [&](float u) { return u < 0.5f ? u * k_repeat : (u - 1.0f) * k_repeat; };
+    struct Maps {
+        TextureId color, bumps;
+        Material::RoadImage how;
+    };
+    const auto tile = [&](bool lopsided) {
+        return Maps{picture(Size{k_across, k_across}, [&](float u, float v) { return color(of_tile(u), v * k_repeat, lopsided); }),
+                    texture(Size{k_across, k_across}, [&](float u, float v) { const Vec3 l = lean(of_tile(u), v * k_repeat); return normal(l.x, -l.y); }), {}};
+    };
+    const Maps tiled = tile(false), tiled_lopsided = tile(true);
+    // Half of it, running left to right, its middle at the top; the same upside down; running up.
+    const float bare0 = 0.6f / k_side, bare1 = 4.4f / k_side;
+    const Maps half_turned{picture(Size{k_along, k_across / 2}, [&](float u, float v) { return color(v * k_side, u * k_long, false); }),
+                           texture(Size{k_along, k_across / 2}, [&](float u, float v) { const Vec3 l = lean(v * k_side, u * k_long); return normal(l.y, -l.x); }),
+                           {true, true, true, k_long, 0.0f, 1.0f, bare0, bare1}};
+    const Maps half_flipped{picture(Size{k_along, k_across / 2}, [&](float u, float v) { return color((1.0f - v) * k_side, u * k_long, false); }),
+                            texture(Size{k_along, k_across / 2}, [&](float u, float v) { const Vec3 l = lean((1.0f - v) * k_side, u * k_long); return normal(l.y, l.x); }),
+                            {true, true, true, k_long, 1.0f, 0.0f, 1.0f - bare1, 1.0f - bare0}};
+    const Maps half_up{picture(Size{k_across / 2, k_along}, [&](float u, float v) { return color(u * k_side, v * k_long, false); }),
+                       texture(Size{k_across / 2, k_along}, [&](float u, float v) { const Vec3 l = lean(u * k_side, v * k_long); return normal(l.x, -l.y); }),
+                       {true, true, false, k_long, 0.0f, 1.0f, bare0, bare1}};
+    // All of it, up and lying; and in the middle half of its image alone.
+    const auto whole_x = [&](float a) { return (a * 2.0f - 1.0f) * k_side; };
+    const float lane0 = 0.5f + 0.5f * bare0, lane1 = 0.5f + 0.5f * bare1;
+    const Maps whole_up{picture(Size{k_across, k_along}, [&](float u, float v) { return color(whole_x(u), v * k_long, true); }),
+                        texture(Size{k_across, k_along}, [&](float u, float v) { const Vec3 l = lean(whole_x(u), v * k_long); return normal(l.x, -l.y); }),
+                        {true, false, false, k_long, 0.0f, 1.0f, lane0, lane1}};
+    const Maps whole_turned{picture(Size{k_along, k_across}, [&](float u, float v) { return color(whole_x(v), u * k_long, true); }),
+                            texture(Size{k_along, k_across}, [&](float u, float v) { const Vec3 l = lean(whole_x(v), u * k_long); return normal(l.y, -l.x); }),
+                            {true, false, true, k_long, 0.0f, 1.0f, lane0, lane1}};
+    const Maps whole_inner{picture(Size{k_across * 2, k_along}, [&](float u, float v) { return color(whole_x(u * 2.0f - 0.5f), v * k_long, true); }),
+                           texture(Size{k_across * 2, k_along}, [&](float u, float v) { const Vec3 l = lean(whole_x(u * 2.0f - 0.5f), v * k_long); return normal(l.x, -l.y); }),
+                           {true, false, false, k_long, 0.25f, 0.75f, 0.25f + 0.5f * lane0, 0.25f + 0.5f * lane1}};
+    std::vector<Instance> instances(1);
+    instances[0].laid = true;
+    instances[0].always_mesh = true;
+    std::vector<Material> materials(1);
+    materials[0].roughness = 1.0f;
+    materials[0].road_repeat = k_repeat;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.tone_mapper = ToneMapper::linear;
+    // From straight above, up the picture along -z, its middle at z = 8: about 7.4 m to each side.
+    frame.view.position = {0.0, 16.0, 8.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+    frame.view.vertical_fov_degrees = 50.0f;
+    frame.instances = instances;
+    frame.materials = materials;
+    const Vec3 sun{0.6f, 0.7f, 0.35f};
+    frame.lighting.sun_direction = sun * (1.0f / length(sun)); // (from the right and along: bumps tell both ways)
+    frame.lighting.sun_light = {0.8f, 0.8f, 0.8f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.05f, 0.05f, 0.05f};
+    const auto draw = [&](const Maps& maps, bool colored, MeshId mesh) {
+        instances[0].mesh = mesh;
+        materials[0].base_color = colored ? Vec3{1.0f, 1.0f, 1.0f} : Vec3{0.5f, 0.5f, 0.5f};
+        materials[0].base_color_texture = colored ? maps.color : k_no_texture;
+        materials[0].normal_texture = colored ? k_no_texture : maps.bumps;
+        materials[0].road_image = maps.how;
+        for (int i = 0; i < 4; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        auto pixels = device->read_texture(target);
+        GIANT_CHECK(pixels.size() == usize{k_w} * k_h * 4);
+        pixels.resize(usize{k_w} * k_h * 4);
+        return pixels;
+    };
+    // The share of pixels that differ by more than an edge's softness does.
+    const auto apart = [&](const std::vector<u8>& a, const std::vector<u8>& b) {
+        usize n = 0;
+        for (usize i = 0; i < a.size(); i += 4) {
+            int most = 0;
+            for (usize c = 0; c < 3; ++c) most = std::max(most, std::abs(static_cast<int>(a[i + c]) - static_cast<int>(b[i + c])));
+            n += most > 24 ? 1 : 0;
+        }
+        return static_cast<double>(n) / static_cast<double>(a.size() / 4);
+    };
+    for (const bool colored : {true, false}) {
+        const std::vector<u8> as_tile = draw(tiled, colored, open), as_lopsided = draw(tiled_lopsided, colored, open);
+        std::vector<u8> mirrored = as_tile;
+        for (u32 y = 0; y < k_h; ++y) {
+            for (u32 x = 0; x < k_w; ++x) std::copy_n(&as_tile[(usize{y} * k_w + k_w - 1 - x) * 4], 4, &mirrored[(usize{y} * k_w + x) * 4]);
+        }
+        const double differs = colored ? apart(as_tile, as_lopsided) : apart(as_tile, mirrored);
+        const double a = apart(draw(half_turned, colored, open), as_tile), b = apart(draw(half_flipped, colored, open), as_tile),
+                     c = apart(draw(half_up, colored, open), as_tile), d = apart(draw(whole_up, colored, open), as_lopsided),
+                     e = apart(draw(whole_turned, colored, open), as_lopsided), g = apart(draw(whole_inner, colored, open), as_lopsided);
+        std::printf("a road's picture against its tile, %s: half lying %.3f, upside down %.3f, up %.3f; whole up %.3f, lying %.3f, inner %.3f "
+                    "(what a wrong side would be: %.3f)\n", colored ? "colour" : "bumps", a, b, c, d, e, g, differs);
+        GIANT_CHECK(differs > (colored ? 0.015 : 0.1)); // (the check sees a side swapped)
+        for (const double share : {a, b, c, d, e, g}) GIANT_CHECK(share < 0.012);
+    }
+    // Across a crossing its bumps too are the bare surface's, mirrored where it is folded: a tile
+    // of that road, for the half's bare part (0.6 m to 4.4 m from its middle).
+    {
+        const auto folded = [&](float x) {
+            float d = (std::abs(x) - 0.6f) / 3.8f, way = x < 0.0f ? -1.0f : 1.0f;
+            if (d < 0.0f) d = -d, way = -way;
+            if (d > 1.0f) d = 2.0f - d, way = -way;
+            return Vec3{0.6f + 3.8f * d, way, 0.0f};
+        };
+        const Maps as_crossed{picture(Size{k_across, k_across}, [&](float u, float v) { return color(folded(of_tile(u)).x, v * k_repeat, false); }),
+                              texture(Size{k_across, k_across}, [&](float u, float v) {
+                                  const Vec3 at = folded(of_tile(u)), l = lean(at.x, v * k_repeat);
+                                  return normal(l.x * at.y, -l.y);
+                              }),
+                              {}};
+        for (const bool colored : {true, false}) {
+            const std::vector<u8> as_tile = draw(as_crossed, colored, open);
+            const double a = apart(draw(half_turned, colored, crossed), as_tile), b = apart(draw(half_up, colored, crossed), as_tile),
+                         c = apart(draw(half_flipped, colored, crossed), as_tile);
+            std::printf("a picture's bare surface at a crossing against its tile, %s: %.3f %.3f %.3f\n", colored ? "colour" : "bumps", a, b, c);
+            for (const double share : {a, b, c}) GIANT_CHECK(share < 0.015);
+        }
+    }
+    // Where it lies on another road: no line, no verge, its bare surface's own marks kept.
+    // (Told by the brightest there is: its lines.)
+    int line = 0;
+    {
+        const std::vector<u8> seen = draw(tiled, true, open);
+        for (usize i = 0; i < seen.size(); i += 4) line = std::max(line, static_cast<int>(std::min(seen[i], seen[i + 2])));
+    }
+    const auto kinds = [&](const std::vector<u8>& p, u32 x0, u32 x1) {
+        std::array<double, 3> of{}; // white, brown, blue
+        for (u32 y = 0; y < k_h; ++y) {
+            for (u32 x = x0; x < x1; ++x) {
+                const u8* t = &p[(usize{y} * k_w + x) * 4];
+                const int r = t[0], b = t[2];
+                of[0] += std::min(b, r) * 100 > line * 85 ? 1 : 0;
+                of[1] += r * 100 > b * 135 ? 1 : 0;
+                of[2] += b * 100 > r * 135 ? 1 : 0;
+            }
+        }
+        for (double& v : of) v /= static_cast<double>((x1 - x0) * k_h);
+        return of;
+    };
+    for (const Maps* maps : {&half_turned, &half_flipped, &whole_up}) {
+        const auto before = draw(*maps, true, open), over = draw(*maps, true, crossed), beside = draw(*maps, true, joined);
+        const auto was = kinds(before, 0, k_w), is = kinds(over, 0, k_w);
+        // (A side road joining on the right: the left half and the middle's line as they were.)
+        const auto left_was = kinds(before, 0, k_w / 2 + 6), left_is = kinds(beside, 0, k_w / 2 + 6);
+        const auto right_is = kinds(beside, k_w / 2 + 24, k_w);
+        std::printf("crossing (white, brown, blue): %.3f %.3f %.3f -> %.3f %.3f %.3f; joined on the right: left %.3f %.3f -> %.3f %.3f, right %.3f %.3f\n", was[0],
+                    was[1], was[2], is[0], is[1], is[2], left_was[0], left_was[1], left_is[0], left_is[1], right_is[0], right_is[1]);
+        GIANT_CHECK(was[0] > 0.08 && was[1] > 0.1 && was[2] > 0.02);
+        GIANT_CHECK(is[0] < 0.002 && is[1] < 0.002 && is[2] >= was[2] * 0.95);
+        GIANT_CHECK(std::abs(left_is[0] - left_was[0]) < 0.004 && std::abs(left_is[1] - left_was[1]) < 0.004);
+        GIANT_CHECK(right_is[0] < 0.004 && right_is[1] < 0.004);
+        // (With no bare part known, the picture as it is.)
+        Maps bald = *maps;
+        bald.how.plain_from = bald.how.plain_to = 0.0f;
+        GIANT_CHECK(apart(draw(bald, true, crossed), before) < 0.002);
+    }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
@@ -16513,8 +16955,8 @@ GIANT_TEST("render: glass is drawn in a pass of its own after shading, only with
     frame.instances = instances;
     st = s.settle(frame);
     GIANT_CHECK(st.glass && timed("glass"));
-    // Its far walls (off by default): glass drawn once more for its last surfaces (more draws), and not with the setting off.
-    GIANT_CHECK(!st.glass_back_walls);
+    // Its far walls (on by default): glass drawn once more for its last surfaces (more draws), and not with the setting off.
+    GIANT_CHECK(st.glass_back_walls);
     frame.settings.glass_back_walls = true;
     st = s.settle(frame);
     GIANT_CHECK(st.glass_back_walls);
@@ -16523,6 +16965,20 @@ GIANT_TEST("render: glass is drawn in a pass of its own after shading, only with
     st = s.settle(frame);
     GIANT_CHECK(st.glass && !st.glass_back_walls && st.draws < two_layers);
     frame.settings.glass_back_walls = true;
+    // Frosted or snowed on, its film's light in a pass at half size; not on a mild day, nor with half_size_bounce off.
+    GIANT_CHECK(!st.glass_film_pass);
+    frame.sky.on = true;
+    st = s.settle(frame);
+    GIANT_CHECK(st.glass && !st.glass_film_pass);
+    frame.sky.frost = 1.0f;
+    st = s.settle(frame);
+    GIANT_CHECK(st.glass && st.half_size_bounce && st.glass_film_pass);
+    frame.settings.half_size_bounce = false;
+    st = s.settle(frame);
+    GIANT_CHECK(st.glass && !st.glass_film_pass);
+    frame.settings.half_size_bounce = true;
+    frame.sky.frost = 0.0f;
+    frame.sky.on = false;
     // The setting off, or a debug view: drawn solid, as before.
     frame.settings.glass = false;
     st = s.settle(frame);
