@@ -277,7 +277,7 @@ struct TextureLibrary::Done {
     std::string error;
     std::string warning;
     texture::Cooked cooked;
-    texture::ColorSummary summary; // base colour: measured on the worker
+    texture::ColorSummary summary; // base colour, or a normal map's slices: measured on the worker
     float roughness_mean = -1.0f;  // roughness and metal: its roughness's mean (under 0: not known)
     std::filesystem::path file; // the .gtex it is in (read from, or written to), if any
     bool from_cache = false;
@@ -1260,6 +1260,7 @@ void TextureLibrary::cook_into(const Key& key, u32 max_side, u32 preview_side, D
                     if (texture::cook(image, small, preview->cooked, why)) {
                         preview->ok = true;
                         if (key.slot == Slot::base_color) preview->summary = texture::summarize_color(preview->cooked);
+                        if (key.slot == Slot::normal) preview->summary = texture::summarize_normal(preview->cooked);
                         // (Close to the whole one's: a road is dulled from the first version on.)
                         if (key.slot == Slot::roughness_metal) preview->roughness_mean = texture::mean_roughness(preview->cooked);
                         const std::lock_guard lock(m_mutex);
@@ -1308,6 +1309,7 @@ void TextureLibrary::cook_into(const Key& key, u32 max_side, u32 preview_side, D
         }
     }
     if (done->ok && key.slot == Slot::base_color) done->summary = texture::summarize_color(done->cooked);
+    if (done->ok && key.slot == Slot::normal) done->summary = texture::summarize_normal(done->cooked);
     if (done->ok && key.slot == Slot::roughness_metal) done->roughness_mean = texture::mean_roughness(done->cooked);
     done->seconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - begin).count();
 }

@@ -69,6 +69,7 @@ struct HairPush;
 struct ResolvePush;
 struct ResolveExtras;
 struct SkyParams;
+struct SkyPush;
 }
 class GeometryStreamer; // src/streaming.h
 class VoxelScene;       // src/voxel_scene.h
@@ -550,8 +551,14 @@ struct Material {
     TextureId through_texture = k_no_texture;
     // The ground reaches this many metres (0 to 0.5) up what stands on it, where grime_ground would show: its own
     // look as soil against its foot, specks of earth and a film above (ground_heights.slang's seam_cover): no hard
-    // line where a mesh meets the ground.
+    // line where a mesh meets the ground. Where snow lies under an open sky, a drift banked against the foot
+    // instead, higher the deeper the snow (to three times as high, at most 0.75 m).
     float grime_seam = 0.0f;
+    // What years of weather leave on its outside walls (0 to 1 each; world::Grime::streaks, algae): dark runs of
+    // rainwater, strongest under the wall's top; green algae at its damp foot. Only where the cover map
+    // (RenderSettings::weather_cover) shows it stands outdoors: none under a roof, none without the map.
+    float grime_streaks = 0.0f;
+    float grime_algae = 0.0f;
     // Glass's own wear (0 to 1 each; world::Grime::smudges, prints, dust, spots), with glass alone:
     // greasy smears, fingerprints, a dry dust film heaviest on faces turned up, dried water spots;
     // laid in the instance's own space (copies of one thing differ by Instance::seed). Each hazes
@@ -1485,9 +1492,9 @@ struct RenderSettings {
     // A small glass thing's far wall shows through its near one (a cup, a bottle, a vase: under 0.6 m
     // in radius): glass is drawn a second time, the farthest surface in each pixel kept, and where
     // that is another face of the same thing its tint and its mirror's share dim what shows through,
-    // bent once more. Off (the default until the outline it leaves in a glass is gone): the nearest
-    // glass alone, a cup a single film.
-    bool glass_back_walls = false;
+    // its bend all but undone (a hollow thing's two walls lean against each other). Off (Medium and Low
+    // graphics): the nearest glass alone, a cup a single film.
+    bool glass_back_walls = true;
     // Ambient occlusion (lit views): creases, corners and contact darken
     // the ambient light and reflections, from this frame's depth (GTAO at
     // half resolution, a spatial denoise, no history), out to
@@ -1545,8 +1552,8 @@ struct RenderSettings {
     // lower blades go by how much leaf it holds there, times this (0 to 4;
     // 0: none).
     float grass_shade = 1.0f;
-    // Far grass (lit views, terrain ground: the editor gives plain ground one layer while dense
-    // grass grows): past where GPU foliage grows (the last third of a
+    // Far grass (lit views, terrain ground: the editor gives plain ground one layer of its
+    // plain look): past where GPU foliage grows (the last third of a
     // kind's reach, and on to the horizon) the ground takes each kind's colour from afar (its
     // material's, with its texture's cut-out average), by how much of the ground its leaf hides
     // there by its rules (more where the view grazes); this scales the leaf (0 to 1; 0: bare ground
@@ -1778,6 +1785,9 @@ struct RenderSettings {
     // fine waves from a real sea's slopes, sliding over still water and carried down running water, in place
     // of most of the few made-up waves. Off: those alone.
     bool water_ripples = true;
+    // The waves and the foam what moves in the water makes (FrameInput::water_wakes): rings round what falls
+    // in or bobs, the V behind what wades, swims or sails, over any water, the sea's too. Off: none drawn.
+    bool water_wakes = true;
     // The foam drawn through pictures of real foam (a sea's lace, a river's white water: built in,
     // engine/render/data) instead of the pattern worked out from scattered points, whose lace of cells read
     // as a honeycomb where foam lay thin and wide. Off: that pattern. (Both are made at start-up and written
@@ -2043,6 +2053,23 @@ struct WaterChopInput {
     std::array<float, k_water_chop_cascades> tiles{};
     u64 version = 0;
 };
+// What moves in the water: its waves (world::WakeField's squares, by whoever keeps one). `field`: a square of
+// k_water_wake_size samples a side that repeats over `sides` metres (world x and z from 0) and all its smaller
+// levels after it down to one sample, four half floats a sample: the rise a metre along x and z, foam (0 to 1),
+// the height. Drawn only within half a side of (centre_x, centre_z), fading out before it. The finer first: past
+// it the coarser alone, within it both added. `version` 0, a span of another size or a side not over 0: none.
+// A new version: copied to the GPU that frame (k_water_wake_bytes_a_frame).
+inline constexpr u32 k_water_wake_fields = 2;
+inline constexpr u32 k_water_wake_size = 256;
+inline constexpr u32 k_water_wake_samples = (4 * k_water_wake_size * k_water_wake_size - 1) / 3; // with the smaller levels
+inline constexpr u64 k_water_wake_bytes_a_frame = u64{k_water_wake_fields} * k_water_wake_samples * 4 * sizeof(u16);
+struct WaterWakesInput {
+    std::array<std::span<const u16>, k_water_wake_fields> field;
+    std::array<float, k_water_wake_fields> sides{};
+    double centre_x = 0.0;
+    double centre_z = 0.0;
+    u64 version = 0;
+};
 inline constexpr u32 k_water_sim_cells = 512; // a window's side at most (its grid wider or taller: not started)
 struct WaterSimInput {
     bool on = false;
@@ -2230,6 +2257,9 @@ struct FrameInput {
     // The ground's layers, for materials with `terrain` (the first
     // k_max_terrain_layers).
     std::span<const TerrainLayer> terrain_layers;
+    // Ground without layers (its materials not `terrain`): the look it has, its colour and roughness alone, for the
+    // soil it leaves at the foot of what stands on it. Not read with terrain_layers.
+    std::optional<TerrainLayer> plain_ground;
     std::span<const Decal> decals;
     std::span<const Decal> decals_over; // more, drawn over those (what comes and goes: the scene's need no copy)
     // Dust in the air, nearest first (lit views; past k_max_dust_puffs left out).
@@ -2311,6 +2341,8 @@ struct FrameInput {
     // The seas' chop (see WaterChopInput).
     WaterChopInput water_chop;
     WaterRipplesInput water_ripples;
+    // What moves in the water (see WaterWakesInput).
+    WaterWakesInput water_wakes;
     // Small foliage the GPU grows (the first k_max_foliage_kinds), and the
     // crush clock's tick now (1 to k_foliage_crush_ticks; 0: nothing bent).
     std::span<const FoliageKind> foliage;
@@ -2430,6 +2462,7 @@ struct RenderStats {
     bool air_light = false;          // the light in the air (light shafts, lamps in fog) worked out
     bool ambient_occlusion = false;  // GTAO on
     bool half_size_bounce = false;   // bounce light worked out at half size (RenderSettings::half_size_bounce)
+    bool glass_film_pass = false;    // and frosted or snowed on glass's film likewise, in a pass before its own
     bool sun_pass = false;           // sun shadows looked up, in their own pass before shading (lit views with shadows, or with open_pass)
     bool open_pass = false;          // that pass also found how open to the sky each surface stands (rain, snow or blown sand lies, something may shelter)
     bool edge_pass = false;          // with multisampling: edge pixels' other surfaces listed and shaded in their own pass, one to a GPU lane ("edge surfaces" in the timings), and mixed in by shading
@@ -2467,6 +2500,7 @@ struct RenderStats {
     bool water_bed = false;     // the sea read the ground's heights this frame (its shoaling, its breakers)
     bool water_chop = false;    // the seas were drawn with the chop's fields this frame
     bool water_ripples = false; // the water was drawn with the ripples' fields this frame
+    bool water_wakes = false;   // and with the waves of what moves in it
     bool water_sea_ice = false; // and its seas with ice on them (Sky::sea_ice, its pattern in)
     bool water_lips = false;    // the seas' breakers' lips' drawing was made (water_breakers, with the bed read; not from under water)
     u32 weather_cover_bodies = 0; // big bodies' capsules sheltering in it (k_cover_body_radius)
@@ -3252,6 +3286,7 @@ private:
     void step_water_sim(rhi::CommandList& cmd, const FrameInput& frame);
     void water_chop(const FrameInput& frame, gpu::WaterChop& out);
     void water_ripples(const FrameInput& frame, gpu::WaterChop& out);
+    void water_wakes(const FrameInput& frame, gpu::WaterChop& out);
     void water_foam_pattern(const FrameInput& frame, gpu::WaterChop& out);
     void water_sea_ice(const FrameInput& frame, gpu::WaterChop& out);
     bool write_chop_levels(rhi::TextureHandle t, std::span<const float> from);
@@ -3431,6 +3466,8 @@ private:
     // Bounce light in a pass of its own (RenderSettings::half_size_bounce; resolve.slang's
     // cs_bounce): each pixel's light and its trust (rgba16_float), the frame's size.
     rhi::PipelineHandle m_bounce_pass;
+    rhi::PipelineHandle m_bounce_glass_pass; // (glass's film under frost or snow: draw_glass)
+    bool m_glass_film_pass = false;          // this frame's glass takes it (ResolveExtras::bounce_on, bit 2)
     rhi::TextureHandle m_bounce_light;
     bool m_bounce_ready = false;
     // The sun's shadows in a pass of their own (resolve.slang's cs_sun).
@@ -3532,6 +3569,7 @@ private:
     rhi::PipelineHandle m_post;
     rhi::TextureHandle m_smaa_area;   // SMAA's precomputed tables
     rhi::TextureHandle m_smaa_search;
+    rhi::TextureHandle m_frost_map; // frost's feathers on glass (src/frost_map.h): r8_unorm with its levels, made once
     // Targets, sized to the frame.
     rhi::TextureHandle m_depth;
     rhi::TextureHandle m_vis; // visibility buffer (rg32_uint)
@@ -3684,6 +3722,7 @@ private:
     // The ground's heights this frame, for the sea's bed (draw_water) and grime near the ground (shading).
     // take_ground_heights: moves their store on, where the foliage pass has not this frame.
     void take_ground_heights(rhi::CommandList& cmd);
+    bool wear_pictures(); // m_wear there to be read (made the first time)
     gpu::WaterBed ground_heights_of(const View& view) const;
     u32 m_bed_table = 0, m_bed_table_offset = 0, m_bed_mask = 0;
     rhi::BufferHandle m_bed_pool;
@@ -3702,6 +3741,9 @@ private:
     std::array<float, k_water_chop_cascades> m_chop_tiles{};
     rhi::TextureHandle m_ripples[k_water_ripple_fields]; // WaterRipplesInput's, once written
     bool m_ripples_in = false;
+    rhi::TextureHandle m_wakes[3][k_water_wake_fields]; // WaterWakesInput's: three of each, written in turn (as the chop's)
+    u32 m_wakes_live = 0;
+    u64 m_wakes_version = 0; // the fields in [m_wakes_live] (0: none)
     rhi::TextureHandle m_foam_pattern; // the foam's lace and bubbles (made and written the first frame water is drawn)
     bool m_foam_pattern_in = false;
     rhi::TextureHandle m_foam_pictures; // the same from pictures of foam (RenderSettings::water_foam_pictures), written with it
@@ -3812,6 +3854,7 @@ private:
     rhi::TextureHandle m_sky_ambient;  // rgba16_float, 9 by 1: the sky's light from all round (spherical harmonics)
     rhi::TextureHandle m_cloud_map;    // rgba8_unorm, the clouds' pattern (made once)
     rhi::TextureHandle m_high_cloud_map; // rgba8_unorm, where the high clouds are of which kind (made once, in rows)
+    rhi::TextureHandle m_wear[3]; // bc4, with mips: what grime lays on walls: snow, streaks, algae (built in: assets/wear_*.bc4)
     rhi::TextureHandle m_high_cloud_kinds[3]; // bc4, with mips: ice seen from below, wispy, streaky and round (built in: assets/cirrus_*.bc4)
     rhi::TextureHandle m_cloud_noise;  // rgba8_unorm, the clouds' billows: a 3D noise's slices (made with the pattern)
     // The cloud stir map, two kept in turn (each frame's made from the last):
@@ -3855,6 +3898,10 @@ private:
         bool drawn = false;
     };
     CoverSquare m_cover_square[2];
+    void place_cover(const DVec3& cam, CoverSquare (&now)[2], bool (&draw)[2]) const;
+    void hold_cover(gpu::SkyParams& p, const DVec3& cam, const CoverSquare (&now)[2], const bool (&draw)[2]);
+    void draw_cover(rhi::CommandList& cmd, const gpu::SkyPush& to, const bool (&draw)[2], bool bodies);
+    bool draw_cover_alone(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame, rhi::TransientMemory& params);
     bool m_cover_next = false;   // the square whose turn it is (true: the near one)
     bool m_cover_bodied = false; // big bodies were in the last ones drawn
     rhi::TextureHandle m_cover_falling; // the same with big bodies in it (what falls stops at a giant overhead too)

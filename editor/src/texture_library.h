@@ -112,6 +112,7 @@ public:
         bool previewed = false;  // ready, but only the small first version cooked while the whole one cooks
         // Ready base colour textures: their average colours and alpha
         // coverage by cutoff, for the voxel world (default: white, solid).
+        // Ready normal maps: how their slices lean (texture::summarize_normal).
         texture::ColorSummary summary;
         // Ready roughness and metal textures: the plain mean of their roughness (under 0: not
         // known), for a road that dulls an image that reads as wet (world::road_dry_shift).

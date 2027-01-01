@@ -108,13 +108,29 @@ constexpr char k_cut_name = '\x1f'; // between a kit's name and which of its oth
 
 u32 default_kit_cuts(usize pieces) { return static_cast<u32>(std::clamp<usize>(1000 / std::max<usize>(pieces, 1), 2, 4)); }
 
-const Kit& cut_for(const Kit& kit, u64 id) {
-    if (kit.other_cuts.empty()) return kit;
-    u64 h = id * 0x9E3779B97F4A7C15ull; // (ids side by side, any of them)
+namespace {
+u64 scattered(u64 id) {
+    u64 h = id * 0x9E3779B97F4A7C15ull;
     h ^= h >> 32;
     h *= 0xD6E8FEB86659FD93ull;
     h ^= h >> 32;
-    const usize n = static_cast<usize>(h % (kit.other_cuts.size() + 1));
+    return h;
+}
+} // namespace
+
+const Kit& cut_for(const Kit& kit, u64 id) {
+    if (kit.other_cuts.empty()) return kit;
+    const u64 ways = kit.other_cuts.size() + 1;
+    u64 n = 0;
+    if (kit.pieces.empty() || kit.pieces.front().whole) {
+        n = scattered(id) % ways; // (any of them: what games have saved of such kits goes by it)
+    } else {
+        // Walls placed one after another stand side by side: each run of `ways` ids goes through all of them, from
+        // any one, up or down, so no more than two in a row are alike.
+        const u64 h = scattered(id / ways);
+        const u64 along = id % ways;
+        n = (h % ways + ((h >> 32) % 2 == 0 ? along : ways - along)) % ways;
+    }
     return n == 0 ? kit : kit.other_cuts[n - 1];
 }
 
@@ -354,18 +370,20 @@ GrimeValues grime_of(const Material& m) {
     float ground = 0.0f;
     float up = 0.6f;
     float seam = 0.0f;
+    float streaks = 0.0f;
+    float algae = 0.0f;
     switch (m.surface) {
     case Surface::standard: tone = 0.1f; noise = 0.2f; size = 3.0f; ground = 0.3f; up = 0.6f; seam = 0.18f; break;
     case Surface::flesh: tone = 0.0f; noise = 0.0f; break;
-    case Surface::wood: tone = 0.14f; noise = 0.15f; size = 1.5f; ground = 0.4f; up = 0.6f; seam = 0.18f; break;
+    case Surface::wood: tone = 0.14f; noise = 0.15f; size = 1.5f; ground = 0.4f; up = 0.6f; seam = 0.18f; streaks = 0.2f; algae = 0.3f; break;
     case Surface::glass: tone = 0.0f; noise = 0.0f; break;
     case Surface::dirt: tone = 0.22f; noise = 0.3f; size = 4.0f; seam = 0.25f; break;
     case Surface::foliage: tone = 0.16f; noise = 0.1f; size = 2.0f; break;
-    case Surface::brick: tone = 0.03f; noise = 0.25f; size = 3.0f; ground = 0.5f; up = 0.8f; seam = 0.22f; break;
-    case Surface::concrete: tone = 0.03f; noise = 0.25f; size = 4.0f; ground = 0.5f; up = 0.8f; seam = 0.22f; break;
-    case Surface::metal: tone = 0.08f; noise = 0.2f; size = 2.0f; ground = 0.25f; up = 0.4f; seam = 0.12f; break;
-    case Surface::stone: tone = 0.1f; noise = 0.3f; size = 4.0f; ground = 0.5f; up = 0.8f; seam = 0.22f; break;
-    case Surface::plaster: tone = 0.02f; noise = 0.2f; size = 4.0f; ground = 0.4f; up = 0.8f; seam = 0.22f; break;
+    case Surface::brick: tone = 0.03f; noise = 0.25f; size = 3.0f; ground = 0.5f; up = 0.8f; seam = 0.22f; streaks = 0.35f; algae = 0.35f; break;
+    case Surface::concrete: tone = 0.03f; noise = 0.25f; size = 4.0f; ground = 0.5f; up = 0.8f; seam = 0.22f; streaks = 0.5f; algae = 0.35f; break;
+    case Surface::metal: tone = 0.08f; noise = 0.2f; size = 2.0f; ground = 0.25f; up = 0.4f; seam = 0.12f; streaks = 0.3f; break;
+    case Surface::stone: tone = 0.1f; noise = 0.3f; size = 4.0f; ground = 0.5f; up = 0.8f; seam = 0.22f; streaks = 0.35f; algae = 0.5f; break;
+    case Surface::plaster: tone = 0.02f; noise = 0.2f; size = 4.0f; ground = 0.4f; up = 0.8f; seam = 0.22f; streaks = 0.5f; algae = 0.3f; break;
     case Surface::drywall: tone = 0.02f; noise = 0.08f; size = 3.0f; break;
     }
     g.copy_tone = given(m.grime.copy_tone, tone, 0.0f, 1.0f);
@@ -373,6 +391,8 @@ GrimeValues grime_of(const Material& m) {
     g.ground = given(m.grime.ground, ground, 0.0f, 1.0f);
     g.ground_height = given(m.grime.ground_height, up, k_grime_ground_height_min, k_grime_ground_height_max);
     g.seam = given(m.grime.seam, seam, 0.0f, k_grime_seam_max);
+    g.streaks = given(m.grime.streaks, streaks, 0.0f, 1.0f);
+    g.algae = given(m.grime.algae, algae, 0.0f, 1.0f);
     g.noise_size = given(m.grime.noise_size, size, k_grime_noise_size_min, k_grime_noise_size_max);
     return g;
 }
@@ -1232,6 +1252,8 @@ void write_wind(Json& material, const Material& m) {
         if (m.grime.ground) grime["ground"] = *m.grime.ground;
         if (m.grime.ground_height) grime["ground_height"] = *m.grime.ground_height;
         if (m.grime.seam) grime["seam"] = *m.grime.seam;
+        if (m.grime.streaks) grime["streaks"] = *m.grime.streaks;
+        if (m.grime.algae) grime["algae"] = *m.grime.algae;
         if (m.grime.smudges) grime["smudges"] = *m.grime.smudges;
         if (m.grime.prints) grime["prints"] = *m.grime.prints;
         if (m.grime.dust) grime["dust"] = *m.grime.dust;
@@ -2402,6 +2424,7 @@ Json scatter_json(std::span<const ScatterLayer> layers) {
                                 {"height", i.tree->height},
                                 {"strength", i.tree->strength}};
                 if (i.tree->snap != k_default_tree_snap) item["tree"]["snap"] = i.tree->snap;
+                if (i.tree->breaks != k_default_tree_breaks) item["tree"]["breaks"] = i.tree->breaks;
             }
             items.push_back(std::move(item));
         }
@@ -2744,6 +2767,10 @@ Json damage_json(CellDamage damage) {
             if (t.cut > 0.0f) tree["cut"] = t.cut;
             if (t.logged) tree["logged"] = true;
             if (t.snapped) tree["snapped"] = true;
+            if (t.broken > 0.0f) {
+                Json butt = {{"broken", t.broken}};
+                tree["butt"] = transform_json(butt, t.butt_position, t.butt_rotation, t.scale);
+            }
             trees.push_back(transform_json(tree, t.position, t.rotation, t.scale));
         }
         out["trees"] = std::move(trees);
@@ -4458,6 +4485,8 @@ void read_grime(Reader& r, const std::string& path, Grime& out, std::string& err
         optional("noise_size", out.noise_size, k_grime_noise_size_min, k_grime_noise_size_max);
         optional("ground", out.ground, 0, 1);
         optional("seam", out.seam, 0, k_grime_seam_max);
+        optional("streaks", out.streaks, 0, 1);
+        optional("algae", out.algae, 0, 1);
         optional("ground_height", out.ground_height, k_grime_ground_height_min, k_grime_ground_height_max);
         optional("smudges", out.smudges, 0, 1);
         optional("prints", out.prints, 0, 1);
@@ -5704,6 +5733,13 @@ void read_damage(Reader& r, const std::string& path, CellCoord cell, CellDamage&
             if (tr.get("cut", false) != nullptr) tr.number("cut", t.cut, 0, 1e8);
             if (tr.get("logged", false) != nullptr) tr.boolean("logged", t.logged);
             if (tr.get("snapped", false) != nullptr) tr.boolean("snapped", t.snapped);
+            if (const Json* butt = tr.get("butt", false); butt != nullptr && tr.ok()) {
+                Reader br(*butt, path + "trees[" + std::to_string(i) + "].butt", error);
+                Vec3 scale{1.0f, 1.0f, 1.0f}; // (the tree's own)
+                if (br.get("broken", true) != nullptr) br.number("broken", t.broken, 0, 1e8);
+                read_transform(br, t.butt_position, t.butt_rotation, scale);
+                br.finish();
+            }
             read_transform(tr, t.position, t.rotation, t.scale);
             if (tr.ok() && !(cell_of({t.x, 0.0, t.z}) == cell)) tr.fail("x", where);
             tr.finish();
@@ -6397,6 +6433,7 @@ void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer&
                 tree_reader.number("height", tree.height, 0.1, 1000);
                 tree_reader.number("strength", tree.strength, 0, 1e9);
                 if (tree_reader.get("snap", false) != nullptr) tree_reader.number("snap", tree.snap, 0, k_max_tree_snap);
+                if (tree_reader.get("breaks", false) != nullptr) tree_reader.number("breaks", tree.breaks, 0, k_max_tree_snap);
                 tree_reader.finish();
                 item.tree = tree;
             }
