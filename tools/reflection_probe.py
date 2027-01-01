@@ -97,7 +97,9 @@ def main() -> int:
                     now = state
                     if state == "rain":
                         tool("set_weather", {"preset": "rain", "changes": 0, "wetness": 1})
-                    elif state == "low sun": # (behind the head, about half an hour before it sets)
+                    elif state == "low sun": # (the lamps out, behind the head, about half an hour before it sets)
+                        for lamp in lamps:
+                            tool("set_entity", {"id": lamp, "lamp": {"on": False}})
                         tool("set_time", {"on": False})
                         tool("set_lighting", {"sun_elevation_degrees": 8.0, "sun_azimuth_degrees": 0.0})
                     elif state == "overcast":
@@ -128,7 +130,7 @@ def main() -> int:
                     tool("set_render_settings", {"quick_reflections": quick, "auto_exposure": False})
                     editor.hover(30)
                     tool("capture_screenshot", {"max_width": 3840, "file_name": f"reflect_{name}_{'quick' if quick else 'whole'}"})
-                tool("set_render_settings", {"auto_exposure": True})
+                tool("set_render_settings", {"quick_reflections": True, "auto_exposure": True})
                 if name in ("day_face", "room_face"):
                     # Slowly round the head: where the trace fades out must not be a line that crosses the cheek.
                     for step in range(5):

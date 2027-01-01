@@ -1493,8 +1493,8 @@ struct RenderSettings {
     // voxel-sized squares of light in rough reflections.
     bool smooth_reflections = true;
     // A rough surface's voxel reflection (from roughness 0.32, whole from 0.5) ends once its cone is
-    // mostly filled (0.7), the rest taken as more of the same, and blends four voxels a sample for
-    // eight: the same blurred light for a good deal less work. Off: traced until nothing is left
+    // mostly filled (0.7), the rest taken as more of the same, and from 0.42 blends four voxels a
+    // sample for eight (with smooth_reflections; the nearest voxel alone is traced on): the same blurred light for a good deal less work. Off: traced until nothing is left
     // to see, to compare with.
     bool quick_reflections = true;
     // Reflections on glossy surfaces (lit views): a cone through the lit
