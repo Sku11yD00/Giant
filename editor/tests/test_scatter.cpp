@@ -24,6 +24,7 @@
 #include <limits>
 #include <map>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 
 using namespace giant;
@@ -820,6 +821,51 @@ GIANT_TEST("scatter trees: trunks stand near the camera, an impact fells one, dr
     GIANT_CHECK(physics.fallen_trees().empty() && physics.forest().bodies() == 0);
     GIANT_CHECK(physics.world().size() == 0); // cleared whole: the old scene's ground and trunks gone
     physics.set_simulating(false);
+}
+
+GIANT_TEST("scatter trees: a wood going down over many frames is drawn going down in every cell, each in its turn") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    if (renderer == nullptr) return;
+    MeshLibrary meshes(renderer.get());
+    world::Scene scene;
+    flat(scene.terrain, 0, 0, 3, 2, 2.0f); // twelve cells
+    world::ScatterLayer l = stones(4.0f);
+    l.items[0].tree = world::ScatterTree{};
+    scene.scatter.push_back(l);
+    ScatterPlacer p;
+    place(p, scene);
+    SceneFrame frame;
+    frame.fallen_rebuilds_per_frame = 3;
+    scene_frame(scene, *renderer, meshes, frame, nullptr, nullptr, &p);
+    // One more tree of every cell down each frame, drawn at a height of its own.
+    const std::vector<CellCoord> cells = p.cells();
+    GIANT_CHECK(cells.size() == 12);
+    sim::FallenTrees fallen;
+    constexpr double k_lies = 500.0;
+    int most_behind = 0;
+    for (int k = 0; k < 30; ++k) {
+        for (const CellCoord c : cells) {
+            const ScatterPlacer::Cell* placed = p.find(c);
+            GIANT_CHECK(placed->points.size() > 30);
+            sim::FallenCell& f = fallen[c];
+            f.serial = placed->serial;
+            sim::FallenTree& t = f.trees.emplace_back();
+            t.point = static_cast<u32>(k);
+            t.at = placed->points[static_cast<usize>(k)].transform;
+            t.at.position.y = k_lies;
+        }
+        scene_frame(scene, *renderer, meshes, frame, nullptr, nullptr, &p, nullptr, {}, nullptr, &fallen, cells);
+        GIANT_CHECK(frame.cells_rebuilt <= 3);
+        std::unordered_map<CellCoord, int, world::CellCoordHash> drawn;
+        for (const render::Instance& i : frame.instances) {
+            if (i.mesh != render::k_no_mesh && i.position.y == k_lies) ++drawn[world::cell_of(i.position)];
+        }
+        for (const CellCoord c : cells) most_behind = std::max(most_behind, k + 1 - drawn[c]);
+    }
+    GIANT_CHECK(most_behind <= 5); // twelve cells, three a frame: none more than about four frames late
 }
 
 GIANT_TEST("scatter trees: the commands report them, cells come a share a frame, a kit tree falls whole") {

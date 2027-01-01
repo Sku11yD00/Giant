@@ -150,7 +150,8 @@ struct SceneFrame {
     }
     // Cells rebuilt whole a frame for fallen trees coming or going (the rest
     // wait for the next frames; moving ones are made again in place).
-    u32 fallen_rebuilds_per_frame = 8;
+    u32 fallen_rebuilds_per_frame = 8; // (those that waited the longest first)
+    u32 fallen_turns = 0;              // cells with Cell::fallen_turn
     // Changed cells rebuilt a frame: once this many instances are rebuilt, the rest wait for the
     // next frames (a hundred towers placed at once come in over a few frames, not in one long
     // one), a cell waiting more than k_cell_most_waits frames rebuilt whatever comes. Starting
@@ -329,6 +330,8 @@ struct SceneFrame {
         // Only its fallen trees moved (the same ones): the instances drawing
         // them, from fallen_first (after every other), are made again in place.
         bool fallen_dirty = false;
+        u32 fallen_waits = 0;     // frames it waited for its turn among fallen_rebuilds_per_frame
+        bool fallen_turn = false; // has it the next frame: waited the longest
         u32 fallen_first = 0;
         u32 fallen_decals = 0;          // its decals before the fallen trees'
         u32 fallen_end = 0;             // past its last fallen tree's instance: broken roadside props come after
