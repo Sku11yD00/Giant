@@ -270,9 +270,11 @@ an offline cooker can use it without a device.
   the GPU (indirect arguments). Chosen clusters are tested against the view
   and the depth too, and appended to the visible list. The queues hold four
   items an instance at least (2^19 to 2^23 items, 8 bytes each) and the
-  visible list 2^20 clusters; when the counters read back say either
-  overflowed (geometry not drawn that frame) it is made twice as large for
-  the next (up to 2^23 and 2^22).
+  visible list starts at 2^21 clusters (to 2^22). Each grows once three
+  quarters of it are used, and at once to what was asked
+  (`culling_list_room`). The count comes back some frames late: a bare
+  view turned to more than a list holds misses what is over for those
+  frames, and past the most always (`RenderStats::overflow`).
 - **Two-pass occlusion.** Pass 0 tests against a depth pyramid (HZB, the
   farthest depth per texel, `shaders/hzb.slang`) built from the last frame,
   reprojected with the camera's movement. What it hides is kept aside and
@@ -16829,7 +16831,7 @@ reflections are as sharp moving as standing still.
   visibility buffer of its own (one sample a pixel,
   `planar_reflection_scale` of the frame's size times the supersampling,
   20 bytes a pixel: 41 MB at 1080p, 74 MB at 1440p and 166 MB at 4K at the
-  default 1, and about 18 MB of culling lists; made at the first lit frame
+  default 1, and about 27 MB of culling lists or more; made at the first lit frame
   with the setting on, not when the first mirror comes into view: rule 9)
   and shaded by `ps_mirror` with the frame's own extras less what goes by
   the frame's pixels; both passes are scissored to the reflector's box on
@@ -16864,7 +16866,7 @@ foliage too, as grown for the frame's own frustum), the sun and
   `RenderStats::planar_reflection` (`last_frame.planar_reflection`) says
   one was drawn, `planar_reflector` which. Known limits: one reflector a frame (a second mirror in
   view falls back on the two above); its culling lists do not grow when
-  they overflow, as the frame's do (1M clusters: what overflows is not
+  they overflow, as the frame's do (2M clusters: what overflows is not
   in the image); nothing hides the reflector or
   anything in its view from the culling (a mirror behind a wall is still
   drawn; the far limit alone bounds it); the image's depth is as fine as
