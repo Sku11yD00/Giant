@@ -13652,7 +13652,12 @@ none after 40 s, and wet the fixed ground they stand on: a walker's
 trail of prints that thins out, a patch that spreads under what stands.
 The marks (128 kept, dry in a minute) are wet decals that are a patch
 (`Decal::patch`: a splat's outline on what faces up, not all of the
-box; `Decal::foot`: a sole's, left or right). The player's lie where
+box; `Decal::foot`: a sole's, left or right, through the picture of a
+real print, `render/wet_soles.h`: a shoe's, a boot's or a bare foot's,
+`WaterDrips::sole`. Its texels say how late each dries, so a print dries
+from its rims and thin places in, one drier from the start (a later
+step's) is broken already, and no two are alike, `decals.slang`'s
+`sole_wet`). The player's lie where
 their feet come down (`FootprintTrail::on_player_step`, as the pressed
 ones do), everyone else's, and the player's past the footprints' reach
 or with footprints off, each 0.7 m they walk. `set_wet_things` turns them off and sets how long things take to

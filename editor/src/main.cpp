@@ -148,6 +148,7 @@
 #include "giant/platform/process.h"
 #include "giant/platform/window.h"
 #include "giant/render/renderer.h"
+#include "giant/render/wet_soles.h"
 #include "giant/rhi/rhi.h"
 #include "giant/world/weather.h"
 #include "giant/script/script_host.h"
@@ -888,6 +889,11 @@ int run(const Options& options) {
     footprints.on_player_step = [&physics](const DVec3& at, const Vec3& way, double length, bool left) { // (wet, its print is wet)
         physics.drips().step(at, way, length, left);
     };
+    for (u32 k = 0; k < render::k_wet_soles; ++k) { // (at load: nothing made mid-game)
+        rhi::TextureDesc print;
+        const std::vector<u8> bytes = render::wet_sole_picture(static_cast<render::WetSole>(k), print);
+        if (!bytes.empty()) physics.drips().pictures[k] = renderer->add_texture(print, bytes);
+    }
     editor::WaterWake water_wake; // water stirred up where the ground is struck
     editor::WaterWake::Worn worn_ground; // (ground that slid, on its way to the terrain: its room kept)
     std::vector<render::WaterLook> looks_now; // the frame's looks with the moving water's own

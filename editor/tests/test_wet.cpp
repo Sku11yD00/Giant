@@ -303,6 +303,10 @@ GIANT_TEST("wet: get_physics reports what is wet; stopping or another scene forg
     r = run_command("get_physics");
     GIANT_CHECK(r.ok && r.value["wet"]["dripping"] == 1 && r.value["wet"]["drops"] == 1);
     GIANT_CHECK(run_command("step_physics", {{"seconds", 10}}).ok && std::fabs(physics.wet().things().begin()->second.amount - 0.45f) < 0.03f);
+    r = run_command("set_wet_things", {{"footprints", "bare"}});
+    GIANT_CHECK(r.ok && r.value["footprints"] == "bare" && physics.drips().sole == render::WetSole::bare);
+    GIANT_CHECK(!run_command("set_wet_things", {{"footprints", "hoof"}}).ok && physics.drips().sole == render::WetSole::bare);
+    GIANT_CHECK(run_command("set_wet_things", {{"footprints", "shoe"}}).ok && physics.drips().sole == render::WetSole::shoe);
     r = run_command("set_wet_things", {{"drips", false}});
     GIANT_CHECK(r.ok && r.value["drips"] == false && r.value["dripping"] == 0);
     GIANT_CHECK(run_command("set_wet_things", {{"drips", true}, {"dry_seconds", 90.0}}).ok);

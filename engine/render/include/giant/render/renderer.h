@@ -808,7 +808,9 @@ struct Decal {
     // outline as a splat (seeded), fading over `softness` from its rim; not all of the box.
     bool patch = false;
     // A patch shaped as a foot's sole, its toes toward +Z: 1 a left foot's, -1 a right one's (toward +Z, left is
-    // toward +X); 0: uneven, as above.
+    // toward +X); 0: uneven, as above. With a `height_map` (wet_sole_picture's) it is wet through that picture of a
+    // right foot's print, toes at the top, mirrored for a left one: 0 never wet, brighter dries later, `opacity`
+    // how much of its water is left.
     i8 foot = 0;
     // A hole this many metres deep seen in it (0: flat): disc, rectangle and splat stamps look
     // sunk into the surface (a pothole, a crater; a dent, always) by parallax, their walls and floor shaded
