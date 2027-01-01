@@ -161,6 +161,11 @@ std::optional<DVec3> running_step(double& walked, const sim::CharacterState& pla
     return player.position + DVec3{0.0, 0.05, 0.0};
 }
 
+namespace {
+// The bubbles what went in takes down: a person jumping in, 1 m at 4 m/s, as built; a boulder more.
+float bubble_bursts(float size, float speed) { return std::clamp(std::max(size, 0.1f) * speed / 4.0f, 0.3f, 2.5f); }
+} // namespace
+
 void connect_event_effects(EditorState& state) {
     if (state.physics == nullptr || state.effects == nullptr || state.effects->events_connected) return;
     state.effects->events_connected = true;
@@ -187,11 +192,13 @@ void connect_event_effects(EditorState& state) {
         const bool eyes_under = camera_under_water(state);
         for (const sim::WaterEntry& e : entries) {
             ++state.effects->events.splashes;
-            // (A person jumping in, 1 m at 4 m/s, takes the bubbles down as built; a boulder more.)
-            const float bursts = std::clamp(std::max(e.size, 0.1f) * e.speed / 4.0f, 0.3f, 4.0f);
+            // (Seen from under it, what flies over the water would show through it: its bubbles alone.)
+            if (eyes_under) {
+                spawn(state, "bubbles", e.point, {}, bubble_bursts(e.size, e.speed));
+                continue;
+            }
             if (state.effects->went_in.size() < EffectsState::k_max_went_in) state.effects->went_in.push_back({e.point, e.round > 0.0f ? e.round : e.size, e.speed});
             else ++state.effects->events.refused;
-            if (eyes_under) spawn(state, "bubbles", e.point, {}, bursts);
         }
     };
     // A giant's foot put down in water is no body of the physics': its splash by its size.
@@ -209,14 +216,19 @@ void connect_event_effects(EditorState& state) {
         // (Deeper than its foot is long, the leg stood in it already: it only stirs.)
         if (!(deep > 0.01 * length) || !(deep < length) || !world.water_reaches({fall.at.x, static_cast<double>(water->level) - 0.01, fall.at.z}, water->level)) return;
         ++state.effects->events.splashes;
+        // (As wide as its sole is round; it comes down from a third of its leg's height.)
+        const DVec3 at{fall.at.x, static_cast<double>(water->level), fall.at.z};
+        const float wide = static_cast<float>(2.0 * foot.half_width * std::sqrt(static_cast<double>(foot.stretch)));
+        const float speed = k_foot_falls * std::sqrt(std::max(fall.size, 0.0f));
+        if (camera_under_water(state)) {
+            spawn(state, "bubbles", at, {}, bubble_bursts(wide, speed));
+            return;
+        }
         if (state.effects->went_in.size() >= EffectsState::k_max_went_in) {
             ++state.effects->events.refused;
             return;
         }
-        // (As wide as its sole is round; it comes down from a third of its leg's height.)
-        state.effects->went_in.push_back({{fall.at.x, static_cast<double>(water->level), fall.at.z},
-                                          static_cast<float>(2.0 * foot.half_width * std::sqrt(static_cast<double>(foot.stretch))),
-                                          k_foot_falls * std::sqrt(std::max(fall.size, 0.0f))});
+        state.effects->went_in.push_back({at, wide, speed});
     };
 }
 
@@ -257,7 +269,7 @@ void event_effects_frame(EditorState& state, double seconds) {
     const std::optional<world::WaterHere> over = p->water_depth > 0.0f ? state.physics->world().water_at(mouth.x, mouth.z) : std::nullopt;
     if (breath_out(state.effects->breath, over ? static_cast<double>(over->level) - mouth.y : 0.0, seconds) && camera_under_water(state)) {
         ++state.effects->events.breaths;
-        spawn(state, "bubbles", mouth + DVec3{0.0, 0.4, 0.0}, {}, 0.3f); // (the effect starts that far under)
+        spawn(state, "bubbles", mouth + DVec3{0.0, 0.4, 0.0}, {}, 0.11f); // (the effect starts that far under)
     }
     const world::Ground ground = state.weather != nullptr ? state.weather->ground_at(p->position.x, p->position.z) : world::Ground{};
     sim::RayHit stood;
