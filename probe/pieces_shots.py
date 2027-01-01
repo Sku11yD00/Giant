@@ -49,6 +49,13 @@ def main():
             editor.hover(2)
         say(f"{tag}: gpu frame {frame:.2f} ms, water {water:.2f} ms")
 
+    def frame_ms(count):
+        took = []
+        for _ in range(count):
+            took.append(tool("get_engine_info").get("gpu", {}).get("frame_ms", 0.0))
+            editor.hover(2)
+        return sorted(took)[len(took) // 2]
+
     def land(amplitude=1.0, size=220.0):
         tool("new_scene")
         tool("create_terrain", {"from": [-512, -512], "to": [500, 500], "hills": {"amplitude": amplitude, "size": size}})
@@ -92,6 +99,18 @@ def main():
             wait(1.5)
             shot(f"under_{tag}")
             cost(f"under {tag}")
+            # Each part off and on by turns, the same view: what it costs, and what it looked like without.
+            part = "water_line" if tag.startswith("half") else None
+            for name in ([part] if part else ["water_shafts", "water_specks"]):
+                on, off = [], []
+                for k in range(4):
+                    for value, into in ((0.0, off), (1.0, on)):
+                        tool("set_render_settings", {name: value})
+                        wait(0.4)
+                        if k == 0 and value == 0.0:
+                            shot(f"under_{tag}_no_{name}")
+                        into.append(frame_ms(16))
+                say(f"under {tag}, {name}: on {sum(on) / 4:.2f} ms, off {sum(off) / 4:.2f} ms, runs {[round(v, 2) for v in on + off]}")
         tool("simulate", {"on": True})
         look([4.0, lv - 1.2, 4.0], [0.0, lv - 1.0, 0.0])
         crate("falls", [0.0, lv + 5.0, 0.0], [0.6, 0.6, 0.6], 400.0)

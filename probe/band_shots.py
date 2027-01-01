@@ -57,11 +57,17 @@ def main():
             tool("set_camera", {"position": [32.0, level + high, -65.0 + 0.7 * high], "look_at": [32.0, level - 1.0, -65.0]})
             wait(0.4)
             shot(f"bd_near_{k}")
+        if os.environ.get("BD_PARTS") == "0":  # (the views alone)
+            view("again")
+            log = str(tool("get_log"))
+            say("errors: " + str([l for l in log.split("\\n") if "[error" in l][:5]))
+            say("done")
+            return
         for bit in range(12):
             tool("set_render_settings", {"water_parts_off": 1 << bit})
             view(f"off_{bit}")
         tool("set_render_settings", {"water_parts_off": 0})
-        for name in ("water_wakes", "water_ripples", "water_chop", "water_foam_pictures", "sun_shadows", "gi", "mirrors"):
+        for name in ("water_wakes", "water_ripples", "water_chop", "water_foam_pictures", "gi"):
             try:
                 tool("set_render_settings", {name: False})
             except RuntimeError as problem:
