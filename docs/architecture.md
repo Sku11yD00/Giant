@@ -16877,7 +16877,12 @@ reflections are as sharp moving as standing still.
   surface's own voxels are left out (a plane half a voxel above it), and
   with them coarse voxels further out holding its plane. Full weight up to
   roughness 0.45, none past 0.6; rougher surfaces keep the dimmed
-  hemisphere.
+  hemisphere. A rough surface's cone (from 0.32, whole from 0.5) ends once it is
+  0.7 filled, the rest taken as more of the same, and blends the four voxels of
+  the tetrahedron round a sample for the eight (`quick_reflections`): the last third of a
+  cone took most of its steps and shows as nothing but a little more blur. What it
+  takes is cut off at exactly that much: with a step taken whole or not at all a line
+  ran across the floor where cones ended one step sooner.
 - Screen space (`reflect.slang`, `screen_space_reflections`): shading
   writes radiance before exposure (rgba16 float), and for glossy pixels
   the reflection's weight (Fresnel times the roughness fades, 10:10:10)

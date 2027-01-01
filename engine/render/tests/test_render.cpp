@@ -4907,6 +4907,58 @@ GIANT_TEST("render: d3d12 a block mirrored in a rough floor is a soft glow, not 
         }
         GIANT_CHECK(differ > 0);
     }
+    // Cones that end once mostly filled (RenderSettings::quick_reflections): a rough floor as good as
+    // the same with no line where they end, a smooth one not touched. The bounce light settles first.
+    const auto apart = [](const std::vector<u8>& a, const std::vector<u8>& b, long long& sum) {
+        int most = 0;
+        sum = 0;
+        for (usize i = 0; i < std::min(a.size(), b.size()); ++i) {
+            const int by = std::abs(int{a[i]} - int{b[i]});
+            most = std::max(most, by);
+            sum += by;
+        }
+        return most;
+    };
+    const auto steepest = [&](const std::vector<u8>& p) { // (the floor's rows, along and across)
+        int most = 0;
+        for (u32 y = 40; y + 1 < k_h; ++y) {
+            for (u32 x = 4; x + 5 < k_w; ++x) {
+                const usize at = (static_cast<usize>(y) * k_w + x) * 4;
+                for (usize c = 0; c < 3; ++c) {
+                    most = std::max({most, std::abs(int{p[at + 4 + c]} - int{p[at + c]}),
+                                     std::abs(int{p[at + usize{k_w} * 4 + c]} - int{p[at + c]})});
+                }
+            }
+        }
+        return most;
+    };
+    for (const float roughness : {0.5f, 0.4f, 0.25f}) {
+        materials[0].roughness = roughness;
+        frame.settings.quick_reflections = false;
+        auto whole = draw(true);
+        int unsettled = 255, turns = 0;
+        long long sum = 0;
+        for (; unsettled > 1 && turns < 12; ++turns) {
+            auto next = draw(true);
+            unsettled = apart(whole, next, sum);
+            whole = std::move(next);
+        }
+        GIANT_CHECK(unsettled <= 1);
+        frame.settings.quick_reflections = true;
+        const auto quick = draw(true);
+        GIANT_CHECK(whole.size() == size && quick.size() == size);
+        if (whole.size() != size || quick.size() != size) break;
+        const int most = apart(whole, quick, sum);
+        std::printf("quick reflections, a floor %.2f rough: %d levels off at most, %.3f on average; steepest %d, traced to the end %d\n",
+                    static_cast<double>(roughness), most, static_cast<double>(sum) / static_cast<double>(size), steepest(quick), steepest(whole));
+        if (roughness < 0.3f) {
+            GIANT_CHECK(most <= 1);
+        } else {
+            GIANT_CHECK(most > 0 && most <= 24);
+            GIANT_CHECK(sum < static_cast<long long>(size) * 2);
+            GIANT_CHECK(steepest(quick) <= steepest(whole) + 3);
+        }
+    }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);

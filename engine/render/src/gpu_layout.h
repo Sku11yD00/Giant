@@ -733,7 +733,8 @@ struct ResolveExtras {
     // Reflections. Bit 0: voxel cones (needs gi_on); bit 1: glossy pixels
     // are marked for the screen reflections pass; bit 2: those blurred by
     // roughness; bit 3: the cones blend the voxels round a sample; bit 4:
-    // water with the mirrored view traces the cones too (planar_water_cone).
+    // water with the mirrored view traces the cones too (planar_water_cone);
+    // bit 5: a rough surface's cone ends once mostly filled (quick_reflections).
     u32 reflect_on;
     // The sky (sky_common.slang): its SkyParams, or sky_on 0 (the flat background).
     u32 sky_params;

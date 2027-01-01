@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""What surfaces mirror of the voxel world, by cones that end once mostly filled and by whole ones (`quick_reflections`),
+to look at and to time. Fails only on an error in the log or a view that never settled.
+
+    python reflection_probe.py giant_editor.exe [width height] [editor options...]
+
+Rows of balls from smooth to matt, pale, dark and metal, on a floor of each kind, and the gates' person close up:
+by day, in the rain, in a room lit through a door, at night by a lamp, against a low sun and under clouds. At each: shading's time both ways (in
+turns, four times) and both pictures, screenshots/reflect_<place>_<quick or whole>.png next to the editor.
+"""
+import math
+import os
+import sys
+import tempfile
+
+from gate_common import Editor
+from gate_person import write_person
+from glass_probe import GROUND, cube, fresh
+from n2_gate import set_resolution, settle
+
+ROUGH = (0.1, 0.25, 0.35, 0.45, 0.5, 0.55)
+LOOKS = (("pale", [0.7, 0.66, 0.6], 0.0), ("dark", [0.04, 0.04, 0.05], 0.0), ("metal", [0.7, 0.68, 0.65], 1.0))
+# (not through the panels: the view is the whole window behind them, its middle clear)
+
+
+def stand(tool, whole, at_x, feet, skin=(0.78, 0.57, 0.46)):
+    """A set of balls and a person about x `at_x`, a lit red wall at one side to be mirrored."""
+    for k, (name, color, metal) in enumerate(LOOKS):
+        for i, rough in enumerate(ROUGH):
+            tool("create_entity", {"name": f"{name} {rough}", "shape": "sphere", "body": "none", "base_color": color,
+                                   "roughness": rough, "metallic": metal, "scale": [0.36, 0.36, 0.36],
+                                   "position": [at_x - 1.0 + 0.4 * i, feet + 0.2 + 0.42 * k, -0.5 * k]})
+    tool("create_entities", {"entities": [cube("red wall", (at_x - 2.0, feet + 1.0, -0.5), (0.1, 2.0, 2.5), [0.8, 0.08, 0.05], 0.9),
+                                          cube("blue wall", (at_x + 2.3, feet + 1.0, -0.5), (0.1, 2.0, 2.5), [0.08, 0.15, 0.8], 0.9)]})
+    looks = {"skin": {"base_color": list(skin), "roughness": 0.5, "skin": {"scatter": 0.012}},
+             "clothes": {"base_color": [0.1, 0.12, 0.3], "roughness": 0.5},
+             "eye": {"base_color": [0.9, 0.9, 0.88], "roughness": 0.1, "eye": {"iris_radius": 0.3, "iris_color": [0.1, 0.3, 0.5]}}}
+    first = tool("import_mesh", {"path": whole})["parts"][0]["name"]
+    own = looks.pop(first)
+    tool("create_entity", {"name": "Person", "shape": "mesh", "mesh": whole, "position": [at_x + 1.7, feet, 0.2], "body": "none",
+                           **own, "parts": looks})
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        print(__doc__)
+        return 2
+    args = sys.argv[2:]
+    size = (3840, 2160)
+    if len(args) >= 2 and args[0].isdigit() and args[1].isdigit():
+        size = (int(args[0]), int(args[1]))
+        args = args[2:]
+    os.environ.setdefault("SDL_AUDIO_DRIVER", "dummy")
+    editor = Editor(sys.argv[1], ["--no-vsync", *args], "reflection_probe", timeout=1800)
+    tool = editor.tool
+    faults = 0
+    try:
+        width, height = set_resolution(editor, *size)
+        print(f"reflection_probe: {width}x{height} pixels, {tool('get_engine_info')['adapter']}", flush=True)
+        with tempfile.TemporaryDirectory() as folder:
+            whole = os.path.join(folder, "person.glb")
+            write_person(whole)
+            fresh(tool, 10.0)
+            feet = GROUND + 0.1
+            # Floors side by side: pale and matt, dark and matt, polished; then the room.
+            floors = []
+            for i, (color, rough) in enumerate((([0.6, 0.58, 0.55], 0.5), ([0.05, 0.05, 0.05], 0.5), ([0.3, 0.28, 0.26], 0.2))):
+                floors.append(cube("floor", (20.0 * i, GROUND + 0.05, 0.0), (12.0, 0.1, 12.0), color, rough, "stone"))
+            x = 60.0
+            pale = [0.75, 0.73, 0.7]
+            floors += [cube("floor", (x, GROUND + 0.05, 0.0), (8.0, 0.1, 10.0), [0.5, 0.42, 0.33], 0.45, "wood"),
+                       cube("roof", (x, GROUND + 3.2, 0.0), (8.4, 0.3, 10.4), pale, 0.9, "concrete"),
+                       cube("left", (x - 4.1, GROUND + 1.6, 0.0), (0.3, 3.2, 10.4), pale, 0.5, "concrete"),
+                       cube("right", (x + 4.1, GROUND + 1.6, 0.0), (0.3, 3.2, 10.4), pale, 0.5, "concrete"),
+                       cube("back", (x, GROUND + 1.6, -5.1), (8.4, 3.2, 0.3), pale, 0.5, "concrete"),
+                       cube("front left", (x - 2.4, GROUND + 1.6, 5.1), (3.6, 3.2, 0.3), pale, 0.9, "concrete"),
+                       cube("front right", (x + 2.4, GROUND + 1.6, 5.1), (3.6, 3.2, 0.3), pale, 0.9, "concrete")]
+            tool("create_entities", {"entities": floors})
+            for i in range(4):
+                stand(tool, whole, 20.0 * i, feet, (0.17, 0.09, 0.06) if i == 1 else (0.78, 0.57, 0.46))
+            lamps = [tool("create_entity", {"name": "lamp", "shape": "sphere", "body": "none", "scale": [0.1, 0.1, 0.1],
+                                            "position": [lamp_x, feet + 2.6, 2.0], "base_color": [1, 1, 1]})["id"] for lamp_x in (0.0, 60.0)]
+
+            def eye(at_x, close=False):
+                if close:
+                    return [at_x + 1.7, feet + 1.68, 0.75], [at_x + 1.7, feet + 1.64, 0.2]
+                return [at_x, feet + 1.5, 2.9], [at_x + 0.2, feet + 0.6, -0.3]
+
+            views = [("day_pale", eye(0.0), None), ("day_dark", eye(20.0), None), ("day_polished", eye(40.0), None),
+                     ("day_face", eye(0.0, True), None), ("day_dark_face", eye(20.0, True), None), ("room", eye(60.0), None), ("room_face", eye(60.0, True), None),
+                     ("rain_pale", eye(0.0), "rain"), ("rain_face", eye(0.0, True), "rain"),
+                     ("night_pale", eye(0.0), "night"), ("night_face", eye(0.0, True), "night"), ("night_room", eye(60.0), "night"), ("night_room_face", eye(60.0, True), "night"),
+                     ("low_sun_face", eye(0.0, True), "low sun"), ("overcast_face", eye(0.0, True), "overcast")]
+            now = None
+            for name, (at, look), state in views:
+                if state != now:
+                    now = state
+                    if state == "rain":
+                        tool("set_weather", {"preset": "rain", "changes": 0, "wetness": 1})
+                    elif state == "low sun": # (behind the head, about half an hour before it sets)
+                        tool("set_time", {"on": False})
+                        tool("set_lighting", {"sun_elevation_degrees": 8.0, "sun_azimuth_degrees": 0.0})
+                    elif state == "overcast":
+                        tool("set_lighting", {"sun_elevation_degrees": 50.0})
+                        tool("set_weather", {"preset": "overcast", "changes": 0, "wetness": 0})
+                    elif state == "night":
+                        tool("set_weather", {"preset": "clear", "changes": 0, "wetness": 0})
+                        tool("set_time", {"on": True, "hours": 23.0, "day": 172, "latitude": 40})
+                        for lamp in lamps:
+                            tool("set_entity", {"id": lamp, "lamp": {"on": True, "color": [1.0, 0.8, 0.55], "intensity": 60.0, "range": 12.0}})
+                    editor.hover(int(os.environ.get("REFLECT_WAIT", "600")))
+                tool("set_camera", {"position": at, "look_at": look})
+                _, settled = settle(editor, 2000)
+                faults += not settled
+                editor.hover(150)
+
+                def mid(values):
+                    return sorted(values)[len(values) // 2]
+                times = {True: [], False: []}
+                for turn in range(4):
+                    for quick in ((True, False) if turn % 2 == 0 else (False, True)):
+                        tool("set_render_settings", {"quick_reflections": quick})
+                        editor.hover(20)
+                        times[quick].append(mid([editor.gpu_passes(30).get("shading", 0.0) for _ in range(3)]))
+                print(f"reflection_probe: {name}: settled {settled}; shading quick {mid(times[True]):.3f}, whole {mid(times[False]):.3f} "
+                      f"({', '.join(f'{v:.3f}' for v in times[True])} / {', '.join(f'{v:.3f}' for v in times[False])})", flush=True)
+                for quick in (True, False):
+                    tool("set_render_settings", {"quick_reflections": quick, "auto_exposure": False})
+                    editor.hover(30)
+                    tool("capture_screenshot", {"max_width": 3840, "file_name": f"reflect_{name}_{'quick' if quick else 'whole'}"})
+                tool("set_render_settings", {"auto_exposure": True})
+                if name in ("day_face", "room_face"):
+                    # Slowly round the head: where the trace fades out must not be a line that crosses the cheek.
+                    for step in range(5):
+                        turn = math.radians(-50.0 + 25.0 * step)
+                        tool("set_camera", {"position": [look[0] + 0.6 * math.sin(turn), at[1], look[2] + 0.6 * math.cos(turn)], "look_at": look})
+                        editor.hover(30)
+                        tool("capture_screenshot", {"max_width": 3840, "file_name": f"reflect_{name}_turn{step}"})
+            for line in tool("get_log", {"min_level": "warning", "count": 500}).get("lines", [])[-20:]:
+                print(f"reflection_probe: log {line}")
+            faults += len(tool("get_log", {"min_level": "error", "count": 500}).get("lines", []))
+        print(f"reflection_probe: done, {faults} faults", flush=True)
+    finally:
+        editor.close()
+    return 1 if faults else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
