@@ -481,6 +481,43 @@ GIANT_TEST("ground tile store: samples of any size (GPU foliage's heights and cr
     GIANT_CHECK(store.tiles() == 1 && store.waiting() == 0);
 }
 
+GIANT_TEST("ground tile store: a tile of heights has its highest in the table, also when it is set anew") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    render::GroundTileStore store(*device, u64{1} << 20, 4, "test heights", true);
+    store.set_grid(64.0, 4);
+    const auto set = [&](i32 x, float low, float high) {
+        std::vector<float> heights(16, low);
+        heights[11] = high;
+        std::vector<u8> bytes(heights.size() * 4);
+        std::memcpy(bytes.data(), heights.data(), bytes.size());
+        GIANT_CHECK(store.set(x, -7, std::move(bytes)));
+    };
+    const auto top = [&](i32 x) { // of the tile's entry in the table a frame's shaders get
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        render::GroundTileStore::Frame out;
+        float found = -1.0f;
+        GIANT_CHECK(store.update(*cmd, 1u << 20, true, out));
+        for (u32 e = 1; out.table.data != nullptr && e <= out.table_mask + 1; ++e) {
+            u32 words[4];
+            std::memcpy(words, static_cast<const u8*>(static_cast<const void*>(out.table.data)) + usize{e} * 16, 16);
+            if (words[2] != ~0u && static_cast<i32>(words[0]) == x && static_cast<i32>(words[1]) == -7) {
+                std::memcpy(&found, &words[3], 4);
+            }
+        }
+        device->end_frame();
+        return found;
+    };
+    set(2, -30.0f, -12.5f); // (all under 0: not taken for 0)
+    set(3, 5.0f, 90.0f);
+    GIANT_CHECK(top(2) == -12.5f && top(3) == 90.0f);
+    set(3, 5.0f, 140.0f); // dug and heaped: the table made anew for it alone
+    GIANT_CHECK(top(3) == 140.0f && top(2) == -12.5f);
+    set(3, 5.0f, 6.0f);
+    GIANT_CHECK(top(3) == 6.0f);
+}
+
 GIANT_TEST("ground tile store: GPU foliage's mask, 2 bytes a texel") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::null;

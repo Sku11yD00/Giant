@@ -43,10 +43,10 @@ constexpr usize k_eye_key_words = 12 + k_eye_more_words;
 // Skin's transmission map's ref (then the grime's words, k_grime_word).
 constexpr usize k_skin_through_word = k_eye_more_word + k_eye_more_words;
 // The material's grime (world::Grime: its copy tone, noise and its size, dirt from the ground and its height, its seam,
-// glass's smudges, prints, dust and spots), from here to the key's end.
+// glass's smudges, prints, dust and spots, rain streaks and algae), from here to the key's end.
 constexpr usize k_skin_masks_word = k_skin_through_word + 1; // skin's masks' ref
 constexpr usize k_grime_word = k_skin_masks_word + 1;
-constexpr usize k_grime_words = 10;
+constexpr usize k_grime_words = 12;
 // Its glow and light-through maps' refs, 1 if it has a through_color, and that colour.
 constexpr usize k_glow_word = k_grime_word + k_grime_words;
 constexpr usize k_glow_words = 6;
@@ -276,6 +276,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     std::memcpy(&key.bits[k_grime_word + 7], &grime.prints, 4);
     std::memcpy(&key.bits[k_grime_word + 8], &grime.dust, 4);
     std::memcpy(&key.bits[k_grime_word + 9], &grime.spots, 4);
+    std::memcpy(&key.bits[k_grime_word + 10], &grime.streaks, 4);
+    std::memcpy(&key.bits[k_grime_word + 11], &grime.algae, 4);
     // Its glow map and its own colour of the light through it (none on the ground: its layers').
     const bool through_tinted = m.through_color.has_value() && !terrain;
     const Vec3 through_color = through_tinted ? *m.through_color : Vec3{1.0f, 1.0f, 1.0f};
@@ -424,6 +426,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.grime_ground = grime.ground;
         r.grime_ground_height = grime.ground_height;
         r.grime_seam = grime.seam;
+        r.grime_streaks = grime.streaks;
+        r.grime_algae = grime.algae;
         r.glass_smudges = grime.smudges;
         r.glass_prints = grime.prints;
         r.glass_dust = grime.dust;
@@ -615,7 +619,9 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
 // Returns whether their textures changed (so the textures in use are told again).
 // Whether the ground is shaded in the terrain pass: with layers, or with dense grass grown on it (the
 // pass gives the ground past the grass its colour from afar: RenderSettings::far_grass), as one layer
-// of the plain look then.
+// of the plain look then. A plain ground with neither is drawn as anything else is: the pass would cost
+// the whole view half a millisecond at 4K for what creeps up the foot of things, which takes the plain look
+// from FrameInput::plain_ground instead.
 bool ground_layered(const world::Scene& scene) {
     if (!scene.terrain.material.layers.empty()) return true;
     return std::any_of(scene.scatter.begin(), scene.scatter.end(),
@@ -633,6 +639,12 @@ bool terrain_layers(const world::Scene& scene, SceneFrame& out) {
     const std::vector<std::array<u32, 4>> before = std::move(out.terrain_layer_textures);
     out.terrain_layers.clear();
     out.terrain_layer_textures.clear();
+    out.plain_ground.reset();
+    if (!ground_layered(scene) && !scene.terrain.empty()) {
+        render::TerrainLayer& g = out.plain_ground.emplace();
+        g.base_color = scene.terrain.material.base_color;
+        g.roughness = scene.terrain.material.roughness;
+    }
     std::vector<world::TerrainLayer> plain;
     if (scene.terrain.material.layers.empty() && ground_layered(scene)) {
         world::TerrainLayer l;
@@ -1387,6 +1399,8 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
     m.grime.noise = 0.0f;
     m.grime.ground = 0.0f;
     m.grime.seam = 0.0f;
+    m.grime.streaks = 0.0f;
+    m.grime.algae = 0.0f;
     const auto put = [&](render::MeshId mesh, double x, double z) {
         render::Instance i;
         i.position = {x, 0.0, z};

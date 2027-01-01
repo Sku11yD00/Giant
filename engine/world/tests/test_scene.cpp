@@ -1625,6 +1625,11 @@ GIANT_TEST("world: grime's blotches are automatic by surface, kept in range, and
     leaves.surface = Surface::foliage;
     GIANT_CHECK(grime_of(brick).ground == 0.5f && grime_of(brick).ground_height == 0.8f);
     GIANT_CHECK(grime_of(leaves).ground == 0.0f && grime_of(glass).ground == 0.0f);
+    GIANT_CHECK(grime_of(brick).streaks == 0.35f && grime_of(brick).algae == 0.35f);
+    GIANT_CHECK(grime_of(leaves).streaks == 0.0f && grime_of(leaves).algae == 0.0f && grime_of(glass).streaks == 0.0f);
+    brick.grime.streaks = 3.0f;
+    brick.grime.algae = -1.0f;
+    GIANT_CHECK(grime_of(brick).streaks == 1.0f && grime_of(brick).algae == 0.0f);
     brick.grime.ground = 3.0f;
     brick.grime.ground_height = 0.0f;
     GIANT_CHECK(grime_of(brick).ground == 1.0f && grime_of(brick).ground_height == k_grime_ground_height_min);
@@ -1636,6 +1641,8 @@ GIANT_TEST("world: grime's blotches are automatic by surface, kept in range, and
     wall.material.grime.ground = 0.7f;
     wall.material.grime.ground_height = 1.5f;
     wall.material.grime.seam = 0.2f;
+    wall.material.grime.streaks = 0.9f;
+    wall.material.grime.algae = 0.1f;
     scene.add(wall);
     scene.add(named("Rock"));
     const std::string text = save_scene(scene);

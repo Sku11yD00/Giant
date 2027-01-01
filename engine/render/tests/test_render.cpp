@@ -2254,9 +2254,99 @@ GIANT_TEST("render: d3d12 the ground lies at the foot of what stands on it as di
     GIANT_CHECK(strength(on, off, 0.3, 0.5) < strength(on, off, 0.02, 0.2) * 0.5);
     GIANT_CHECK(greens(on, 0.55, 1.5) == 0 && touched(on, off, 0.45, 1.5) == 0);
     GIANT_CHECK(greens(rides, 0.0, 0.5) == 0);
+    // Plain ground, without layers and so without their pass: its one colour lies there the same way.
+    {
+        const std::vector<TerrainLayer> kept = std::exchange(layers, {});
+        materials[0].terrain = false;
+        frame.plain_ground = kept[0];
+        const auto plain_off = draw(0.0f, Blotches::world), plain = draw(0.5f, Blotches::world);
+        frame.plain_ground.reset();
+        const auto untold = draw(0.5f, Blotches::world);
+        // Ground still marked as having layers (its cells wait to be made anew) shows its own colour meanwhile.
+        materials[0].terrain = true;
+        frame.plain_ground = kept[0];
+        GIANT_CHECK(greens(draw(0.5f, Blotches::world), -0.4, -0.1) == 100);
+        frame.plain_ground.reset();
+        std::printf("plain ground at its foot: the join %d, over it touched %d, middle green %d, past the lip %d; not told of %d\n",
+                    greens(plain, -0.02, 0.03), touched(plain, plain_off, 0.0, 0.07), greens(plain, 0.12, 0.38),
+                    touched(plain, plain_off, 0.55, 1.5), greens(untold, 0.03, 0.5));
+        GIANT_CHECK(greens(plain, -0.02, 0.03) >= 80 && touched(plain, plain_off, 0.0, 0.07) >= 80);
+        GIANT_CHECK(greens(plain, 0.12, 0.38) <= 25 && touched(plain, plain_off, 0.45, 1.5) == 0);
+        GIANT_CHECK(greens(untold, 0.03, 0.5) == 0);
+        materials[0].terrain = true;
+        layers = kept;
+    }
     frame.settings.grime = false;
     GIANT_CHECK(greens(draw(0.5f, Blotches::world), 0.0, 0.5) == 0);
     frame.settings.grime = true;
+    // Under snow a drift lies banked against its foot, white where the bare wall is red, and none past its reach;
+    // none without the ground at its foot (grime_seam 0), nor on what can move.
+    {
+        const auto whites = [&](const std::vector<u8>& p, double low, double high) {
+            if (p.size() != usize{k_w} * k_h * 4) return -1;
+            int seen = 0, white = 0;
+            rows_of(low, high, [&](usize i) {
+                ++seen;
+                const int most = std::max({int{p[i]}, int{p[i + 1]}, int{p[i + 2]}});
+                const int least = std::min({int{p[i]}, int{p[i + 1]}, int{p[i + 2]}});
+                white += most > 150 && least * 100 >= most * 75 ? 1 : 0;
+            });
+            return seen > 0 ? white * 100 / seen : -1;
+        };
+        frame.sky.on = true;
+        frame.settings.physical_sky = false;
+        frame.sky.snow_cover = 1.0f;
+        const auto snowed = draw(0.5f, Blotches::world);
+        const RenderStats st = renderer->last_stats();
+        const auto snowed_bare = draw(0.0f, Blotches::world);
+        const auto snowed_rides = draw(0.5f, Blotches::own);
+        frame.sky.snow_cover = 0.1f;
+        const auto dusted = draw(0.5f, Blotches::world);
+        std::printf("under snow: at its foot white %d, bare %d, own %d, past the lip %d touched %d; a dusting: low %d, a hand up %d\n",
+                    whites(snowed, 0.01, 0.06), whites(snowed_bare, 0.01, 0.5), whites(snowed_rides, 0.01, 0.5),
+                    whites(snowed, 1.15, 1.5), touched(snowed, snowed_bare, 1.15, 1.5), whites(dusted, 0.0, 0.012),
+                    whites(dusted, 0.15, 0.5));
+        GIANT_CHECK(st.sky);
+        GIANT_CHECK(whites(snowed, 0.01, 0.06) >= 90);
+        GIANT_CHECK(whites(snowed_bare, 0.01, 0.5) == 0 && whites(snowed_rides, 0.01, 0.5) == 0);
+        // (It reaches higher than the soil does, the deepest of it to half a metre; clumps of it cling over that, thin
+        // out upwards, and none is past 1.1 m.)
+        GIANT_CHECK(whites(snowed, 0.6, 0.8) < 80);
+        // (Its upper edge is no straight line: along 40 m of such walls some half metres have it high up, others hardly
+        // over the drift. By green: the wall is red, and so is snow's own red.)
+        {
+            const DVec3 eye = frame.view.position;
+            const DVec3 wall = instances[1].position;
+            int most = 0, least = 1 << 20;
+            frame.sky.snow_cover = 1.0f; // (deep again: a dusting clings no higher than a hand or two)
+            for (int place = 0; place < 5; ++place) {
+                const DVec3 by{place * 8.0, 0.0, 0.0};
+                frame.view.position = eye + by;
+                instances[1].position = wall + by;
+                const auto here = draw(0.5f, Blotches::world);
+                if (here.size() != usize{k_w} * k_h * 4 || snowed_bare.size() != here.size()) continue;
+                int parts[4] = {};
+                usize nth = 0;
+                rows_of(0.6, 0.9, [&](usize i) {
+                    parts[nth++ % k_w * 4 / k_w] += int{here[i + 1]} - int{snowed_bare[i + 1]} > 20 ? 1 : 0;
+                });
+                std::printf("clinging 0.6 to 0.9 m up, %d m along: %d %d %d %d pixels of a quarter\n", place * 8, parts[0], parts[1], parts[2], parts[3]);
+                for (const int part : parts) {
+                    most = std::max(most, part);
+                    least = std::min(least, part);
+                }
+            }
+            frame.view.position = eye;
+            instances[1].position = wall;
+            GIANT_CHECK(most > 10 && most > 3 * least);
+        }
+        GIANT_CHECK(whites(snowed, 1.15, 1.5) == 0 && touched(snowed, snowed_bare, 1.15, 1.5) == 0);
+        GIANT_CHECK(touched(snowed, snowed_bare, 0.27, 0.45) > 0);
+        // (A dusting: a couple of centimetres of it, not the wall a hand up.)
+        GIANT_CHECK(whites(dusted, 0.15, 0.5) <= 10);
+        frame.sky = {};
+        frame.settings.physical_sky = FrameInput{}.settings.physical_sky;
+    }
     // From a pace off (7 mm a pixel) its specks are drawn: along a row the wall is not one colour, as bare it is.
     {
         const DVec3 back = frame.view.position;
@@ -11956,6 +12046,188 @@ GIANT_TEST("render: d3d12 a dust puff hides what is behind it, lit; one behind t
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wall outdoors; under a roof, none") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    RendererDesc rd; // a small voxel world (the cover map is made from it)
+    rd.voxel_clipmap.levels = 6;
+    rd.voxel_clipmap.bricks_per_axis = 16;
+    rd.voxel_bricks = 4096;
+    auto renderer = Renderer::create(*device, rd);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 96;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A pale wall 4 m high and 8 m long on flat ground, seen square on from the north (-z), its foot to its top.
+    const DVec3 foot{-6'400.0 + 20.0, 100.0, 640.0 + 20.0};
+    renderer->set_foliage_ground_grid(64.0, 64);
+    for (i32 z = 9; z <= 11; ++z) {
+        for (i32 x = -101; x <= -99; ++x) {
+            GIANT_CHECK(renderer->set_foliage_heights(x, z, std::vector<float>(usize{64} * 64, 100.0f)));
+        }
+    }
+    std::vector<Material> materials(2);
+    materials[0].base_color = {0.3f, 0.3f, 0.3f};
+    materials[1].base_color = {0.6f, 0.6f, 0.6f};
+    materials[1].roughness = 0.9f;
+    std::vector<Instance> instances(3);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = foot;
+    instances[0].scale = {40.0f, 1.0f, 40.0f};
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].scale = {8.0f, 4.0f, 1.0f};
+    instances[1].material = 1;
+    instances[2].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[2].scale = {14.0f, 0.6f, 14.0f};
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.gi = false;
+    frame.settings.shadows = false; // (the roof's shade is not what this checks)
+    frame.settings.contact_shadows = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.multisampling = false;
+    frame.settings.tone_mapper = ToneMapper::linear;
+    frame.settings.physical_sky = false;
+    frame.settings.voxel_ms_per_frame = 1000.0f;
+    frame.sky.on = true;
+    frame.view.position = foot + DVec3{0.0, 2.0, -4.5};
+    frame.view.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, k_pi);
+    frame.view.vertical_fov_degrees = 50.0f;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.0f, 1.0f, -1.0f});
+    frame.lighting.sun_light = {2.5f, 2.5f, 2.5f};
+    frame.lighting.sky_light = {0.2f, 0.2f, 0.2f};
+    frame.lighting.ground_light = {0.2f, 0.2f, 0.2f};
+    struct Given {
+        float streaks = 0.0f, algae = 0.0f, ground = 0.0f;
+        bool roof = false;
+        float tall = 4.0f; // the wall
+        Blotches blotches = Blotches::world;
+        float seam = 0.0f;
+    };
+    const auto draw = [&](const Given& g) {
+        materials[1].grime_streaks = g.streaks;
+        materials[1].grime_algae = g.algae;
+        materials[1].grime_ground = g.ground;
+        materials[1].grime_seam = g.seam;
+        instances[1].blotches = g.blotches;
+        instances[1].position = foot + DVec3{0.0, g.tall * 0.5, 0.0};
+        instances[1].scale.y = g.tall;
+        instances[2].position = foot + (g.roof ? DVec3{0.0, 4.5, 0.0} : DVec3{0.0, 4.5, 60.0});
+        frame.materials = materials;
+        frame.instances = instances;
+        for (int i = 0; i < 16; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // Between two heights up the wall: pixels darker than the bare wall's, and greener than they are red, in hundredths.
+    struct Seen {
+        int darker = -1, green = -1;
+        double by = 0.0; // how much darker, the mean
+    };
+    const auto look = [&](const std::vector<u8>& p, const std::vector<u8>& bare, double low, double high) {
+        Seen o;
+        if (p.size() != usize{k_w} * k_h * 4 || bare.size() != p.size()) return o;
+        const double across = std::tan(degrees_to_radians(frame.view.vertical_fov_degrees) * 0.5) * 4.0; // (its face 4 m off)
+        int seen = 0, darker = 0, green = 0, by = 0;
+        for (u32 y = 0; y < k_h; ++y) {
+            const double up = 2.0 + (0.5 - (y + 0.5) / k_h) * 2.0 * across;
+            if (up < low || up > high) continue;
+            for (u32 x = 0; x < k_w; ++x) {
+                const usize i = (usize{y} * k_w + x) * 4;
+                ++seen;
+                darker += int{p[i]} + 6 < int{bare[i]} ? 1 : 0;
+                by += int{bare[i]} - int{p[i]};
+                green += int{p[i + 1]} > int{p[i]} + 1 ? 1 : 0; // (the bare wall is grey)
+            }
+        }
+        if (seen > 0) o = {darker * 100 / seen, green * 100 / seen, double(by) / seen};
+        return o;
+    };
+    const auto bare = draw({});
+    const auto streaks = draw({.streaks = 1.0f});
+    const RenderStats st = renderer->last_stats();
+    const auto algae = draw({.algae = 1.0f});
+    const auto dirt = draw({.ground = 1.0f});
+    const auto rides = draw({.streaks = 1.0f, .algae = 1.0f, .ground = 1.0f, .blotches = Blotches::own});
+    const auto bare_under = draw({.roof = true});
+    const auto under = draw({.streaks = 1.0f, .algae = 1.0f, .ground = 1.0f, .roof = true});
+    const auto some = draw({.streaks = 0.4f}), tower = draw({.streaks = 0.4f, .tall = 16.0f}), tower_bare = draw({.tall = 16.0f});
+    const Seen high = look(streaks, bare, 2.4, 3.6), below = look(streaks, bare, 0.4, 1.6);
+    const double under_top = look(some, bare, 2.4, 3.6).by, far_under = look(tower, tower_bare, 2.4, 3.6).by;
+    const Seen damp = look(algae, bare, 0.1, 0.5), dry = look(algae, bare, 0.8, 3.6);
+    const Seen splashed = look(dirt, bare, 0.1, 0.3), roofed = look(under, bare_under, 0.1, 3.6), moving = look(rides, bare, 0.1, 3.6);
+    std::printf("on a wall outdoors: streaks darken %d high up, %d low down (by %.1f under the top, %.1f with the top 12 m higher); algae greens %d of its foot, %d over it; dirt darkens %d; "
+                "under a roof darker %d green %d; what moves %d\n",
+                high.darker, below.darker, under_top, far_under, damp.green, dry.green, splashed.darker, roofed.darker, roofed.green, moving.darker);
+    GIANT_CHECK(st.weather_cover && st.voxel_pending == 0); // (made in dry weather too: grime asks for it)
+    // Runs with wall between them; the same place far under a higher top has less.
+    GIANT_CHECK(high.darker >= 5 && high.darker <= 80 && below.darker >= 1);
+    GIANT_CHECK(far_under > 0.0 && under_top > far_under * 1.2);
+    GIANT_CHECK(damp.green >= 5 && dry.green == 0 && dry.darker == 0);
+    GIANT_CHECK(splashed.darker >= 80);
+    GIANT_CHECK(roofed.darker == 0 && roofed.green == 0 && moving.darker == 0);
+    // With no map to tell a roof by: the ground's dirt as ever, nothing of what rain brings.
+    frame.settings.weather_cover = false;
+    const auto blind = draw({.streaks = 1.0f, .algae = 1.0f});
+    const auto blind_dirt = draw({.ground = 1.0f});
+    GIANT_CHECK(look(blind, bare, 0.1, 3.6).darker == 0 && look(blind_dirt, bare, 0.1, 0.3).darker >= 80);
+    frame.settings.weather_cover = true;
+    // With no sky (a scene with no weather) the map is made for them all the same.
+    {
+        frame.sky.on = false;
+        const auto plain = draw({}), worn = draw({.streaks = 1.0f, .algae = 1.0f});
+        const RenderStats alone = renderer->last_stats();
+        const auto plain_under = draw({.roof = true});
+        const auto worn_under = draw({.streaks = 1.0f, .algae = 1.0f, .ground = 1.0f, .roof = true});
+        const Seen up_high = look(worn, plain, 2.4, 3.6), at_foot = look(worn, plain, 0.1, 0.5), inside = look(worn_under, plain_under, 0.1, 3.6);
+        std::printf("the same with no sky: streaks darken %d, algae greens %d; under a roof darker %d green %d\n", up_high.darker, at_foot.green,
+                    inside.darker, inside.green);
+        GIANT_CHECK(alone.weather_cover && !alone.sky);
+        GIANT_CHECK(up_high.darker >= 5 && at_foot.green >= 5 && inside.darker == 0 && inside.green == 0);
+        // (The ground's soil alone, no other grime in the scene: none under a roof either.)
+        frame.plain_ground.emplace().base_color = {0.05f, 0.05f, 0.05f};
+        const Seen soil = look(draw({.seam = 0.5f}), plain, 0.0, 0.2), soil_under = look(draw({.roof = true, .seam = 0.5f}), plain_under, 0.0, 0.5);
+        std::printf("soil alone: outdoors darker %d, under a roof %d\n", soil.darker, soil_under.darker);
+        GIANT_CHECK(soil.darker >= 20 && soil_under.darker == 0);
+        frame.plain_ground.reset();
+        frame.sky.on = true;
+    }
+    frame.settings.grime = false;
+    GIANT_CHECK(look(draw({.streaks = 1.0f, .algae = 1.0f, .ground = 1.0f}), bare, 0.1, 3.6).darker == 0);
+    // The map is made in dry weather only where it is asked: not for the ground's dirt where no ground is given.
+    frame.settings.grime = true;
+    for (i32 z = 9; z <= 11; ++z) {
+        for (i32 x = -101; x <= -99; ++x) GIANT_CHECK(renderer->set_foliage_heights(x, z, {}));
+    }
+    draw({.algae = 1.0f, .ground = 1.0f});
+    GIANT_CHECK(!renderer->last_stats().weather_cover);
+    draw({.streaks = 1.0f});
+    GIANT_CHECK(renderer->last_stats().weather_cover);
     device->destroy(target);
 }
 
