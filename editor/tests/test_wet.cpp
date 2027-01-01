@@ -293,9 +293,24 @@ GIANT_TEST("wet: get_physics reports what is wet; stopping or another scene forg
         GIANT_CHECK(t["entity"] == cube && t["body"] != 0 && t["character"] == false && t["player"] == false);
         GIANT_CHECK(t["amount"] == 1.0 && t["line"].get<double>() > 0.2 && t["in_water"] == true);
     }
+    // How long it takes to dry, and whether it drips: told, reported; bad ones refused.
+    r = run_command("set_wet_things", {{"dry_seconds", 20.0}});
+    GIANT_CHECK(r.ok && r.value["dry_seconds"] == 20.0 && r.value["drips"] == true && r.value["count"] == 1);
+    GIANT_CHECK(!run_command("set_wet_things", {{"dry_seconds", 0.0}}).ok && physics.wet().dry_seconds == 20.0f);
+    physics.world().set_transform(physics.wet().things().begin()->second.body, {40.0, -2.4, 0.0}, Quat{});
+    GIANT_CHECK(run_command("step_physics", {{"seconds", 1}}).ok);
+    physics.drips().update(physics.world(), physics.wet(), {40.0, -1.0, 3.0}, 1.0, {});
+    r = run_command("get_physics");
+    GIANT_CHECK(r.ok && r.value["wet"]["dripping"] == 1 && r.value["wet"]["drops"] == 1);
+    GIANT_CHECK(run_command("step_physics", {{"seconds", 10}}).ok && std::fabs(physics.wet().things().begin()->second.amount - 0.45f) < 0.03f);
+    r = run_command("set_wet_things", {{"drips", false}});
+    GIANT_CHECK(r.ok && r.value["drips"] == false && r.value["dripping"] == 0);
+    GIANT_CHECK(run_command("set_wet_things", {{"drips", true}, {"dry_seconds", 90.0}}).ok);
+    physics.drips().update(physics.world(), physics.wet(), {40.0, -1.0, 3.0}, 1.0, {});
+    GIANT_CHECK(physics.drips().dripping() == 1);
     // Stopping: the bodies back where they were, dry.
     GIANT_CHECK(run_command("simulate", {{"on", false}}).ok);
-    GIANT_CHECK(physics.wet().size() == 0);
+    GIANT_CHECK(physics.wet().size() == 0 && physics.drips().dripping() == 0 && physics.drips().marks() == 0);
     GIANT_CHECK(run_command("simulate", {{"on", true}}).ok);
     GIANT_CHECK(run_command("step_physics", {{"seconds", 1}}).ok && physics.wet().size() == 1);
     // Another scene (its bodies' ids made again): forgotten.

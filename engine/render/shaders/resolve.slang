@@ -84,6 +84,7 @@ static const uint k_material_look_shift = 8u;
 static const uint k_material_season_leaves = 1u << 27; // gpu::k_material_season_leaves (what is green in it turns with the year)
 static const uint k_material_season_grass = 1u << 28;  // gpu::k_material_season_grass (to straw)
 static const uint k_material_people = k_material_skin | k_material_eye | k_material_hair_cards; // left out of the shader for where none are (g_no_people)
+static const uint k_material_soft_reflections = 1u << 29; // gpu::k_material_soft_reflections (a wide glow, no sharp ray)
 static const uint k_material_ground = 0x40000u; // gpu::k_material_ground (the ground itself: what a print is laid on)
 static const uint k_material_blades = 0x10000u; // gpu::k_material_blades (GPU foliage's two-sided: shaded as leaves)
 static const uint k_no_texture = 0xFFFFFFFFu; // rhi::k_no_descriptor
@@ -1357,6 +1358,12 @@ float3 hair_shadow_side(float3 surface_n, float3 l) {
     return surface_n * clamp(dot(surface_n, l) * 8.0, -1.0, 1.0);
 }
 
+// What shade() left of the surface's diffuse colour for ambient light (its
+// last call's), and that of a pixel's own surface: shade_pixel writes it
+// for near_light.slang, which adds the near light times it.
+static float3 g_near_weight = float3(0.0, 0.0, 0.0);
+static float3 g_near_own = float3(0.0, 0.0, 0.0);
+
 // Lights a surface: one sun (GGX specular, Lambert diffuse) plus the
 // ambient light, before exposure and tone mapping. `variance`: the
 // normal's change across the pixel (specular AA); `sun`: how much of the
@@ -1470,6 +1477,7 @@ float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough
     const float3 diffuse_weight = diffuse_color * (lobes.film ? 1.0 - f0 : saturate(1.0 - fss_ess - fms_ems));
     color += (diffuse_weight + fms_ems) * ambient_diffuse + spec_weight * ambient_specular;
     diffuse_part += diffuse_weight * ambient_diffuse;
+    g_near_weight = diffuse_weight + fms_ems; // (what near_light.slang's light is multiplied by)
     // (By night the moon's and the sky's light seen as the rods see it; the
     // lamps' light, added after, keeps its colour, and so does what of it
     // the bounce carries or the voxel cone mirrors: the ambient is greyed
@@ -2751,6 +2759,7 @@ static bool g_mirror = false;
 // (Off in what shade_mirror hands over as well: turn one on again in both.)
 Extras of_view(Extras e) {
     if (!g_mirror) return e;
+    e.near_on = 0u;
     e.far_on = 0u;
     e.reflect_on = 0u;
     e.ao_on = 0u;
@@ -2845,6 +2854,7 @@ float3 shadow_seen_from_pass(Extras extras, uint2 pixel) {
 // own (cs_far): with it in shading, which shades a surface already, that was a fifth larger.
 // What the voxels show along `dir`, between far_start and `mesh_t` metres: rgb their light, a how far
 // they are, metres (0: none met).
+static const float3 k_bare_twigs = float3(0.12, 0.098, 0.08); // linear
 float4 far_light(Frame f, Extras extras, uint2 pixel, float3 dir, float mesh_t, float4 skip) {
     const bool lighting_view = f.debug_view == k_view_lighting;
     const bool far_woods_view = f.debug_view == k_view_far_woods;
@@ -2857,7 +2867,7 @@ float4 far_light(Frame f, Extras extras, uint2 pixel, float3 dir, float mesh_t, 
     w.levels_offset = extras.voxel_levels_offset;
     w.level_count = extras.voxel_level_count;
     w.bricks_per_axis = extras.voxel_bricks_per_axis;
-    w.stand_ins = 1u; // the far field: only what the CPU left out (meshes drawn keep their own look)
+    w.stand_ins = 1u | fallen_leaves(0.5 * f.bare.x); // the far field: only what the CPU left out (meshes drawn keep their own look; a bare tree's twigs are half its crown)
     w.lamps = extras.gi_lamps;
     w.lamps_on = extras.gi_on != 0u ? extras.gi_lamps_on : 0u;
     float t;
@@ -2915,6 +2925,9 @@ float4 far_light(Frame f, Extras extras, uint2 pixel, float3 dir, float mesh_t, 
         const float2 tree = f.season.zw + world.xz;
         albedo = season_color(albedo, f.season.xy, 0.1 + 0.8 * weather_noise(tree, 8.0, 91u),
                               f.season.x < 1.0 ? weather_noise(tree, 8.0, 92u) : 0.0, voxel_turn(packed) == k_turn_grass);
+    }
+    if (f.bare.x > 0.0 && !lighting_view && leaf_voxel(packed) && voxel_turn(packed) == k_turn_leaves) {
+        albedo = lerp(albedo, k_bare_twigs, 0.85 * f.bare.x); // (a bare wood from afar: its twigs)
     }
     if (on_crown && !lighting_view) {
         albedo *= lerp(thin ? k_thin_foot : k_crown_foot, 1.0, crown_h);
@@ -3060,7 +3073,7 @@ Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, flo
     w.levels_offset = extras.voxel_levels_offset;
     w.level_count = extras.voxel_level_count;
     w.bricks_per_axis = extras.voxel_bricks_per_axis;
-    w.stand_ins = 1u; // the far field: only what the CPU left out (meshes drawn keep their own look)
+    w.stand_ins = 1u | fallen_leaves(0.5 * f.bare.x); // the far field: only what the CPU left out (meshes drawn keep their own look; a bare tree's twigs are half its crown)
     w.lamps = extras.gi_lamps;
     w.lamps_on = extras.gi_on != 0u ? extras.gi_lamps_on : 0u;
     // (The far field's voxels, where they stand in front: far_light.)
@@ -3768,6 +3781,7 @@ Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, flo
                      saturate((dot(surface_n, extras.planar_plane.xyz) - 0.99) * 200.0);
         }
     }
+    const bool soft_reflections = (material_flags & k_material_soft_reflections) != 0u;
     if (own && (extras.reflect_on & 1u) != 0u && planar < 0.999) {
         // (Not for hair cards: a card's mirror direction says nothing of
         // strands; the hemisphere's light does for them.)
@@ -3783,10 +3797,11 @@ Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, flo
             const float roughness = clamp(dry_rough, 0.045, 1.0);
             const float3 r = reflect(-safe_normalize(-from_eye, n), n);
             VoxelWorld all_voxels = w;
-            all_voxels.stand_ins = 0u; // everything reflects, not only the far field's stand-ins
-            g_smooth_reflections = (extras.reflect_on & 8u) != 0u && !(g_glass_pass && g_glass_fresnel < k_glass_smooth_fresnel);
+            all_voxels.stand_ins = fallen_leaves(f.bare.x); // everything reflects, not only the far field's stand-ins
+            g_smooth_reflections = (extras.reflect_on & 8u) != 0u && !soft_reflections &&
+                                   !(g_glass_pass && g_glass_fresnel < k_glass_smooth_fresnel);
             cone = trace_reflection(all_voxels, write_buffer(extras.gi_light), f, world, surface_n, r,
-                                    clamp(roughness * roughness, 0.03, 0.577));
+                                    soft_reflections ? 0.577 : clamp(roughness * roughness, 0.03, 0.577));
         }
     }
     if (planar > 0.0) {
@@ -3883,7 +3898,7 @@ Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, flo
         o.subsurface = float4(spread_light / o.skin_color, scatter);
     }
     const float screen_weight =
-        (extras.reflect_on & 2u) != 0u && !lobes.hair && !blade && !leaf // (blades and leaves: wet ones show no images, a ray each a pixel)
+        (extras.reflect_on & 2u) != 0u && !lobes.hair && !blade && !leaf && !soft_reflections // (blades and leaves: wet ones show no images, a ray each a pixel)
             ? ((extras.reflect_on & 4u) != 0u ? saturate((k_glossy_reflection_rough - rough) / k_glossy_reflection_fade)
                                               : saturate((k_screen_reflection_rough - rough) / k_reflection_fade)) *
                   (1.0 - planar) // (a mirror has its image)
@@ -3910,6 +3925,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (air.dust) {
         o.radiance.rgb = apply_dust(extras, f, o.radiance.rgb, view_dir, air.distance, through);
     }
+    g_near_weight *= through; // (the near light is added after: as dimmed by the air as the rest)
     if (o.radiance.a > 0.5) { // (a lit surface or the sky: what a half float holds; plain colours as they are)
         o.radiance.rgb = min(o.radiance.rgb, float3(60000.0, 60000.0, 60000.0));
     }
@@ -3980,7 +3996,7 @@ float mix_in(inout Mixed m, Frame f, float4 radiance, float share) {
 
 // `people`: skin, eyes and hair cards too (ps_people and its kin), or a shader without them, for a
 // part of the screen that shows none.
-Shaded shade_pixel(float4 position, bool spread, bool people) {
+Shaded shade_pixel_turns(float4 position, bool spread, bool people) {
     g_no_people = !people;
     g_bounce_pass = true;
     const uint2 pixel = uint2(position.xy);
@@ -4013,7 +4029,9 @@ Shaded shade_pixel(float4 position, bool spread, bool people) {
     float4 lent = float4(0.0, 0.0, 0.0, 0.0);
     bool lendable = false;
     SunLent sun_lent = no_sun_lent();
+    g_near_weight = float3(0.0, 0.0, 0.0);
     Shaded o = shade_surface(f, extras, position, vis, s, variance, spread, true, true, lent, lendable, sun_lent);
+    g_near_own = g_near_weight;
     if (groups == 0u || extras.edge_on == 0u) {
         return o;
     }
@@ -4066,6 +4084,20 @@ Shaded shade_pixel(float4 position, bool spread, bool people) {
     // here, and the pixel left alone by what follows.
     const float3 exposed = light * f.exposure;
     return plain_output(m.plain + tone_map_screen(f, exposed) * m.lit_share);
+}
+
+// shade_pixel_turns, and for the near light (extras.near_on) the pixel's
+// own surface's diffuse colour left for ambient light: none where the pixel
+// is shown as it is (the background, debug views, a part tone mapped here).
+Shaded shade_pixel(float4 position, bool spread, bool people) {
+    g_near_own = float3(0.0, 0.0, 0.0);
+    const Shaded o = shade_pixel_turns(position, spread, people);
+    const Extras extras = of_view(load_extras(push.extras, push.extras_offset));
+    if (extras.near_on != 0u) {
+        const float3 weight = o.radiance.a > 0.0 ? saturate(g_near_own) : float3(0.0, 0.0, 0.0);
+        write_texture(extras.near_albedo)[uint2(position.xy)] = float4(weight, 1.0);
+    }
+    return o;
 }
 
 struct Output {
@@ -4684,7 +4716,7 @@ bool bounce_surface(Frame f, Extras e, uint2 pixel, out float3 world, out float3
     return true;
 }
 
-VoxelWorld bounce_world(Extras e) {
+VoxelWorld bounce_world(Frame f, Extras e) {
     VoxelWorld w;
     w.pool = e.voxel_pool;
     w.table = e.voxel_table;
@@ -4692,7 +4724,7 @@ VoxelWorld bounce_world(Extras e) {
     w.levels_offset = e.voxel_levels_offset;
     w.level_count = e.voxel_level_count;
     w.bricks_per_axis = e.voxel_bricks_per_axis;
-    w.stand_ins = 1u;
+    w.stand_ins = 1u | fallen_leaves(0.5 * f.bare.x); // (as far_light)
     w.lamps = e.gi_lamps;
     w.lamps_on = e.gi_on != 0u ? e.gi_lamps_on : 0u;
     return w;
@@ -4757,7 +4789,7 @@ float bounce_weight(uint2 odd, uint k) {
 void bounce_group(uint3 group, uint3 thread, uint index) {
     const Frame f = load_frame(push.frame, push.frame_offset);
     const Extras extras = load_extras(push.extras, push.extras_offset);
-    const VoxelWorld w = bounce_world(extras);
+    const VoxelWorld w = bounce_world(f, extras);
     // (In this pass's push the land's heights stand in fields it has no other use for: renderer.cpp.)
     LandMap land;
     land.buffer = push.depth;

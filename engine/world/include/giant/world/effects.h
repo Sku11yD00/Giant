@@ -4,7 +4,8 @@
 // a waterfall. Plain data, saved with the scene and the world; an entity
 // runs one where it stands (EntityEffect), and the editor spawns them.
 //
-// A built-in library (smoke, fire (with its glow), sparks, dust_kick, spray, surf_spray, mist, splash, embers,
+// A built-in library (smoke, fire (with its glow), sparks, dust_kick, spray, bubbles, drips, surf_spray, mist, splash,
+// splash_crown and splash_drops (what goes into water), embers,
 // debris_chips, splinters, brick_chips,
 // plaster_chips, glass_shards, break_dust, brick_dust, plaster_dust, explosion, blast_smoke, leaves, rain_splash, grit) is always there, a look and an effect of each name; a
 // scene's own of the same name stands in for the built-in one.

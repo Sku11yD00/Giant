@@ -656,6 +656,9 @@ struct Material {
     // tinted by the base colour) to the side away from it.
     bool two_sided = false;
     float translucency = 0.0f;
+    // Reflections a wide soft glow, never sharp (render::Material::soft_reflections). For what the engine
+    // draws in its thousands (icicles): not an entity's setting, and not saved.
+    bool soft_reflections = false;
     // The colour of that light through it (linear, 0 to 4; times maps.through), in the base
     // colour's place: a leaf's light through it is yellower than its face (a file's
     // KHR_materials_diffuse_transmission, Unreal's subsurface colour). None: its base colour.
@@ -1271,6 +1274,9 @@ struct Lighting {
     Vec3 ground_color{0.22f, 0.2f, 0.18f};  // light bounced from below
     float ambient_intensity = 0.6f;         // multiplies sky and ground light
     float exposure = 1.0f;                  // camera brightness, before tone mapping
+    // How far the moon stands before the sun, by day (clock.h's eclipse_light): 0 clear of it, 1 a total
+    // eclipse. Negative: the same from the sun's other side, so 0 to 1 and then -1 to 0 has it cross.
+    float eclipse = 0.0f;
     // The light is the moon's (clock.h's lighting at night; never saved): its colour is
     // taken as it is above the air (weather.h's sun_above_air).
     bool moon = false;
@@ -1865,6 +1871,7 @@ struct Water {
     Vec3 absorption{0.45f, 0.09f, 0.065f}; // light lost a metre through it, per channel (clear water: red first)
     float turbidity = 0.1f;           // 0 clear to 1 muddy: how much light it scatters back
     float waves = 1.0f;               // 0 still to 4: how high the wind raises its waves
+    float litter = 0.3f;              // lake and river: leaves and twigs afloat on it, 0 none to 1 as under trees in autumn
     bool visible = true;              // hidden: not there (not drawn, nothing floats)
     bool from_recipe = false;         // made by the ground recipe's rivers (made again when it changes)
     float bed_depth = 0.0f;           // lake and river: how deep (metres) the editor keeps its bed dug, and its banks; 0: its ground is its author's
@@ -2041,6 +2048,11 @@ public:
     std::vector<WeatherZone> weather_zones;
     // The scene's weather is the same everywhere: its zones are kept but none is there.
     bool weather_everywhere = false;
+    // How much of the weather gets on the camera's lens (0 none to 1): drops of rain and spray that run down
+    // and dry, frost from the edges in in the cold. The view's alone.
+    float weather_on_lens = 0.0f;
+    // Icicles under what overhangs while snow lies and it freezes, by themselves: how much of their length, 0 none to 1.
+    float icicles = 1.0f;
 
     // Damage kept (damage.h), by cell: copied, saved and loaded with the
     // scene, not undone by itself (commands record it). Setting a cell's
@@ -2210,6 +2222,8 @@ struct WorldIndex {
     std::vector<BuildingSet> building_sets;
     std::vector<WeatherZone> weather_zones;
     bool weather_everywhere = false; // as Scene::weather_everywhere
+    float weather_on_lens = 0.0f;    // as Scene::weather_on_lens
+    float icicles = 1.0f;            // as Scene::icicles
     std::vector<std::string> meshes; // imported when the world opens
     std::vector<CellCoord> cells;    // cells that have a file
     // The ground: one sample spacing and material for every tile, and the

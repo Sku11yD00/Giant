@@ -44,12 +44,18 @@ struct ClockLight {
     world::Lighting lighting;
     std::optional<float> daylight;
     float stars_out = 0.0f; // world::stars_out (0 without a clock: no stars are drawn)
+    // An eclipse of the sun (world::eclipse_light), `lighting` dimmed by it already; the sky's own light
+    // (weather_sky) by `sky_lighting`, and the flat colours' background times `eclipse.sky`. By day alone:
+    // the moon's light has none.
+    world::EclipseLight eclipse;
+    world::Lighting sky_lighting;
 };
 ClockLight clock_light(const world::Lighting& lighting, const world::Clock& clock);
 
 // The night sky drawn by a clock (on): the stars turned to the hour and
 // out as the dusk deepens, and the disc the moon's (by its phase) while it
 // is the light. Off: the sky as it was.
-void clock_sky(render::Sky& sky, const world::Clock& clock);
+// With an eclipse (`light`, clock_light's), clock or none: the moon before the sun, and stars at the full.
+void clock_sky(render::Sky& sky, const world::Clock& clock, const ClockLight& light);
 
 } // namespace giant::editor

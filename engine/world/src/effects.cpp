@@ -137,6 +137,40 @@ std::vector<ParticleLook> make_looks() {
         out.push_back(l);
     }
     {
+        ParticleLook l = look("bubbles"); // air carried down with what goes into water: it slows, then rises (seen under water only)
+        l.life_min = 0.8f;
+        l.life_max = 1.3f;
+        l.size_start = 0.012f;
+        l.size_end = 0.03f;
+        l.color_start = {0.85f, 0.95f, 1.0f};
+        l.color_end = {0.9f, 0.97f, 1.0f};
+        l.opacity_start = 0.75f;
+        l.opacity_end = 0.0f;
+        l.gravity = 0.0f;
+        l.buoyancy = 1.4f; // (against the drag: rising at 0.35 m/s)
+        l.drag = 4.0f;
+        l.wind = 0.0f;
+        l.wobble = 0.04f;
+        l.soft = 0.02f;
+        out.push_back(l);
+    }
+    {
+        ParticleLook l = look("drips"); // water running off what came out of it: a few drops falling
+        l.life_min = 0.35f;
+        l.life_max = 0.6f;
+        l.size_start = 0.009f;
+        l.size_end = 0.007f;
+        l.color_start = {0.8f, 0.86f, 0.9f};
+        l.color_end = {0.8f, 0.86f, 0.9f};
+        l.opacity_start = 0.65f;
+        l.opacity_end = 0.35f;
+        l.form = ParticleForm::streak;
+        l.wind = 0.1f;
+        l.collide = ParticleCollision::die; // (not through a floor or a bridge)
+        l.soft = 0.01f;
+        out.push_back(l);
+    }
+    {
         ParticleLook l = look("mist"); // fine water hanging in the air (a waterfall's foot)
         l.life_min = 4.0f;
         l.life_max = 8.0f;
@@ -190,6 +224,42 @@ std::vector<ParticleLook> make_looks() {
         l.wobble = 0.15f;
         l.soft = 0.35f;
         l.form = ParticleForm::wisp;
+        out.push_back(l);
+    }
+    {
+        // What goes into water throws up: a crown of water torn to shreds round it, and the drops flying off that
+        // (all of it was `spray`, round white dots however big the thing: PC water_place12).
+        ParticleLook l = look("splash_crown");
+        l.life_min = 0.35f;
+        l.life_max = 0.75f;
+        l.size_start = 0.22f;
+        l.size_end = 0.6f;
+        l.color_start = {0.9f, 0.94f, 0.97f};
+        l.color_end = {0.9f, 0.94f, 0.97f};
+        l.opacity_start = 0.75f;
+        l.opacity_end = 0.0f;
+        l.drag = 0.8f;
+        l.wind = 0.2f;
+        l.wobble = 0.03f;
+        l.soft = 0.1f;
+        l.form = ParticleForm::wisp;
+        out.push_back(l);
+    }
+    {
+        ParticleLook l = look("splash_drops");
+        l.life_min = 2.8f; // (longer than a great splash's highest drops fly: gone where they land)
+        l.life_max = 3.0f;
+        l.size_start = 0.022f;
+        l.size_end = 0.012f;
+        l.color_start = {0.85f, 0.9f, 0.94f};
+        l.color_end = {0.85f, 0.9f, 0.94f};
+        l.opacity_start = 0.85f;
+        l.opacity_end = 0.4f;
+        l.drag = 0.25f;
+        l.wind = 0.15f;
+        l.soft = 0.02f;
+        l.form = ParticleForm::streak;
+        l.collide = ParticleCollision::die;
         out.push_back(l);
     }
     {
@@ -553,10 +623,37 @@ std::vector<Effect> make_effects() {
     }
     out.push_back({"spray", {emitter("spray", 0.0f, 60, 25.0f, 3.0f, 6.0f, true)}, 0.0f, {}});
     {
+        Emitter e = emitter("bubbles", 0.0f, 220, 50.0f, 1.0f, 4.0f, false);
+        e.shape = EmitterShape::sphere;
+        e.size = {0.15f, 0.0f, 0.0f};
+        e.offset = {0.0f, -0.4f, 0.0f}; // (gone before they are back at the surface)
+        e.direction = {0.0f, -1.0f, 0.0f};
+        out.push_back({"bubbles", {e}, 0.0f, {}});
+    }
+    {
+        Emitter e = emitter("drips", 0.0f, 3, 30.0f, 0.0f, 0.3f, true);
+        e.shape = EmitterShape::sphere;
+        e.size = {0.08f, 0.0f, 0.0f};
+        e.direction = {0.0f, -1.0f, 0.0f};
+        out.push_back({"drips", {e}, 0.0f, {}});
+    }
+    {
         Emitter e = emitter("surf_spray", 0.0f, 8, 45.0f, 1.5f, 4.0f, true);
         e.shape = EmitterShape::sphere;
         e.size = {0.5f, 0.0f, 0.0f};
         out.push_back({"surf_spray", {e}, 0.0f, {}});
+    }
+    {
+        Emitter e = emitter("splash_crown", 0.0f, 16, 30.0f, 1.5f, 3.0f, true);
+        e.shape = EmitterShape::disc;
+        e.size = {0.4f, 0.0f, 0.0f};
+        out.push_back({"splash_crown", {e}, 0.0f, {}});
+    }
+    {
+        Emitter e = emitter("splash_drops", 0.0f, 50, 35.0f, 1.5f, 4.0f, true);
+        e.shape = EmitterShape::disc;
+        e.size = {0.4f, 0.0f, 0.0f};
+        out.push_back({"splash_drops", {e}, 0.0f, {}});
     }
     {
         Emitter e = emitter("mist", 8.0f, 0, 180.0f, 0.1f, 0.4f, false);

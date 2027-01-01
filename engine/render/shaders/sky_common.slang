@@ -120,7 +120,7 @@ struct Sky {
     uint cover;           // read descriptor: camera-relative height of what is on top (r32)
     float2 cover_origin;  // camera-relative x, z of the cover map's corner
     float cover_size;     // metres
-    uint weather_flags;   // bit 0: falling; bit 1: wet and snowy surfaces; bit 2: the cover map; bit 3: sand in the air
+    uint weather_flags;   // bit 0: falling; bit 1: wet and snowy surfaces; bit 2: the cover map; bit 3: sand in the air; top byte: leaves fallen (voxel_march.slang fallen_leaves)
     float blown;          // 0 to 1: dry snow lifted off the ground by a gale (atmosphere bits 8-15)
     float high_clouds;    // 0 to 1: thin ice cloud at k_high_cloud_height
     float2 high_at;       // the camera's place in the high clouds' pattern, in repeats of it
@@ -139,7 +139,7 @@ struct Sky {
     float3 celestial_x;   // the night sky: rows taking a world direction into the stars' frame
     float stars;          // their brightness (0: none)
     float3 celestial_y;
-    float moon;           // 1: the disc is the moon
+    float moon;           // 1: the disc is the moon; -1 to -2: the moon stands before the sun (eclipsed_sun)
     float3 celestial_z;
     float moon_lit;       // the share of the moon's disc lit (its light carries it already)
     float3 moon_sun;      // towards the sun, lighting the moon's disc
@@ -1093,6 +1093,45 @@ float3 aurora_seen(Sky s, float3 dir) {
     return light * (k_aurora_light * s.aurora_seen_at);
 }
 
+// The sun with the moon before it (render::Sky::eclipse), over the sky `c`: what is left of the disc as bright as
+// the whole sun's; and as the day goes, the corona round the moon, streaming furthest to two sides, and a
+// dusk low all round the horizon, lit from beyond the moon's shadow. `disc`: the sun or moon, 0 to 1 (no stars there).
+static const float k_sun_radius = 0.00465;         // radians (src/eclipse.h and world/clock.h have the same two)
+static const float k_eclipse_moon_radius = 0.005;
+float3 eclipsed_sun(Sky s, float3 c, float3 dir, float mu, float plain, float veil, out float disc) {
+    const float3 sun = s.sun_light / s.moon_lit; // as it shines uncovered
+    const float dark = saturate(-s.moon - 1.0);
+    disc = 0.0;
+    if (mu > 0.99) {
+        const float3 to_moon = s.moon_sun;
+        const float soft = max(0.5 * s.pixel_angle, 0.0001);
+        const float3 off = dir - to_moon * dot(dir, to_moon);
+        const float from_moon = length(off);
+        const float apart = length(to_moon - s.sun_direction) / (k_sun_radius + k_eclipse_moon_radius);
+        // (The plain sun's soft disc gives way to one with an edge, and the moon comes in, over the first tenth: no jump.)
+        const float begun = 1.0 - smoothstep(0.9, 1.0, apart);
+        const float moon = begun - begun * smoothstep(k_eclipse_moon_radius - soft, k_eclipse_moon_radius + soft, from_moon);
+        const float from_sun = length(dir - s.sun_direction * mu);
+        const float round = 1.0 - smoothstep(k_sun_radius - soft, k_sun_radius + soft, from_sun);
+        const float face = lerp(plain, round, begun);
+        // (Less the moon, not times what it leaves: with pixels wider than the two edges are apart, a ring of sun
+        // shone round a moon that covers it whole.)
+        c += sun * (max(face - moon, 0.0) * 2000.0 * veil);
+        disc = max(face, moon);
+        if (dark > 0.0) {
+            const float x = max(from_moon / k_eclipse_moon_radius, 1.0);
+            const float3 right = normalize(float3(-s.sun_direction.z, 0.0, s.sun_direction.x) + float3(1e-5, 0.0, 0.0));
+            const float a = atan2(dot(off, cross(right, s.sun_direction)), dot(off, right) + 1e-9);
+            const float far = 1.05 + 0.32 * cos(2.0 * a - 0.7) + 0.11 * sin(5.0 * a + 2.0) + 0.07 * sin(9.0 * a + 0.7) + 0.04 * sin(17.0 * a + 4.0);
+            c += sun * float3(1.0, 0.97, 0.94) * (0.12 * dark * (1.0 - moon) * veil * pow(x, -4.6 / far));
+        }
+    }
+    // (Over the horizon alone, dipped as it is from high up: the far land under it is lit as the scene's.)
+    const float horizon = -sqrt(2.0 * max(s.cam_alt, 0.0) / 6.36e6);
+    const float low = exp(-9.0 * abs(dir.y)) * smoothstep(horizon - 0.002, horizon + 0.002, dir.y);
+    return c + dot(sun, float3(0.2126, 0.7152, 0.0722)) * float3(1.0, 0.5, 0.24) * (0.006 * dark * low);
+}
+
 // What the sky shows along `dir`: the air, the sun's disc (or the moon's,
 // lit by its phase), and at night the stars behind them.
 float3 sky_background(Sky s, float3 dir) {
@@ -1123,6 +1162,9 @@ float3 sky_background(Sky s, float3 dir) {
             shade = 2.0 * lit / (lit + max(view, 0.05)) / max(s.moon_lit, 0.05) + 0.01;
         }
         c += s.sun_light * (disc * shade * 2000.0 * (1.0 - 0.6 * high.a));
+    } else if (s.moon < -0.5) {
+        const float plain = disc;
+        c = eclipsed_sun(s, c, dir, mu, plain, 1.0 - 0.6 * high.a, disc);
     } else {
         c += s.sun_light * (disc * 2000.0 * (1.0 - 0.6 * high.a));
     }
