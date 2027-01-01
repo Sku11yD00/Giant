@@ -657,7 +657,7 @@ Renderer::~Renderer() {
           m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_cover_guide_pass, m_shelter_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
-          m_ao_gtao, m_ao_denoise, m_near_gather, m_near_denoise, m_near_add, m_bounce_pass, m_bounce_glass_pass, m_sun_view_pass, m_far_pass, m_sun_pass, m_sun_open_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_water_over, m_particle_prepare, m_particle_draw, m_particle_composite,
+          m_ao_gtao, m_ao_denoise, m_near_gather, m_near_denoise, m_near_add, m_bounce_pass, m_bounce_glass_pass, m_sun_view_pass, m_far_pass, m_sun_pass, m_sun_open_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_water_over, m_water_line, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_people, m_people_direct, m_people_spread, m_people_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
@@ -1170,6 +1170,11 @@ bool Renderer::init() {
     water.depth = rhi::DepthMode::test_write;
     water.name = "water: over the seas";
     pipelines.add(m_water_over, water);
+    water.vertex = shaders::water_copy_vs();
+    water.pixel = shaders::water_line_ps();
+    water.depth = rhi::DepthMode::none;
+    water.name = "water: its line across the lens";
+    pipelines.add(m_water_line, water);
     rhi::GraphicsPipelineDesc particles;
     particles.vertex = shaders::particles_vs();
     particles.pixel = shaders::particles_ps();
@@ -1348,7 +1353,7 @@ bool Renderer::init() {
           m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_cover_guide_pass, m_shelter_pass,
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
           m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_near_gather, m_near_denoise, m_near_add, m_bounce_pass, m_bounce_glass_pass, m_sun_pass, m_sun_open_pass, m_sun_view_pass, m_far_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
-          m_water, m_water_sea, m_water_lip, m_water_over, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
+          m_water, m_water_sea, m_water_lip, m_water_over, m_water_line, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
           m_resolve_direct_spread, m_people, m_people_direct, m_people_spread, m_people_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
         if (!p.valid()) {
@@ -9227,15 +9232,26 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     // Riding the swell, the camera's water may be as high as its highest crest.
     const bool under_swell = under.swell && swell_count > 0;
     double under_reach = 0.0;
+    double under_rides = 0.0; // how high the swell stands at the camera now
     if (under_swell) {
         const gpu::WaterLook packed = pack_water_look(under.look);
-        for (u32 i = 0; i < swell_count; ++i) under_reach += static_cast<double>(swell[i].amplitude) * packed.waves;
+        for (u32 i = 0; i < swell_count; ++i) {
+            under_reach += static_cast<double>(swell[i].amplitude) * packed.waves;
+            under_rides += static_cast<double>(swell[i].amplitude) * packed.waves * std::sin(static_cast<double>(swell[i].phase));
+        }
     }
     const float aspect = m_aspect;
     const float tan_y = std::tan(degrees_to_radians(std::clamp(frame.view.vertical_fov_degrees, 1.0f, 170.0f)) * 0.5f);
+    const float near_plane = std::max(frame.view.near_plane, 1e-4f);
+    // The waterline across the lens (ps_line): what it covers to each side of the surface, at the near plane (a
+    // little more than its half breadth and its lap; water.slang's k_line_broad and k_line_lap, of the picture's
+    // height, and its least of 1.5 pixels).
+    constexpr double k_water_line_broad = 0.013;
+    const float line = std::isfinite(frame.settings.water_line) ? std::clamp(frame.settings.water_line, 0.0f, 3.0f) : 0.0f;
+    const double line_reach = line > 0.0f ? 1.6 * 2.0 * std::max(k_water_line_broad * line, 1.5 / std::max(m_height, 1u)) * tan_y * near_plane : 0.0;
     const bool under_on = under.on && std::isfinite(under.level) &&
                           near_plane_under(frame.view.orientation, tan_y, aspect,
-                                           std::max(frame.view.near_plane, 1e-4f), under_level + under_reach);
+                                           near_plane, under_level + under_reach + line_reach);
     // The seas (a bad level: left out).
     std::array<SeaSurface, k_max_seas> seas{};
     u32 sea_count = 0;
@@ -9253,7 +9269,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         return light;
     }
     WaterBatch batch = pack_water(frame.water_vertices, frame.water_indices, frame.water_looks, frame.view.position,
-                                  frame.water_indices_under_seas);
+                                  frame.water_indices_under_seas, frame.water_seconds);
     m_stats.water_dropped = batch.dropped;
     m_stats.water_overflow = batch.overflow || seas_left_out;
     if (!under_on && sea_count == 0 && !sim_on && batch.indices.empty()) return light;
@@ -9302,7 +9318,9 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     // What stands in the water: right after the waves (the shader finds it there: no room in the
     // push), a count and a circle round all they reach, then the nearest k_max_water_obstacles,
     // camera-relative.
-    const usize obstacles_at = aligned(waves_at + waves.size() * sizeof(gpu::WaterWave));
+    // (And after them a breath of wind's, whatever blows: the little waves that gather the sun's shafts.)
+    const std::array<gpu::WaterWave, k_water_waves> little_waves = water_waves(still_water_wind(frame.wind.velocity), frame.water_seconds, frame.view.position);
+    const usize obstacles_at = aligned(waves_at + 2 * waves.size() * sizeof(gpu::WaterWave));
     const u32 obstacle_count =
         static_cast<u32>(std::min<usize>(frame.water_obstacles.size(), k_max_water_obstacles));
     // The sea's bed (k_water_bed_bytes, right before the swell: the shader finds it there): where the
@@ -9313,7 +9331,11 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     const usize swell_at = bed_at + gpu::k_water_bed_bytes;
     const std::vector<float>& radii = sea_radii();
     const usize radii_at = aligned(swell_at + swell.size() * sizeof(gpu::SwellWave));
-    const usize total = radii_at + radii.size() * sizeof(float);
+    // Under water, how the little waves gather the sun's light, round the line to it (at most 8 KB).
+    const Vec3 to_sun = normalize_or_zero(frame.lighting.sun_direction);
+    const bool shafts_on = under_on && frame.settings.water_shafts > 0.0f && to_sun.y > 0.0f;
+    const usize beams_at = aligned(radii_at + radii.size() * sizeof(float));
+    const usize total = shafts_on ? beams_at + k_shaft_beams * sizeof(float) : radii_at + radii.size() * sizeof(float);
     // Written straight into this frame's transient memory.
     const rhi::TransientMemory memory = cmd.allocate(static_cast<u32>(total));
     if (memory.data == nullptr) return light; // out of memory: the device is lost
@@ -9326,6 +9348,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     if (!batch.indices.empty()) std::memcpy(bytes + indices_at, batch.indices.data(), batch.indices.size() * sizeof(u32));
     std::memcpy(bytes + looks_at, batch.looks.data(), batch.looks.size() * sizeof(gpu::WaterLook));
     std::memcpy(bytes + waves_at, waves.data(), waves.size() * sizeof(gpu::WaterWave));
+    std::memcpy(bytes + waves_at + waves.size() * sizeof(gpu::WaterWave), little_waves.data(), little_waves.size() * sizeof(gpu::WaterWave));
     {
         u32 given = 0;
         gpu::WaterObstacle* const out = reinterpret_cast<gpu::WaterObstacle*>(bytes + obstacles_at + 16);
@@ -9370,8 +9393,17 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         water_wakes(frame, chop);
         water_foam_pattern(frame, chop);
         water_sea_ice(frame, chop);
+        const auto amount = [](float a) { return std::isfinite(a) ? std::clamp(a, 0.0f, 3.0f) : 0.0f; };
+        chop.shafts = amount(frame.settings.water_shafts);
+        chop.specks = amount(frame.settings.water_specks);
+        chop.line = amount(frame.settings.water_line);
+        if (shafts_on) {
+            chop.shaft_beams = static_cast<u32>(beams_at - chop_at);
+            water_shaft_beams(little_waves, to_sun, static_cast<float>(under_level),
+                              {reinterpret_cast<float*>(bytes + beams_at), k_shaft_beams});
+        }
+        std::memcpy(bytes + chop_at, &chop, sizeof chop);
         if (chop.on != 0u) {
-            std::memcpy(bytes + chop_at, &chop, sizeof chop);
             m_stats.water_chop = (chop.on & 1u) != 0u;
             m_stats.water_ripples = (chop.on & 2u) != 0u;
             m_stats.water_wakes = (chop.on & 32u) != 0u;
@@ -9535,6 +9567,19 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     push.whitecap_z = open_water.whitecap_z;
     if (sea_count > 0) cmd.set_pipeline(m_water);
     draw_rest(true);
+    // Half under: the water clinging to the lens along the line, over all of it. (On a swell the surface leans
+    // over the near plane's few centimetres: by half their length at most.)
+    const double line_level = under_level + under_rides;
+    const double line_slack = line_reach + (under_swell ? 0.5 * near_plane * (1.0 + tan_y * std::max(aspect, 1.0f)) : 0.0);
+    if (under_on && line > 0.0f && near_plane_under(frame.view.orientation, tan_y, aspect, near_plane, line_level + line_slack) &&
+        near_plane_over(frame.view.orientation, tan_y, aspect, near_plane, line_level - line_slack)) {
+        push.sea_on = 0u;
+        cmd.set_pipeline(m_water_line);
+        cmd.push(push);
+        cmd.draw(3);
+        m_stats.post_draws += 1;
+        m_stats.water_line = true;
+    }
     m_stats.underwater = under_on;
     m_stats.water_triangles = triangles;
     cmd.end_render_pass();

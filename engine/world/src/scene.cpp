@@ -1534,7 +1534,8 @@ Json water_json(std::span<const Water> waters) {
                   {"color", Json::array({w.color.x, w.color.y, w.color.z})},
                   {"absorption", Json::array({w.absorption.x, w.absorption.y, w.absorption.z})},
                   {"turbidity", w.turbidity},
-                  {"waves", w.waves}};
+                  {"waves", w.waves},
+                  {"litter", w.litter}};
         o["level"] = w.level; // (both always: what a body of another kind kept comes back too)
         o["flow"] = w.flow;
         if (!w.outline.empty()) {
@@ -3859,6 +3860,7 @@ void read_water(Reader& root, std::vector<Water>& out, std::string& error) {
         r.vec3("absorption", w.absorption, 0, 10);
         r.number("turbidity", w.turbidity, 0, 1);
         r.number("waves", w.waves, 0, 4);
+        r.number("litter", w.litter, 0, 1);
         r.boolean("visible", w.visible);
         r.boolean("from_recipe", w.from_recipe);
         r.number("bed_depth", w.bed_depth, 0, k_most_water_bed);

@@ -804,6 +804,12 @@ struct Decal {
     DecalShape shape = DecalShape::disc;
     float softness = 0.1f; // edge fade, as a fraction of the stamp
     u32 seed = 0;          // varies splat and cracks
+    // A wet decal's: a wet patch on what faces its +Y (a footprint, what dripped there), as uneven in
+    // outline as a splat (seeded), fading over `softness` from its rim; not all of the box.
+    bool patch = false;
+    // A patch shaped as a foot's sole, its toes toward +Z: 1 a left foot's, -1 a right one's (toward +Z, left is
+    // toward +X); 0: uneven, as above.
+    i8 foot = 0;
     // A hole this many metres deep seen in it (0: flat): disc, rectangle and splat stamps look
     // sunk into the surface (a pothole, a crater; a dent, always) by parallax, their walls and floor shaded
     // with the bent normal and darker deeper; the surface itself stays where it is (its
@@ -1170,7 +1176,8 @@ public:
 // Particles born together: `count` from around `position` (within
 // `spread` metres), going `direction` (within `cone_degrees` of it; 180:
 // any way) at speed_min to speed_max metres a second, plus `velocity` (what
-// they came off). Those that fall to `ground` (a height) stop there. The
+// they came off). Those that fall to `ground` (a height) stop there
+// (a style that dies where it meets the world: are gone). The
 // same seed gives the same particles.
 struct ParticleBurst {
     u32 style = 0; // into FrameInput::particle_styles
@@ -1814,6 +1821,12 @@ struct RenderSettings {
     // The waves and the foam what moves in the water makes (FrameInput::water_wakes): rings round what falls
     // in or bobs, the V behind what wades, swims or sails, over any water, the sea's too. Off: none drawn.
     bool water_wakes = true;
+    // Under water: how strong the shafts the sun's light comes down in are (0: an even light, 1: as real, to 3),
+    // and how much drifts in the water, specks that catch the light (0: none, 1: as much as its turbidity says, to 3).
+    float water_shafts = 1.0f;
+    float water_specks = 1.0f;
+    // Half under water: how broad the band is where the water clings to the lens (0: a hard edge, 1: as real, to 3).
+    float water_line = 1.0f;
     // The foam drawn through pictures of real foam (a sea's lace, a river's white water: built in,
     // engine/render/data) instead of the pattern worked out from scattered points, whose lace of cells read
     // as a honeycomb where foam lay thin and wide. Off: that pattern. (Both are made at start-up and written
@@ -1943,6 +1956,11 @@ struct WaterLook {
     // The share of the wind's whitecaps it has (0 to 1; a sea has all of them whatever this says): a river none,
     // its waves are the current's; a lake the fewer the calmer it is.
     float caps = 1.0f;
+    // How many leaves and twigs float on it (0 none to 1 as under trees in autumn): carried down a river's own
+    // course (WaterVertex::course_along) at `flow` m/s, the speed the river runs (0: still water, on which they lie
+    // at rest).
+    float litter = 0.0f;
+    float flow = 0.0f;
 };
 struct WaterVertex {
     DVec3 position{}; // world, on the surface
@@ -2603,6 +2621,7 @@ struct RenderStats {
     u32 water_triangles = 0;      // water triangles drawn (in view or not: the GPU clips them)
     bool water_overflow = false;  // past k_max_water_vertices or _triangles: some left out
     u32 water_dropped = 0;        // triangles left out for bad indices or numbers
+    bool water_line = false;      // the waterline was drawn across the lens (RenderSettings::water_line)
     bool underwater = false;      // some of the view was under water (FrameInput::underwater)
     u32 water_sim_steps = 0;      // steps the water that moves took this frame (FrameInput::water_sim)
     u32 water_sim_cells = 0;      // its window's cells (0: none started)
@@ -3485,6 +3504,7 @@ private:
     rhi::PipelineHandle m_water;      // the surfaces, into m_water_light
     rhi::PipelineHandle m_water_sea;  // a sea's surface: tested against and written to m_water_depth
     rhi::PipelineHandle m_water_lip;  // its breakers' lips: tested against it, not written
+    rhi::PipelineHandle m_water_line; // where the lens is half under: the water clinging to it, over all of it
     rhi::PipelineHandle m_water_over; // where other water will cover the seas: only their depth
     rhi::PipelineHandle m_particle_prepare;   // particles (shaders/particles.slang): each lit once,
     rhi::PipelineHandle m_particle_draw;      // their quads into the half-size sums,

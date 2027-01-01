@@ -43,7 +43,7 @@ Json name_schema() {
 Json vec3_json(const Vec3& v) { return Json::array({v.x, v.y, v.z}); }
 Vec3 vec(const Json& v) { return {v[0].get<float>(), v[1].get<float>(), v[2].get<float>()}; }
 
-constexpr const char* k_built_ins = "smoke, fire, sparks, dust_kick, spray, surf_spray, mist, splash, embers, debris_chips, splinters, leaves, rain_splash, grit";
+constexpr const char* k_built_ins = "smoke, fire, sparks, dust_kick, spray, bubbles, drips, surf_spray, mist, splash, splash_crown, splash_drops, embers, debris_chips, splinters, leaves, rain_splash, grit";
 
 Json look_properties() {
     const double pull = world::k_max_look_pull, size = world::k_max_look_size;
@@ -757,8 +757,8 @@ void register_effects_commands(ai::CommandRegistry& registry, EditorState& state
              "left out `on_water`, a storm's `leaves` and `grit` and those left out `sheltered` (something "
              "overhead); "
              "and `events`: effects the world's events set off so far (shots' `hits`, `splashes` into water, "
-             "`dust` thrown up by collapses, felled trees and craters, the player's running `steps`) and those "
-             "`refused` past the spawned cap.",
+             "`dust` thrown up by collapses, felled trees and craters, the player's running `steps` and `breaths` out under water, seen from there) and those "
+             "`refused` past the spawned cap (a splash: past the waterfalls' share of a frame's particles, which it is made of).",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties", {{"built_in", {{"type", "boolean"}, {"description", "Every field of the built-in "
@@ -816,7 +816,7 @@ void register_effects_commands(ai::CommandRegistry& registry, EditorState& state
                  emitting["breaking"] = {{"born", st.breaks}, {"cut", st.breaks_cut}};
                  emitting["smoke"] = {{"born", st.smoke}, {"cut", st.smoke_cut}};
                  emitting["events"] = {{"hits", ev.hits},   {"splashes", ev.splashes}, {"dust", ev.dust},
-                                       {"steps", ev.steps}, {"refused", ev.refused}};
+                                       {"steps", ev.steps}, {"breaths", ev.breaths}, {"refused", ev.refused}};
              }
              return CommandResult::success({{"emitting", std::move(emitting)},
                                             {"particle_looks", std::move(look_list)},

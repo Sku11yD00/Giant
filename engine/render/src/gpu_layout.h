@@ -242,7 +242,7 @@ struct Decal {
     float emissive_roughness[4];
     float metallic;
     float softness;
-    u32 shape; // the shape in the low 16 bits, the hole's depth (centimetres) in the high 16
+    u32 shape; // the shape in the low 8 bits, its flags (decals.h) above it, the hole's depth (centimetres) in the high 16
     u32 seed;
     // An image decal's read descriptors (rhi::k_no_descriptor: none): colour, normal,
     // roughness, height.
@@ -1653,7 +1653,8 @@ struct WaterLook {
     float waves;
     float surf; // 0 to 1
     float caps; // 0 to 1
-    float pad[2];
+    float litter;  // 0 to 1
+    float carried; // metres downstream its litter has gone, wrapped at k_water_course_period; under 0: it does not run
 };
 static_assert(sizeof(WaterLook) == 48);
 // One travelling wave: height steepness / k * sin(k * dot(dir, xz) + phase),
@@ -1717,10 +1718,14 @@ struct WaterChop {
     float wake_at_x[2]; // the camera's place in each
     float wake_at_z[2];
     float wake_centre[2]; // the squares' middle, camera-relative (x, z)
-    u32 pad[2];
+    float shafts;         // RenderSettings::water_shafts and water_specks
+    float specks;
+    float line; // RenderSettings::water_line
+    u32 shaft_beams; // where the shafts' beams are (water_shaft_beams), bytes after this; 0: none
+    float spare[2];
 };
-static_assert(sizeof(WaterChop) == 160);
-inline constexpr u32 k_water_chop_bytes = 160;
+static_assert(sizeof(WaterChop) == 176);
+inline constexpr u32 k_water_chop_bytes = 176;
 struct WaterPush {
     u32 frame;
     u32 frame_offset;
