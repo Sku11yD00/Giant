@@ -189,6 +189,7 @@ struct Hit {
     bool always_mesh; // never a far-field stand-in (terrain tiles)
     float laid_soft; // a laid mesh's soft edge here (common.slang's laid_uv), 0: none
     float4 laid_section; // a road's half width there, metres, and how far it lies on another road (cluster_laid)
+    float2 laid_near; // and how near its left and right edges are to one, 1 on it
     bool laid;       // a laid mesh's (a road's: its drawn depth is raised toward the eye, raster.slang)
     float3 paint; // hair cards: the colour painted on the vertices (1: none; vertex_paint)
     float detail_variance; // skin's detail bumps too fine to draw, as normal_variance's (skin_detail sets it)
@@ -203,6 +204,7 @@ Hit no_hit() {
     h.uv = float2(0.0, 0.0);
     h.laid_soft = 0.0;
     h.laid_section = float4(0.0, 0.0, 0.0, 0.0);
+    h.laid_near = float2(0.0, 0.0);
     h.laid = false;
     h.uv_dx = float2(0.0, 0.0);
     h.uv_dy = float2(0.0, 0.0);
@@ -314,6 +316,9 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     float4 t2;
     float3 laid_soft = float3(0.0, 0.0, 0.0); // each corner's soft edge (a laid mesh's)
     float4 laid0 = float4(0.0, 0.0, 0.0, 0.0); // and its road's section (cluster_laid)
+    float2 near0 = float2(0.0, 0.0);
+    float2 near1 = float2(0.0, 0.0);
+    float2 near2 = float2(0.0, 0.0);
     float4 laid1 = float4(0.0, 0.0, 0.0, 0.0);
     float4 laid2 = float4(0.0, 0.0, 0.0, 0.0);
     float3 flat0 = float3(0.0, 0.0, 0.0);
@@ -378,9 +383,9 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
             uv0 = laid_uv(uv0, laid_soft.x);
             uv1 = laid_uv(uv1, laid_soft.y);
             uv2 = laid_uv(uv2, laid_soft.z);
-            laid0 = cluster_laid(pool, geometry, cluster, corners.x);
-            laid1 = cluster_laid(pool, geometry, cluster, corners.y);
-            laid2 = cluster_laid(pool, geometry, cluster, corners.z);
+            laid0 = cluster_laid(pool, geometry, cluster, corners.x, near0);
+            laid1 = cluster_laid(pool, geometry, cluster, corners.y, near1);
+            laid2 = cluster_laid(pool, geometry, cluster, corners.z, near2);
         }
         t0 = cluster_tangent(pool, geometry, cluster, corners.x);
         t1 = cluster_tangent(pool, geometry, cluster, corners.y);
@@ -463,6 +468,7 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     }
     h.laid_soft = dot(laid_soft, w);
     h.laid_section = laid0 * w.x + laid1 * w.y + laid2 * w.z;
+    h.laid_near = near0 * w.x + near1 * w.y + near2 * w.z;
     h.laid = inst.laid;
     const float softest = max(laid_soft.x, max(laid_soft.y, laid_soft.z)); // (its edge's: the road's own setting)
     if (h.laid) {
@@ -664,7 +670,7 @@ float4 grime_over(Extras e, Hit s, float footprint, float rough) {
 
 // --- Roads (gpu::MaterialRoad) ----------------------------------------------
 
-static const uint k_road_bytes = 32u; // gpu::MaterialRoad
+static const uint k_road_bytes = 48u; // gpu::MaterialRoad
 static const uint k_road_half = 2u;   // gpu::k_road_half and on
 static const uint k_road_turned = 4u;
 
@@ -735,6 +741,51 @@ Hit road_image(Extras e, Hit s) {
         s.tangent = float4(s.tangent.xyz * way, s.tangent.w * way);
     }
     return s;
+}
+
+// What the colour of a road's picture is times on another road and for some metres round it. A
+// picture of a real road has lighter and darker stretches, and where two roads cross each one's
+// ended at the other's in a step as straight as the crossing's edge. So toward a crossing the
+// surface's colour round the pixel (read coarsely, of the bare surface alone) is taken out and that
+// surface's mean put in, on both roads alike; grain and cracks stay. It comes in over metres
+// (Hit::laid_near). `textured`: as road_image gives it.
+float3 road_even(Extras e, Hit s, Hit textured) {
+    if (!s.laid || s.material >= e.road_count || s.laid_section.x <= 0.0 || max(s.laid_near.x, s.laid_near.y) <= 0.0 ||
+        s.textures.x == k_no_texture) {
+        return 1.0;
+    }
+    ByteAddressBuffer roads = read_buffer(e.roads);
+    const uint at = e.roads_offset + s.material * k_road_bytes;
+    const uint kind = roads.Load(at + 16u);
+    const float3 mean = asfloat(roads.Load3(at + 32u));
+    const uint plain = roads.Load(at + 28u);
+    const float2 bare = float2(plain & 0xffffu, plain >> 16u) / 65535.0;
+    const float wide = bare.y - bare.x;
+    if (kind == 0u || wide <= 0.0 || min(mean.x, min(mean.y, mean.z)) <= 0.0) {
+        return 1.0;
+    }
+    const bool turned = (kind & k_road_turned) != 0u;
+    const float c = turned ? textured.uv.y : textured.uv.x;
+    // (All of it from where the nearer side is half way there, so a side road that ends at this
+    // one's middle finds it even; and less past the bare surface's ends, none where the other lane is.)
+    const float across = saturate(s.uv.x * asfloat(roads.Load(at)) / s.laid_section.x * 0.5 + 0.5);
+    const float much = saturate(2.0 * lerp(s.laid_near.x, s.laid_near.y, across)) *
+                       saturate(2.0 - 2.0 * max(bare.x - c, c - bare.y) / wide);
+    if (much <= 0.0) {
+        return 1.0;
+    }
+    // The coarsest level whose texels are at most a quarter of the bare surface wide, no nearer its
+    // ends than one and a half of them: no line is in it.
+    Texture2D<float4> map = read_texture_nonuniform(s.textures.x);
+    float2 size;
+    map.GetDimensions(size.x, size.y);
+    const float texels = max(turned ? size.y : size.x, 1.0);
+    const float level = floor(log2(max(0.25 * wide * texels, 1.0)));
+    const float margin = min(1.5 * exp2(level) / texels, 0.5 * wide);
+    const float inside = clamp(c, bare.x + margin, bare.y - margin);
+    const float2 uv = turned ? float2(textured.uv.x, inside) : float2(inside, textured.uv.y);
+    const float3 here = map.SampleLevel(get_sampler(k_sampler_linear_wrap), uv, level).rgb;
+    return lerp(float3(1.0, 1.0, 1.0), clamp(mean / max(here, 1e-4), 0.5, 2.0), much);
 }
 
 // The shape of a road's own section at a pixel, for the weather: water runs off its crown to the
@@ -2873,6 +2924,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     float skin_shine = 1.0; // how much of its highlights and reflections skin keeps here
     textured = road_image(extras, textured);
     apply_textures(textured, base, rough, metal, occlusion, skin_shine);
+    base *= road_even(extras, s, textured);
     rough = road_dry_rough(extras, s, rough, base_roughness.a);
     const uint material_flags = materials.Load(material_at + 48);
     const Glow glow = glow_of(extras, textured);

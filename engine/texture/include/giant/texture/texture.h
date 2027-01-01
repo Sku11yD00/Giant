@@ -165,9 +165,15 @@ struct ColorSummary {
     static constexpr u32 k_slices = 64;
     std::array<Vec4, k_slices> across{};
     std::array<Vec4, k_slices> down{};
+    // The same slices' mean colours in linear light (a slice's spread makes that brighter than its
+    // stored mean turned linear).
+    std::array<Vec3, k_slices> across_light{};
+    std::array<Vec3, k_slices> down_light{};
     ColorSummary() {
         across.fill({1.0f, 1.0f, 1.0f, 1.0f});
         down.fill({1.0f, 1.0f, 1.0f, 1.0f});
+        across_light.fill({1.0f, 1.0f, 1.0f});
+        down_light.fill({1.0f, 1.0f, 1.0f});
         average.fill({1.0f, 1.0f, 1.0f});
         coverage.fill(1.0f);
     }
