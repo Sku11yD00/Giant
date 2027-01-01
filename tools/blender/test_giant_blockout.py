@@ -463,6 +463,285 @@ def test_every_kind(folder):
     check(sorted(some["Half"]["replaces"]) == [12, 13], f"stands for two blocks: {some['Half'].get('replaces')}")
 
 
+def start(folder):
+    fresh()
+    path = os.path.join(folder, "blockout.glb")
+    write_blockout(path, THINGS)
+    bpy.ops.giant.import_blockout(filepath=path)
+    bpy.context.view_layer.update()
+    return path, [bpy.context.scene.objects[n] for n in ("Wall", "Floor", "Tilted")]
+
+
+def pick(*objects):
+    for o in bpy.context.scene.objects:
+        o.select_set(False)
+    for o in objects:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = objects[-1]
+
+
+def copy_of(obj, name):
+    o = obj.copy()
+    o.data = obj.data.copy()
+    o.name = name
+    bpy.context.scene.collection.objects.link(o)
+    bpy.context.view_layer.update()
+    return o
+
+
+def test_copies(folder):
+    """No piece ever writes over another's file."""
+    start(folder)
+    out = os.path.join(folder, "out")
+    arch = new_mesh("Arch", 1.0, (1, 0, 0))
+    check(send(out)["Arch"]["file"] == "Arch.glb", "sent once")
+    twin = copy_of(arch, "Arch.001")
+    twin.data.transform(Matrix.Scale(3, 4))
+    pick(twin)
+    only = send(out, only_selected=True)
+    check(only["Arch.001"]["file"] != "Arch.glb", "a copy sent alone has a file of its own")
+    check(abs(volume(engine_triangles(out, {**only["Arch.001"], "file": "Arch.glb"})) - 1) < 1e-4, "and the first one's is as it was")
+    # Renamed and hidden; another takes its old name.
+    arch.name = "Door"
+    arch.hide_set(True)
+    other = new_mesh("Arch", 2.0)
+    bpy.context.view_layer.update()
+    sent = send(out)
+    check(sent["Arch"]["file"] not in ("Arch.glb", only["Arch.001"]["file"]), "nor does a new one with its old name")
+    check("Arch.glb" not in read_pieces(out)["gone"], "hidden is not gone")
+    # Renamed, and its copy given the old name: each stays what it was.
+    was = sent["Arch"]["file"]
+    other.name = "Zed"
+    copy_of(other, "Arch")
+    sent = send(out)
+    check(sent["Zed"]["file"] == was and sent["Arch"]["file"] != was, "a renamed piece and its copy do not swap")
+    # A linked copy at another size, sent alone.
+    big = bpy.data.objects.new("Big", twin.data)
+    for k in ("giant_files", "giant_sent_as", "giant_session"):
+        big[k] = twin[k]
+    big.scale = (2, 2, 2)
+    bpy.context.scene.collection.objects.link(big)
+    bpy.context.view_layer.update()
+    pick(big)
+    check(send(out, only_selected=True)["Big"]["file"] != sent["Arch.001"]["file"], "nor a linked copy of another size")
+    # Deleted: said so, until its name is used again.
+    bpy.data.objects.remove(other)
+    send(out)
+    check(read_pieces(out)["gone"] == [was], f"what was deleted is named: {read_pieces(out)['gone']}")
+
+
+def test_replaces(folder):
+    """Which blocks the engine hides."""
+    path, (wall, floor, tilted) = start(folder)
+    out = os.path.join(folder, "out")
+    # A copy of a block that is hidden, or worked on, is not that block.
+    roof = copy_of(floor, "Roof")
+    roof.location.z += 5
+    floor.hide_set(True)
+    bpy.context.view_layer.update()
+    check("replaces" not in send(out)["Roof"], "the floor stays when its copy is a roof")
+    floor.hide_set(False)
+    floor.data.vertices[0].co *= 1.1
+    pick(roof)
+    check("replaces" not in send(out, only_selected=True)["Roof"], "also when the floor is worked on")
+    check(send(out)["Floor"]["replaces"] == 12, "the floor itself is the floor")
+    bpy.data.objects.remove(roof)
+    # Joined: all of them.
+    where = blender_points(wall) + blender_points(floor) + blender_points(tilted)
+    pick(floor, tilted, wall)
+    bpy.ops.object.join()
+    bpy.context.view_layer.update()
+    sent = send(out)
+    check(sorted(sent["Wall"]["replaces"]) == [12, 13, 9007199254740000], f"a joined piece replaces all it was made of: {sent['Wall'].get('replaces')}")
+    check(near(box_of([p for t, _, _ in engine_triangles(out, sent["Wall"]) for p in t]), box_of(where)), "and stands where they stood")
+    changed = [list(t) for t in THINGS]
+    changed[1][3] = [0, 0, 1]
+    write_blockout(path, changed)
+    bpy.ops.giant.import_blockout(filepath=path)
+    check("Floor" not in bpy.context.scene.objects and "Tilted" not in bpy.context.scene.objects, "opened again, they do not come back inside it")
+    # Two pieces made from blocks, joined.
+    _, (wall, floor, tilted) = start(folder)
+    pick(wall, floor)
+    bpy.ops.giant.make_pieces()
+    a, b = bpy.context.scene.objects["Wall piece"], bpy.context.scene.objects["Floor piece"]
+    pick(a, b)
+    bpy.ops.object.join()
+    sent = send(out)
+    check(sorted(sent["Floor piece"]["replaces"]) == [12, 9007199254740000], "two pieces joined replace both blocks")
+    pick(b)
+    bpy.ops.giant.set_replaces()
+    check("replaces" not in send(out)["Floor piece"], "told to replace none, it replaces none")
+    # Worked on and sent, then made a piece: the same thing in the engine.
+    _, (wall, floor, tilted) = start(folder)
+    wall.data.vertices[0].co *= 1.1
+    first = send(out)["Wall"]["file"]
+    pick(wall)
+    bpy.ops.giant.make_pieces()
+    check(send(out)["Wall piece"]["file"] == first, "a piece made of a block sent before is that thing")
+
+
+def test_noticed(folder):
+    """Work that leaves the shape alone is work too."""
+    def colour(o):
+        o.active_material = o.material_slots[0].material.copy()
+        o.active_material.diffuse_color = (1, 1, 0, 1)
+
+    def nodes(o):
+        m = o.material_slots[0].material
+        gb.colour_sockets(m)[0].default_value = (0, 1, 1, 1)
+
+    def slot(o):
+        m = bpy.data.materials.new("Mine")
+        o.material_slots[0].link = "OBJECT"
+        o.material_slots[0].material = m
+
+    def uvs(o):
+        for d in o.data.uv_layers.active.data:
+            d.uv *= 2
+
+    def smooth(o):
+        for p in o.data.polygons:
+            p.use_smooth = True
+
+    def modifier(o):
+        o.modifiers.new("Bevel", "BEVEL").width = 0.02
+
+    def moved(o):
+        o.location.x += 0.01
+
+    out = os.path.join(folder, "out")
+    for work in (colour, nodes, slot, uvs, smooth, modifier, moved):
+        path, (wall, _, _) = start(folder)
+        check(gb.untouched(wall), "untouched at first")
+        work(wall)
+        bpy.context.view_layer.update()
+        check(not gb.untouched(wall), f"{work.__name__}: noticed")
+        sent = send(out)
+        check("Wall" in sent, f"{work.__name__}: sent")
+        glb = gb.Glb(os.path.join(out, sent["Wall"]["file"]))
+        factors = [m["pbrMetallicRoughness"].get("baseColorFactor", [1, 1, 1, 1]) for m in glb.json["materials"]]
+        if work is colour:
+            check(any(near(f, (1, 1, 0, 1)) for f in factors), f"the colour shown is the colour sent: {factors}")
+        if work is nodes:
+            check(any(near(f, (0, 1, 1, 1)) for f in factors) and near(wall.material_slots[0].material.diffuse_color, (0, 1, 1, 1)), "the nodes' colour too")
+        if work is slot:
+            check("Mine" in [m["name"] for m in glb.json["materials"]], "an object's own material is sent")
+        before = gb.what_it_is(wall)
+        changed = [list(t) for t in THINGS]
+        changed[0][3] = [9, 9, 9]
+        write_blockout(path, changed)
+        bpy.ops.giant.import_blockout(filepath=path)
+        check(gb.what_it_is(wall) == before and not near(wall.location, (9, -9, 9)), f"{work.__name__}: kept when opened again")
+
+
+def test_scene_habits(folder):
+    path, (wall, floor, tilted) = start(folder)
+    scene = bpy.context.scene
+    out = os.path.join(folder, "out")
+    # A boolean's cutter is a tool, not a piece.
+    cutter = new_mesh("Cutter", 1.0, tuple(wall.location))
+    cutter.display_type = "WIRE"
+    cut = wall.modifiers.new("Hole", "BOOLEAN")
+    cut.object = cutter
+    lamp_guard = new_mesh("Guide", 1.0)
+    lamp_guard.hide_render = True
+    check(set(send(out)) == {"Wall"}, "cutters and guides stay")
+    # What geometry nodes set down: each instance, with the mesh it has.
+    tree = bpy.data.node_groups.new("Cones", "GeometryNodeTree")
+    tree.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    tree.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    start_node, end, points, cone, both = (tree.nodes.new(t) for t in (
+        "NodeGroupInput", "NodeGroupOutput", "GeometryNodeInstanceOnPoints", "GeometryNodeMeshCone", "GeometryNodeJoinGeometry"))
+    tree.links.new(start_node.outputs[0], points.inputs["Points"])
+    tree.links.new(cone.outputs["Mesh"], points.inputs["Instance"])
+    tree.links.new(points.outputs[0], both.inputs[0])
+    tree.links.new(start_node.outputs[0], both.inputs[0])
+    tree.links.new(both.outputs[0], end.inputs[0])
+    crown = new_mesh("Crown", 1.0, (30, 0, 0))
+    crown.modifiers.new("Nodes", "NODES").node_group = tree
+    bpy.context.view_layer.update()
+    pick(crown)
+    send(out, only_selected=True)
+    pieces = read_pieces(out)["pieces"]
+    counts = sorted(len(engine_triangles(out, p)) for p in pieces)
+    check(len(pieces) == 9 and counts[0] == 12 and counts[1] == counts[8] > 30, f"the cube and its 8 cones: {counts}")
+    check(len({p["file"] for p in pieces}) == 2, "the cones share a file")
+    names = {p["name"]: p["file"] for p in pieces}
+    send(out, only_selected=True)
+    check({p["name"]: p["file"] for p in read_pieces(out)["pieces"]} == names, "and have the same one the next time")
+    # Collections switched off.
+    pick(floor)
+    bpy.ops.giant.make_pieces()
+    for layer in bpy.context.view_layer.layer_collection.children:
+        layer.exclude = True
+    check(gb.untouched(tilted), "switched off is not worked on")
+    bpy.ops.giant.import_blockout(filepath=path)
+    pick(tilted)
+    check(bpy.ops.giant.make_pieces() == {"FINISHED"}, "pieces can be made with their collection switched off")
+    # The mode, a cube of one's own.
+    pick(crown)
+    bpy.ops.object.mode_set(mode="SCULPT")
+    send(out, only_selected=True)
+    check(crown.mode == "SCULPT", "back in Sculpt Mode")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    scene.objects["Cube"].hide_set(False)
+    bpy.ops.giant.import_blockout(filepath=path)
+    check(not scene.objects["Cube"].hide_get(), "the cube is put away once, not each time")
+    # Cannot write: in words.
+    blocked = os.path.join(folder, "blocked")
+    os.makedirs(os.path.join(blocked, gb.MANIFEST))
+    for where in (blocked, os.path.join(path, "under a file")):
+        try:
+            said = str(bpy.ops.giant.send_pieces(directory=where))
+        except RuntimeError as e:
+            said = str(e)
+        check("Traceback" not in said and "Cannot" in said, f"said in words: {said}")
+    check("Giant export" not in bpy.data.scenes, "nothing left behind")
+    # Saved, opened elsewhere.
+    pick(crown)
+    sent = send(out)
+    blend = os.path.join(folder, "level.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=blend)
+    bpy.ops.wm.open_mainfile(filepath=blend)
+    gb.SESSION = "another"
+    again = send(out)
+    check({n: p["file"] for n, p in again.items()} == {n: p["file"] for n, p in sent.items()}, "the same after saving and opening")
+
+
+def test_outline_touching_itself(folder):
+    fresh()
+    path = os.path.join(folder, "blockout.glb")
+    # A plate whose top has a hole, its outline joined to the hole by an edge walked twice.
+    o = [(0, 0), (4, 0), (4, 4), (0, 4)]
+    i = [(1, 1), (3, 1), (3, 3), (1, 3)]
+    faces = []
+    for y, up in ((1.0, True), (0.0, False)):
+        tris = []
+        for k in range(4):
+            j = (k + 1) % 4
+            tris += [(o[k], i[k], o[j]), (i[k], i[j], o[j])]
+        faces += [(3, [(x, y, z) for x, z in (t if up else t[::-1])]) for t in tris]
+    for ring, out in ((o, True), (i, False)):
+        for k in range(4):
+            a, b = ring[k], ring[(k + 1) % 4]
+            f = [(a[0], 0.0, a[1]), (a[0], 1.0, a[1]), (b[0], 1.0, b[1]), (b[0], 0.0, b[1])]
+            faces.append((3, f if out else f[::-1]))
+    write_blockout(path, [(1, "Plate", faces, [0, 0, 0], [0, 0, 0, 1], {})])
+    bpy.ops.giant.import_blockout(filepath=path)
+    bm = bmesh.new()
+    bm.from_mesh(bpy.context.scene.objects["Plate"].data)
+    check(all(e.is_manifold for e in bm.edges) and abs(bm.calc_volume(signed=True) - 12) < 1e-4, f"a plate with a hole is closed: {bm.calc_volume(signed=True)}")
+    bm.free()
+    ring = [*range(4), 8], [*range(4, 8), 9]  # the first corners of both again, at the seam
+    points = [Vector((x, 0, z)) for x, z in (*o, *i, o[0], i[0])]
+    triangles = []
+    for k in range(4):
+        triangles += [(ring[0][k], ring[1][k], ring[0][k + 1]), (ring[1][k], ring[1][k + 1], ring[0][k + 1])]
+    check(len(gb.border(triangles)) == 10, "one outline round plate and hole")
+    found = gb.whole_faces(points, [Vector((0, -1, 0))] * 10, triangles, gb.same_places(points))
+    check(all(len(loop) == 3 for loop, _ in found), "an outline that touches itself stays triangles")
+
+
 def test_grid(folder):
     fresh()
     path = os.path.join(folder, "blockout.glb")
@@ -544,7 +823,8 @@ def test_file(path, folder):
 
 
 def main():
-    for test in (test_opens, test_there_and_back, test_every_kind, test_grid, test_refuses):
+    for test in (test_opens, test_there_and_back, test_every_kind, test_copies, test_replaces, test_noticed, test_scene_habits,
+                 test_outline_touching_itself, test_grid, test_refuses):
         with tempfile.TemporaryDirectory() as folder:
             test(folder)
     for path in sys.argv[1:]:
