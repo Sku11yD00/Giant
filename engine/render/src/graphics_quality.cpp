@@ -323,6 +323,7 @@ void lay_graphics_quality(RenderSettings& s, GraphicsQuality quality) {
         // 2026-12-25, and the multisampled targets' memory.)
         no_multisampling();
         s.glossy_reflections = false; // (screen reflections stay, mirror sharp)
+        s.near_light = false; // (0.14 / 0.22 / 0.47 ms at 1080p / 1440p / 4K on the RTX 5090, about 0.6 / 1 ms on an RTX 3060: High and up)
         at_most(s.multisampling_surfaces, 2u);
         at_most(s.local_shadow_faces_per_frame, 16u);
         at_least(s.local_shadow_small_texels, 1.5f);
@@ -351,7 +352,7 @@ void lay_graphics_quality(RenderSettings& s, GraphicsQuality quality) {
         s.glass_reflections = false;
         s.glass_back_walls = false;
         s.contact_shadows = false;
-        s.near_light = false; // (an estimated 0.5 to 0.8 ms at 1080p on an RTX 3060; to be measured)
+        s.near_light = false; // (as Medium)
         s.shadow_softness = 0.0f;
         limit(s.gi_ms_per_frame, 0.75f);
         at_most(s.gi_bricks_per_frame, 128u);

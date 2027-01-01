@@ -515,7 +515,7 @@ an offline cooker can use it without a device.
   shown as it is; mirrored views write none). Hair, water, glass and
   particles come after and neither give nor take it. What is off the
   screen gives none (the voxel bounce still does). Targets made the first
-  frame it is on. Off on the Low graphics level. An edge pixel's own
+  frame it is on. Off on the Medium and Low graphics levels (0.14 / 0.22 / 0.47 ms at 1080p / 1440p / 4K on an RTX 5090, about 1 ms at 1440p on an RTX 3060). An edge pixel's own
   surface's colour stands for the pixel; by night its light is not
   greyed as the ambient light is (night vision). Timed as "near light"; `RenderStats::near_light`
   (`last_frame.near_light`); MCP `set_render_settings`; the Lighting
