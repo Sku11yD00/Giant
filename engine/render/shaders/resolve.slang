@@ -3413,12 +3413,7 @@ Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, flo
         const bool ground = (material_flags & (k_material_skin | k_material_eye | k_material_hair_cards | k_material_blades)) == 0u &&
                             !lobes.hair;
         float2 bed;
-        float3 shore = shore_wet(extras, world, ground, bed);
-        // (On a steep face, a crate's side or a pier, the film mirrors the water before it, not the sky: soaked, no
-        // gloss of its own. It was a pale stripe round whatever stands in the water, PC water_place14.)
-        const float steep = 1.0 - saturate(surface_n.y * 2.0);
-        shore.y += shore.x * steep;
-        shore.x *= 1.0 - steep;
+        const float3 shore = shore_wet(extras, world, ground, bed);
         // No grass grows under water: what of the ground is green there is silt, from a hand's depth on, its edge
         // uneven. (A pond's bed was a lawn with a bare ring where it was steep, PC water_place9.) As with what is
         // splashed on a wall: earth of the ground's own brightness; sand, rock and gravel stay as they are.
