@@ -86,6 +86,7 @@ struct WalkerState::Underfoot final : nav::Ground {
     bool on_map;
     bool over_lip = false; // its middle is past the last of its floor the map has, over lower ground (the floor's own edge is nearer than a sample's)
     float girth = 0.0f;    // its own radius
+    double tall = 0.0;     // its own height
     bool pressed = false;  // others are close by, to be shoved by
     double wary = k_wary;  // metres more it keeps from a drop then, on a walkway: less the more often it was held up
     const DVec3* level; // the middle of k_level metres each way with no drop in them, as the map has it (none: not known)
@@ -140,12 +141,13 @@ struct WalkerState::Underfoot final : nav::Ground {
             if (steep != nullptr) *steep = other;
             return across;
         }
-        // (Under the edge of ground a little over a step up, which is as thin as paper: a wall to it, no drop.)
+        // (Under the edge of ground a little over a step up, which is as thin as paper: a wall to it, no drop. Not
+        // with room under it, as below a board: a low one walks on, and over the edge there.)
         if (!g) {
             sim::PhysicsWorld::RayFilter solid;
             solid.accept = [this](sim::BodyId id, u64) { return !world.is_character_body(id); };
             const std::optional<sim::RayHit> up = world.raycast({from.x + x * t, height + 2.0 * step, from.z + z * t}, {0.0f, -1.0f, 0.0f}, step, solid);
-            if (up && up->distance > 1e-4) return height;
+            if (up && up->distance > 1e-4 && up->point.y < height + tall) return height;
         }
         return g;
     }
@@ -809,6 +811,7 @@ WalkerState::Underfoot WalkerState::underfoot(Walker& w) const {
     }
     Underfoot ground(m_physics.world(), map, step * static_cast<double>(std::max(w.size, 1.0f)), on_map, on_map && w.level ? &w.level_at : nullptr);
     ground.girth = w.radius();
+    ground.tall = static_cast<double>(w.height * w.size);
     // Shoved to the very lip of a bank, its middle is over the sample of the ground below, or of the bank's face
     // (no height: not to be stood on), and the map knows of no drop from there: it went over. Its own floor is the map's a sample away (a crate in a yard is not: one
     // steps off that as before).
