@@ -528,7 +528,7 @@ void WalkerState::seek(Walker& w) {
     }
     w.phase = Phase::searching;
     w.search = m_nav.find_path(from_where(w), w.target);
-    w.sought_y = w.feet.y;
+    w.sought_y = from_where(w).y;
 }
 
 float WalkerState::radius_of(const world::Entity& e) const {
@@ -621,7 +621,9 @@ std::string WalkerState::head_for(const world::Scene& scene, world::EntityId id,
     }
     w.next_target = to;
     w.asked = false;
-    w.next_sought_y = w.feet.y;
+    w.next_sought_y = from_where(w).y;
+    const std::optional<sim::CharacterState> c = m_physics.world().character_state(w.character);
+    w.next_in_air = !w.striding && !(c && c->on_ground);
     w.next_search = m_nav.find_path(from_where(w), to);
     return {};
 }
@@ -767,6 +769,7 @@ std::string WalkerState::start(const world::Scene& scene, world::EntityId id, co
             w.short_of = from->phase == Phase::failed ? from->short_of : 0.0;
             w.cut_off = w.short_of < 0.0; // (up on a lift that stood still, it goes on once that comes down)
             w.cut_from = w.target.y;
+            w.sought_y = w.feet.y;
             return {};
         }
     }
@@ -1024,7 +1027,8 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
         }
         if (w.fell > 0) w.back_for = std::min(w.back_for + seconds, k_back_seconds);
         // (It said that no way leads down, and what it stands on moves now, or has brought it there: a lift.)
-        if (w.phase == Phase::failed && w.cut_off && !stands_apart(w, w.cut_from, w.target)) {
+        // (Or it was shoved down onto a lower roof: there may be stairs from that.)
+        if (w.phase == Phase::failed && w.cut_off && (!stands_apart(w, w.cut_from, w.target) || sought_elsewhere(w))) {
             const std::optional<sim::CharacterState> c = m_physics.world().character_state(w.character);
             if (c && c->on_ground) {
                 w.cut_off = false;
@@ -1107,7 +1111,7 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 w.target = w.next_target;
                 w.near_end_for = 0.0;
                 w.crowd_anew();
-                w.cut_unsure = !w.cut_off;
+                w.cut_unsure = w.next_in_air && !w.cut_off; // (not: climbing stairs meanwhile)
                 w.left_from = w.follow.remaining(w.feet) + walked;
                 if (!walking) {
                     w.phase = Phase::walking;
@@ -1290,6 +1294,15 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 if (behind_told || w.edge_for > k_edge_seconds || w.told_for > k_told_seconds) {
                     w.cut_off = stands_apart(w, w.cut_from, w.target); // (a lift begins to move)
                     w.edge_for = w.told_for = 0.0;
+                    if (w.cut_off && sought_elsewhere(w)) {
+                        w.cut_off = false; // (on a lower roof by now, or up its slope: asked from here first)
+                        drop_way(w);
+                        w.follow.clear();
+                        seek(w);
+                        w.velocity = {};
+                        world.set_character_input(w.character, standing(w));
+                        continue;
+                    }
                     if (w.cut_off) {
                         come_to_rest(w);
                         if (w.phase == Phase::arrived) {
@@ -1520,7 +1533,7 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                         // stuck that often. (Never the same ground twice: it ends.)
                         if (w.least_left >= 0.0 && left < w.least_left - 2.0 * static_cast<double>(w.radius())) w.searches = std::min(w.searches, 1u);
                         if (w.least_left < 0.0 || left < w.least_left) w.least_left = left;
-                        w.cut_off = w.cut_off && stands_apart(w, w.cut_from, w.target); // (a lift begins to move)
+                        w.cut_off = w.cut_off && stands_apart(w, w.cut_from, w.target) && !sought_elsewhere(w); // (a lift begins to move)
                         // (People can wedge each other for good: three round a gap, each pushing on. One held
                         // up for a while slips by; if that gets it nowhere, a wall or a shut door holds it.)
                         if (w.slips) {

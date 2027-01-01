@@ -78,7 +78,8 @@ public:
         double cut_from = 0.0; // at this height
         bool cut_unsure = false; // whether it is, is looked at again at its first step on the ground (its way was found in the air)
         double sought_y = 0.0; // how high its feet were as its way was looked for (from far over where it lands, that says nothing),
-        double next_sought_y = 0.0; // and the one to `next_target`
+        double next_sought_y = 0.0; // and the one to `next_target`,
+        bool next_in_air = false;   // from where it was not on the ground
         double edge_for = 0.0; // simulated seconds it has stood at that roof's edge, kept from going on
         double told_for = 0.0; // ... and by those who have said that no way leads down, since it last got on,
         double told_left = 0.0; // with so many metres of its way left
