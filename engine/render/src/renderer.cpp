@@ -41,6 +41,7 @@
 #include "frost_map.h"
 #include "streaming.h"
 #include "relief.h"
+#include "screen_box.h"
 #include "subsurface.h"
 #include "voxel_light.h"
 #include "voxel_scene.h"
@@ -621,6 +622,11 @@ namespace {
 const std::shared_future<std::vector<float>>& foam_pattern_made();
 const std::shared_future<std::vector<u8>>& foam_levels_made(u32 which);
 const std::vector<u8>* sea_ice_made(u32 picture); // (the sea ice's likewise)
+// RenderSettings::near_light_strength as used (0 to 4).
+float near_strength(const RenderSettings& settings) {
+    const float strength = settings.near_light_strength;
+    return std::isfinite(strength) ? std::clamp(strength, 0.0f, 4.0f) : 1.0f;
+}
 } // namespace
 
 Renderer::Renderer(ConstructKey, rhi::Device& device, const RendererDesc& desc)
@@ -650,8 +656,8 @@ Renderer::~Renderer() {
           m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_cover_guide_pass, m_shelter_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
-          m_ao_gtao, m_ao_denoise, m_bounce_pass, m_bounce_glass_pass, m_sun_view_pass, m_far_pass, m_sun_pass, m_sun_open_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_water_over, m_particle_prepare, m_particle_draw, m_particle_composite,
-          m_resolve_spread, m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
+          m_ao_gtao, m_ao_denoise, m_near_gather, m_near_denoise, m_near_add, m_bounce_pass, m_bounce_glass_pass, m_sun_view_pass, m_far_pass, m_sun_pass, m_sun_open_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_water_over, m_water_line, m_particle_prepare, m_particle_draw, m_particle_composite,
+          m_resolve_spread, m_resolve_direct_spread, m_people, m_people_direct, m_people_spread, m_people_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
           m_raster_relief[2]}) {
@@ -677,6 +683,9 @@ Renderer::~Renderer() {
     m_device.destroy(m_particle_light);
     m_device.destroy(m_ao_raw);
     m_device.destroy(m_ao);
+    m_device.destroy(m_near_albedo);
+    m_device.destroy(m_near_raw);
+    m_device.destroy(m_near);
     m_device.destroy(m_bounce_light);
     m_device.destroy(m_sun_shadow);
     m_device.destroy(m_far_light);
@@ -915,6 +924,8 @@ bool Renderer::init() {
     pipelines.compute(m_edge_args, shaders::resolve_edge_args_cs(), "edge surfaces: counted");
     pipelines.compute(m_edge_shade, shaders::resolve_edges_cs(), "edge surfaces: shaded");
     pipelines.compute(m_ao_denoise, shaders::ao_denoise_cs(), "ambient occlusion: denoise");
+    pipelines.compute(m_near_gather, shaders::near_gather_cs(), "near light");
+    pipelines.compute(m_near_denoise, shaders::near_denoise_cs(), "near light: denoise");
     pipelines.compute(m_contact_pass, shaders::ao_contact_cs(), "contact shadows");
     pipelines.compute(m_occlusion_pass, shaders::occlusion_cs(), "character occlusion");
     pipelines.compute(m_particle_prepare, shaders::particles_prepare_cs(), "particles: light each");
@@ -1069,12 +1080,18 @@ bool Renderer::init() {
     resolve.cull = rhi::CullMode::none;
     resolve.name = "shade visibility";
     pipelines.add(m_resolve, resolve);
+    resolve.pixel = shaders::resolve_people_ps();
+    resolve.name = "shade people";
+    pipelines.add(m_people, resolve);
     resolve.pixel = shaders::resolve_direct_ps(); // without screen reflections: the radiance alone
     resolve.color_formats = {};
     resolve.color_formats[0] = rhi::Format::rgba16_float;
     resolve.color_count = 1;
     resolve.name = "shade visibility (no screen reflections)";
     pipelines.add(m_resolve_direct, resolve);
+    resolve.pixel = shaders::resolve_people_direct_ps();
+    resolve.name = "shade people (no screen reflections)";
+    pipelines.add(m_people_direct, resolve);
     resolve.pixel = shaders::resolve_mirror_ps(); // a mirrored view (shade_mirror): without what it never shows
     resolve.name = "shade a mirrored view";
     pipelines.add(m_mirror_pass, resolve);
@@ -1089,6 +1106,9 @@ bool Renderer::init() {
     resolve.color_count = 3;
     resolve.name = "shade visibility, skin set aside (no screen reflections)";
     pipelines.add(m_resolve_direct_spread, resolve);
+    resolve.pixel = shaders::resolve_people_direct_spread_ps();
+    resolve.name = "shade people, skin set aside (no screen reflections)";
+    pipelines.add(m_people_direct_spread, resolve);
     resolve.pixel = shaders::resolve_spread_ps();
     resolve.color_formats[0] = rhi::Format::rgba16_float;
     resolve.color_formats[1] = rhi::Format::rg32_uint;
@@ -1098,6 +1118,9 @@ bool Renderer::init() {
     resolve.color_count = 5;
     resolve.name = "shade visibility, skin set aside";
     pipelines.add(m_resolve_spread, resolve);
+    resolve.pixel = shaders::resolve_people_spread_ps();
+    resolve.name = "shade people, skin set aside";
+    pipelines.add(m_people_spread, resolve);
     rhi::GraphicsPipelineDesc reflect;
     reflect.vertex = shaders::reflect_vs();
     reflect.pixel = shaders::reflect_ps();
@@ -1105,6 +1128,14 @@ bool Renderer::init() {
     reflect.cull = rhi::CullMode::none;
     reflect.name = "screen reflections";
     pipelines.add(m_reflect, reflect);
+    rhi::GraphicsPipelineDesc near_add;
+    near_add.vertex = shaders::near_vs();
+    near_add.pixel = shaders::near_add_ps();
+    near_add.color_formats[0] = rhi::Format::rgba16_float;
+    near_add.cull = rhi::CullMode::none;
+    near_add.blend = rhi::BlendMode::add;
+    near_add.name = "near light: added";
+    pipelines.add(m_near_add, near_add);
     rhi::GraphicsPipelineDesc water;
     water.vertex = shaders::water_copy_vs();
     water.pixel = shaders::water_copy_ps();
@@ -1138,6 +1169,11 @@ bool Renderer::init() {
     water.depth = rhi::DepthMode::test_write;
     water.name = "water: over the seas";
     pipelines.add(m_water_over, water);
+    water.vertex = shaders::water_copy_vs();
+    water.pixel = shaders::water_line_ps();
+    water.depth = rhi::DepthMode::none;
+    water.name = "water: its line across the lens";
+    pipelines.add(m_water_line, water);
     rhi::GraphicsPipelineDesc particles;
     particles.vertex = shaders::particles_vs();
     particles.pixel = shaders::particles_ps();
@@ -1315,9 +1351,9 @@ bool Renderer::init() {
           m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear,
           m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_cover_guide_pass, m_shelter_pass,
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
-          m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_bounce_glass_pass, m_sun_pass, m_sun_open_pass, m_sun_view_pass, m_far_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
-          m_water, m_water_sea, m_water_lip, m_water_over, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
-          m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
+          m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_near_gather, m_near_denoise, m_near_add, m_bounce_pass, m_bounce_glass_pass, m_sun_pass, m_sun_open_pass, m_sun_view_pass, m_far_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
+          m_water, m_water_sea, m_water_lip, m_water_over, m_water_line, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
+          m_resolve_direct_spread, m_people, m_people_direct, m_people_spread, m_people_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
         if (!p.valid()) {
             log_error("render", "could not create the renderer's pipelines");
@@ -2547,7 +2583,7 @@ u64 Renderer::target_bytes() const {
     };
     const rhi::TextureHandle own[] = {
         m_depth, m_vis, m_color, m_edges, m_weights, m_radiance, m_gloss, m_fallback, m_scene, m_super, m_vis_samples, m_depth_samples,
-        m_sample_groups, m_dof, m_ao_raw, m_ao, m_bounce_light, m_sun_shadow, m_far_light, m_contact, m_occlusion, m_terrain_surface, m_terrain_normal,
+        m_sample_groups, m_dof, m_ao_raw, m_ao, m_near_albedo, m_near_raw, m_near, m_bounce_light, m_sun_shadow, m_far_light, m_contact, m_occlusion, m_terrain_surface, m_terrain_normal,
         m_particle_accum, m_particle_reveal, m_particle_light, m_water_light, m_water_depth, m_glass_vis, m_glass_depth, m_glass_light, m_glass_far_vis, m_glass_far_depth,
         m_hair_depth, m_hair_accum, m_hair_reveal, m_hair_light, m_clouds_a, m_clouds_b, m_clouds_raw, m_clouds_raw_b};
     add(own);
@@ -2643,6 +2679,13 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
     m_ao_raw = {};
     m_ao = {};
     m_ao_ready = false;
+    m_device.destroy(m_near_albedo); // made again below, when the near light is first wanted
+    m_device.destroy(m_near_raw);
+    m_device.destroy(m_near);
+    m_near_albedo = {};
+    m_near_raw = {};
+    m_near = {};
+    m_near_ready = false;
     m_device.destroy(m_bounce_light); // the frame's size: made again below
     m_bounce_light = {};
     m_bounce_ready = false;
@@ -6688,38 +6731,83 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     const Mat4 view_proj = view_projection(frame.view, aspect);
     const Mat4 view = view_from_orientation(frame.view.orientation);
     const geometry::Frustum frustum = geometry::frustum_from_view_projection(view_proj);
-    // Glass's passes only with an instance of glass whose bounds are in the view.
-    m_glass_in_view = false;
-    if (frame.settings.glass && frame.settings.debug_view == DebugView::lit) {
-        const auto glass_of = [&](u32 material) { return material < frame.materials.size() && frame.materials[material].glass; };
-        const auto glass_one = [&](u32 i) {
-            const Instance& in = frame.instances[i];
-            if (m_glass_in_view || !glass_of(in.material)) return;
-            const geometry::ClusterMesh* m = mesh(in.mesh);
-            if (m == nullptr) return;
-            const Skin* skin = m_meshes[in.mesh].skin.get();
-            const geometry::Sphere& b = skin != nullptr ? skin->bounds : m->bounds;
-            const Vec3 c = to_camera_relative(in.position, frame.view.position) +
-                           rotate(in.rotation, Vec3{b.center.x * in.scale.x, b.center.y * in.scale.y, b.center.z * in.scale.z});
-            const float s = std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)});
-            m_glass_in_view = geometry::sphere_in_frustum(frustum, c, b.radius * s);
+    // Each instance of a material `wanted` to `each`, until it says stop (a cell drawn whole with none is passed over).
+    const auto each_wanted = [&](auto&& wanted, auto&& each) {
+        if (std::none_of(frame.materials.begin(), frame.materials.end(), wanted)) return;
+        bool going = true;
+        const auto is = [&](u32 material) { return material < frame.materials.size() && wanted(frame.materials[material]); };
+        const auto pass_on = [&](u32 i) {
+            if (going && is(frame.instances[i].material) && mesh(frame.instances[i].mesh) != nullptr) going = each(frame.instances[i]);
         };
-        // (Cells drawn whole with no glass are passed over; the first glass in view ends the looking.)
         each_valid(
             [&](const DrawnCell& c) {
                 bool any = false;
-                std::array<bool, CellLook::k_kept> glass{}; // by the look's materials
+                std::array<bool, CellLook::k_kept> kept{}; // by the look's materials
                 for (u32 g = 0; g < c.look->material_count; ++g) {
-                    glass[g] = glass_of(c.look->materials[g]);
-                    any = any || glass[g];
+                    kept[g] = is(c.look->materials[g]);
+                    any = any || kept[g];
                 }
-                for (u32 at = c.at; any && !m_glass_in_view && at < c.at + c.drawn; ++at) {
+                for (u32 at = c.at; any && going && at < c.at + c.drawn; ++at) {
                     const u32 i = m_valid[at];
-                    if (glass[c.look->material_of[i - c.look->first]]) glass_one(i);
+                    if (kept[c.look->material_of[i - c.look->first]]) pass_on(i);
                 }
             },
-            glass_one);
+            pass_on);
+    };
+    const auto seen_sphere = [&](const Instance& in, const geometry::Sphere& b) {
+        const Vec3 c = to_camera_relative(in.position, frame.view.position) +
+                       rotate(in.rotation, Vec3{b.center.x * in.scale.x, b.center.y * in.scale.y, b.center.z * in.scale.z});
+        return geometry::Sphere{c, b.radius * std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)})};
+    };
+    // Glass's passes only with an instance of glass whose bounds are in the view.
+    m_glass_in_view = false;
+    if (frame.settings.glass && frame.settings.debug_view == DebugView::lit) {
+        each_wanted([](const Material& m) { return m.glass; },
+                    [&](const Instance& in) {
+                        const Skin* skin = m_meshes[in.mesh].skin.get();
+                        const geometry::Sphere s = seen_sphere(in, skin != nullptr ? skin->bounds : mesh(in.mesh)->bounds);
+                        m_glass_in_view = geometry::sphere_in_frustum(frustum, s.center, s.radius);
+                        return !m_glass_in_view;
+                    });
     }
+    // Where on the screen people are (skin, eyes, hair cards): the squares ps_people shades. One
+    // outside them is shaded as a plain thing, so all that may move a pixel of theirs past their bounds counts: skin's
+    // relief (0.75 of them and its map's depth), wind in what has no pose, far things' growing in pixels; and with a
+    // pose both the one set and the one drawn.
+    const auto people = [&](const Material& m) {
+        return m.skin_look < frame.skin_looks.size() || m.eye_look < frame.eye_looks.size() || m.hair_card_look < frame.hair_card_looks.size();
+    };
+    ScreenCells people_cells(m_width, m_height);
+    const float grown = 1.0f + 2.0f * (frame.settings.grow_pixels > 0.0f ? std::min(frame.settings.grow_pixels, 2.0f) : 0.0f);
+    const auto show = [&](const geometry::Sphere& s, float further) {
+        constexpr float k_wider = 1.8f;
+        const float radius = s.radius * k_wider + further;
+        if (geometry::sphere_in_frustum(frustum, s.center, radius)) {
+            const Vec4 at = view * Vec4{s.center.x, s.center.y, s.center.z, 1.0f};
+            ScreenBox box;
+            box.add({at.x, at.y, at.z}, radius, focal / aspect, focal, near_plane);
+            people_cells.mark(box, grown);
+        }
+    };
+    each_wanted(people, [&](const Instance& in) {
+        const u32 look = frame.materials[in.material].skin_look;
+        const float depth = look < frame.skin_looks.size() ? std::fabs(frame.skin_looks[look].displacement_depth) : 0.0f;
+        float further = depth < 1.0f ? depth * std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)}) : 0.0f;
+        if (const Skin* skin = m_meshes[in.mesh].skin.get(); skin != nullptr) {
+            show(seen_sphere(in, skin->bounds), further);
+            show(seen_sphere(in, skin->posed_bounds), further);
+        } else {
+            further += wind_reach(frame, in, m_meshes[in.mesh].top);
+            show(seen_sphere(in, mesh(in.mesh)->bounds), further);
+        }
+        return !people_cells.all();
+    });
+    // (Plants the GPU grows are never looked at here: one of such a material, and it is the whole screen.)
+    for (const FoliageKind& f : m_foliage_kinds) {
+        if (f.material < frame.materials.size() && people(frame.materials[f.material])) people_cells.mark_all();
+    }
+    people_cells.rects(true, m_people_rects);
+    people_cells.rects(false, m_plain_rects);
     gpu::FrameConstants k{};
     std::memcpy(k.view_proj, view_proj.m, sizeof(k.view_proj));
     float view_rows[12];
@@ -7719,6 +7807,12 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         cmd.barrier(m_ao, rhi::ResourceState::shader_read);
         cmd.end_timing();
     }
+    // The near light (the lit view, over ambient occlusion's slices): shading writes the
+    // diffuse colour it is multiplied by, its passes follow shading.
+    const bool near_light = ambient_occlusion && settings.near_light && settings.debug_view == DebugView::lit &&
+                            near_strength(settings) > 0.0f && ensure_near();
+    if (near_light) cmd.barrier(m_near_albedo, rhi::ResourceState::shader_write);
+    m_stats.near_light = near_light;
     m_stats.ambient_occlusion = ambient_occlusion;
     // Contact shadows (lit views): this frame's depth marched towards the
     // sun for the small shadows the shadow maps miss, at full size.
@@ -7893,13 +7987,15 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // material this frame): shading sets it aside into m_subsurface[0].
     // (Its kernel uploaded first: once shading has set the light aside, the
     // pass must run.)
+    // (With none of it in the view neither, but its targets stay: she only looked away.)
     rhi::TransientMemory spread_kernel{};
-    if (settings.subsurface_scattering && lit_view && data.spread && ensure_subsurface()) {
+    const bool spreads = settings.subsurface_scattering && lit_view && data.spread && ensure_subsurface();
+    if (spreads && !m_people_rects.empty()) {
         spread_kernel =
             cmd.upload({reinterpret_cast<const u8*>(m_subsurface_kernel.data()), sizeof(m_subsurface_kernel)});
     }
     const bool spread = spread_kernel.data != nullptr;
-    m_subsurface_idle = spread ? 0u : m_subsurface_idle + 1u;
+    m_subsurface_idle = spreads ? 0u : m_subsurface_idle + 1u;
     constexpr u32 k_subsurface_idle_frames = 600;
     if (m_subsurface[0].valid() && m_subsurface_idle > k_subsurface_idle_frames) {
         for (rhi::TextureHandle& t : m_subsurface) {
@@ -7973,6 +8069,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     push.tile_rows = data.tile_rows;
     push.specular_aa = settings.specular_antialiasing ? 1u : 0u;
     gpu::ResolveExtras extras{};
+    m_stats.people_pass = !m_people_rects.empty();
+    m_stats.people_pixels = 0;
+    for (const ScreenCells::Rect& r : m_people_rects) m_stats.people_pixels += r[2] * r[3];
     extras.frost_map = m_device.read_descriptor(m_frost_map); // (frost on glass: glass_wear)
     if (data.glow.data != nullptr) {
         extras.glow = data.glow.descriptor;
@@ -8156,6 +8255,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.dfg_size = k_dfg_size;
     extras.ao = ambient_occlusion ? m_device.read_descriptor(m_ao) : data.frame.descriptor;
     extras.ao_on = ambient_occlusion ? 1u : 0u;
+    extras.near_albedo = near_light ? m_device.write_descriptor(m_near_albedo) : data.frame.descriptor;
+    extras.near_on = near_light ? 1u : 0u;
     extras.contact = contact_shadows ? m_device.read_descriptor(m_contact) : data.frame.descriptor;
     extras.contact_on = contact_shadows ? 1u : 0u;
     // The grass's shade, grown this frame (lit views).
@@ -8487,11 +8588,20 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     cmd.begin_timing("shading"); // (after the mirror's own)
     cmd.begin_render_pass(pass);
-    cmd.set_pipeline(screen_reflections ? (spread ? m_resolve_spread : m_resolve)
-                                        : (spread ? m_resolve_direct_spread : m_resolve_direct));
-    cmd.push(push);
-    cmd.draw(3);
-    ++m_stats.draws;
+    // (Skin, eyes and hair cards are in one of the two shaders alone, for the squares they may be in. Not
+    // in a draw over the other's that leaves its pixels: 4K full of people took 3 ms more so.)
+    const auto shade = [&](rhi::PipelineHandle pipeline, const std::vector<std::array<u32, 4>>& rects) {
+        if (rects.empty()) return;
+        cmd.set_pipeline(pipeline);
+        cmd.push(push);
+        for (const ScreenCells::Rect& r : rects) {
+            cmd.set_scissor(r[0], r[1], r[2], r[3]);
+            cmd.draw(3);
+            ++m_stats.draws;
+        }
+    };
+    shade(screen_reflections ? (spread ? m_resolve_spread : m_resolve) : (spread ? m_resolve_direct_spread : m_resolve_direct), m_plain_rects);
+    shade(screen_reflections ? (spread ? m_people_spread : m_people) : (spread ? m_people_direct_spread : m_people_direct), m_people_rects);
     cmd.end_render_pass();
     // (With glass to come, after it: glass's textures are asked for by its own pass.)
     const bool glass_feedback = feedback && m_glass_drawn && frame.settings.debug_view == DebugView::lit;
@@ -8515,6 +8625,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         radiance = m_subsurface[0];
     }
     m_stats.subsurface_scattering = radiance == m_subsurface[0];
+    if (near_light) add_near_light(cmd, data, settings, radiance);
     if (screen_reflections) {
         // Screen reflections from this frame's radiance (timed apart from
         // shading, so the light's cost can be read pass by pass).
@@ -9137,15 +9248,26 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     // Riding the swell, the camera's water may be as high as its highest crest.
     const bool under_swell = under.swell && swell_count > 0;
     double under_reach = 0.0;
+    double under_rides = 0.0; // how high the swell stands at the camera now
     if (under_swell) {
         const gpu::WaterLook packed = pack_water_look(under.look);
-        for (u32 i = 0; i < swell_count; ++i) under_reach += static_cast<double>(swell[i].amplitude) * packed.waves;
+        for (u32 i = 0; i < swell_count; ++i) {
+            under_reach += static_cast<double>(swell[i].amplitude) * packed.waves;
+            under_rides += static_cast<double>(swell[i].amplitude) * packed.waves * std::sin(static_cast<double>(swell[i].phase));
+        }
     }
     const float aspect = m_aspect;
     const float tan_y = std::tan(degrees_to_radians(std::clamp(frame.view.vertical_fov_degrees, 1.0f, 170.0f)) * 0.5f);
+    const float near_plane = std::max(frame.view.near_plane, 1e-4f);
+    // The waterline across the lens (ps_line): what it covers to each side of the surface, at the near plane (a
+    // little more than its half breadth and its lap; water.slang's k_line_broad and k_line_lap, of the picture's
+    // height, and its least of 1.5 pixels).
+    constexpr double k_water_line_broad = 0.013;
+    const float line = std::isfinite(frame.settings.water_line) ? std::clamp(frame.settings.water_line, 0.0f, 3.0f) : 0.0f;
+    const double line_reach = line > 0.0f ? 1.6 * 2.0 * std::max(k_water_line_broad * line, 1.5 / std::max(m_height, 1u)) * tan_y * near_plane : 0.0;
     const bool under_on = under.on && std::isfinite(under.level) &&
                           near_plane_under(frame.view.orientation, tan_y, aspect,
-                                           std::max(frame.view.near_plane, 1e-4f), under_level + under_reach);
+                                           near_plane, under_level + under_reach + line_reach);
     // The seas (a bad level: left out).
     std::array<SeaSurface, k_max_seas> seas{};
     u32 sea_count = 0;
@@ -9163,7 +9285,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         return light;
     }
     WaterBatch batch = pack_water(frame.water_vertices, frame.water_indices, frame.water_looks, frame.view.position,
-                                  frame.water_indices_under_seas);
+                                  frame.water_indices_under_seas, frame.water_seconds);
     m_stats.water_dropped = batch.dropped;
     m_stats.water_overflow = batch.overflow || seas_left_out;
     if (!under_on && sea_count == 0 && !sim_on && batch.indices.empty()) return light;
@@ -9212,7 +9334,9 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     // What stands in the water: right after the waves (the shader finds it there: no room in the
     // push), a count and a circle round all they reach, then the nearest k_max_water_obstacles,
     // camera-relative.
-    const usize obstacles_at = aligned(waves_at + waves.size() * sizeof(gpu::WaterWave));
+    // (And after them a breath of wind's, whatever blows: the little waves that gather the sun's shafts.)
+    const std::array<gpu::WaterWave, k_water_waves> little_waves = water_waves(still_water_wind(frame.wind.velocity), frame.water_seconds, frame.view.position);
+    const usize obstacles_at = aligned(waves_at + 2 * waves.size() * sizeof(gpu::WaterWave));
     const u32 obstacle_count =
         static_cast<u32>(std::min<usize>(frame.water_obstacles.size(), k_max_water_obstacles));
     // The sea's bed (k_water_bed_bytes, right before the swell: the shader finds it there): where the
@@ -9223,7 +9347,11 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     const usize swell_at = bed_at + gpu::k_water_bed_bytes;
     const std::vector<float>& radii = sea_radii();
     const usize radii_at = aligned(swell_at + swell.size() * sizeof(gpu::SwellWave));
-    const usize total = radii_at + radii.size() * sizeof(float);
+    // Under water, how the little waves gather the sun's light, round the line to it (at most 8 KB).
+    const Vec3 to_sun = normalize_or_zero(frame.lighting.sun_direction);
+    const bool shafts_on = under_on && frame.settings.water_shafts > 0.0f && to_sun.y > 0.0f;
+    const usize beams_at = aligned(radii_at + radii.size() * sizeof(float));
+    const usize total = shafts_on ? beams_at + k_shaft_beams * sizeof(float) : radii_at + radii.size() * sizeof(float);
     // Written straight into this frame's transient memory.
     const rhi::TransientMemory memory = cmd.allocate(static_cast<u32>(total));
     if (memory.data == nullptr) return light; // out of memory: the device is lost
@@ -9236,6 +9364,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     if (!batch.indices.empty()) std::memcpy(bytes + indices_at, batch.indices.data(), batch.indices.size() * sizeof(u32));
     std::memcpy(bytes + looks_at, batch.looks.data(), batch.looks.size() * sizeof(gpu::WaterLook));
     std::memcpy(bytes + waves_at, waves.data(), waves.size() * sizeof(gpu::WaterWave));
+    std::memcpy(bytes + waves_at + waves.size() * sizeof(gpu::WaterWave), little_waves.data(), little_waves.size() * sizeof(gpu::WaterWave));
     {
         u32 given = 0;
         gpu::WaterObstacle* const out = reinterpret_cast<gpu::WaterObstacle*>(bytes + obstacles_at + 16);
@@ -9280,8 +9409,17 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         water_wakes(frame, chop);
         water_foam_pattern(frame, chop);
         water_sea_ice(frame, chop);
+        const auto amount = [](float a) { return std::isfinite(a) ? std::clamp(a, 0.0f, 3.0f) : 0.0f; };
+        chop.shafts = amount(frame.settings.water_shafts);
+        chop.specks = amount(frame.settings.water_specks);
+        chop.line = amount(frame.settings.water_line);
+        if (shafts_on) {
+            chop.shaft_beams = static_cast<u32>(beams_at - chop_at);
+            water_shaft_beams(little_waves, to_sun, static_cast<float>(under_level),
+                              {reinterpret_cast<float*>(bytes + beams_at), k_shaft_beams});
+        }
+        std::memcpy(bytes + chop_at, &chop, sizeof chop);
         if (chop.on != 0u) {
-            std::memcpy(bytes + chop_at, &chop, sizeof chop);
             m_stats.water_chop = (chop.on & 1u) != 0u;
             m_stats.water_ripples = (chop.on & 2u) != 0u;
             m_stats.water_wakes = (chop.on & 32u) != 0u;
@@ -9445,6 +9583,19 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     push.whitecap_z = open_water.whitecap_z;
     if (sea_count > 0) cmd.set_pipeline(m_water);
     draw_rest(true);
+    // Half under: the water clinging to the lens along the line, over all of it. (On a swell the surface leans
+    // over the near plane's few centimetres: by half their length at most.)
+    const double line_level = under_level + under_rides;
+    const double line_slack = line_reach + (under_swell ? 0.5 * near_plane * (1.0 + tan_y * std::max(aspect, 1.0f)) : 0.0);
+    if (under_on && line > 0.0f && near_plane_under(frame.view.orientation, tan_y, aspect, near_plane, line_level + line_slack) &&
+        near_plane_over(frame.view.orientation, tan_y, aspect, near_plane, line_level - line_slack)) {
+        push.sea_on = 0u;
+        cmd.set_pipeline(m_water_line);
+        cmd.push(push);
+        cmd.draw(3);
+        m_stats.post_draws += 1;
+        m_stats.water_line = true;
+    }
     m_stats.underwater = under_on;
     m_stats.water_triangles = triangles;
     cmd.end_render_pass();
@@ -10522,6 +10673,80 @@ bool Renderer::ensure_voxel_light() {
         }
     }
     return m_voxel_light.valid();
+}
+
+bool Renderer::ensure_near() {
+    if (m_near_ready) return true;
+    if (!m_near_albedo.valid()) {
+        rhi::TextureDesc desc;
+        desc.width = m_width;
+        desc.height = m_height;
+        desc.format = rhi::Format::rgba8_unorm;
+        desc.usage = rhi::TextureUsage::sampled | rhi::TextureUsage::shader_write;
+        desc.name = "near light: diffuse colour";
+        m_near_albedo = m_device.create_texture(desc);
+    }
+    for (rhi::TextureHandle* t : {&m_near_raw, &m_near}) {
+        if (t->valid()) continue;
+        rhi::TextureDesc desc;
+        desc.width = m_ao_width;
+        desc.height = m_ao_height;
+        desc.format = rhi::Format::rgba16_float;
+        desc.usage = rhi::TextureUsage::sampled | rhi::TextureUsage::shader_write;
+        desc.name = t == &m_near ? "near light" : "near light (noisy)";
+        *t = m_device.create_texture(desc);
+    }
+    m_near_ready = m_near_albedo.valid() && m_near_raw.valid() && m_near.valid() && m_near_gather.valid() &&
+                   m_near_denoise.valid() && m_near_add.valid();
+    return m_near_ready;
+}
+
+// The near light (near_light.slang): gathered at half size from this frame's radiance, denoised,
+// and added to it over the screen, times what shading left of each pixel's diffuse colour.
+void Renderer::add_near_light(rhi::CommandList& cmd, const FrameData& data, const RenderSettings& settings,
+                              rhi::TextureHandle radiance) {
+    cmd.begin_timing("near light");
+    cmd.barrier(radiance, rhi::ResourceState::shader_read);
+    cmd.barrier(m_depth, rhi::ResourceState::shader_read);
+    cmd.barrier(m_near_raw, rhi::ResourceState::shader_write);
+    gpu::NearPush near{};
+    near.frame = data.frame.descriptor;
+    near.frame_offset = data.frame.offset;
+    near.depth = m_device.read_descriptor(m_depth);
+    near.radiance = m_device.read_descriptor(radiance);
+    near.source = near.depth;
+    near.target = m_device.write_descriptor(m_near_raw);
+    near.width = m_ao_width;
+    near.height = m_ao_height;
+    near.albedo = near.depth;
+    const float radius = settings.ambient_occlusion_radius;
+    near.radius = std::isfinite(radius) ? std::clamp(radius, 0.1f, 4.0f) : 1.0f; // (ambient occlusion's)
+    near.strength = near_strength(settings);
+    cmd.set_pipeline(m_near_gather);
+    cmd.push(near);
+    cmd.dispatch((m_ao_width + 7) / 8, (m_ao_height + 7) / 8);
+    cmd.barrier(m_near_raw, rhi::ResourceState::shader_read);
+    cmd.barrier(m_near, rhi::ResourceState::shader_write);
+    near.source = m_device.read_descriptor(m_near_raw);
+    near.target = m_device.write_descriptor(m_near);
+    cmd.set_pipeline(m_near_denoise);
+    cmd.push(near);
+    cmd.dispatch((m_ao_width + 7) / 8, (m_ao_height + 7) / 8);
+    cmd.barrier(m_near, rhi::ResourceState::shader_read);
+    cmd.barrier(m_near_albedo, rhi::ResourceState::shader_read);
+    cmd.barrier(radiance, rhi::ResourceState::render_target);
+    near.source = m_device.read_descriptor(m_near);
+    near.albedo = m_device.read_descriptor(m_near_albedo);
+    near.target = 0;
+    rhi::RenderPassDesc pass;
+    pass.colors[0] = {radiance, rhi::LoadOp::load, {0.0f, 0.0f, 0.0f, 0.0f}};
+    cmd.begin_render_pass(pass);
+    cmd.set_pipeline(m_near_add);
+    cmd.push(near);
+    cmd.draw(3);
+    ++m_stats.post_draws;
+    cmd.end_render_pass();
+    cmd.end_timing();
 }
 
 bool Renderer::ensure_subsurface() {
