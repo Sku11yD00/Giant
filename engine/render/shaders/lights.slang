@@ -212,9 +212,10 @@ float4 light_shadow_four(ByteAddressBuffer atlas, LightTexel t, int2 texel) {
 // draw it (shadow_edge_lit, common.slang). Both hold a texel against the surface's own depth
 // there (lifted by half a texel more) where that is nearer the lamp: near / along runs straight over
 // a tile, so exact on a flat face; not where it is further: past a wall's foot the tile holds the
-// floor, which would stand over the wall carried on down. Lit only where a texel within one and a
-// half is as far as the point itself: a floor carried on under a wall would let the light through
-// (and lamp_bounds.slang counts on it). 4 loads of four texels, 40 at an edge.
+// floor, which would stand over the wall carried on down. Lit only where a texel within two (the reach
+// of the 4 x 4 read) is as far as the point itself: a floor carried on under a wall would let the light
+// through (and lamp_bounds.slang counts on it). (Within one and a half, the dark side of a slanted edge
+// was cut short beside each of the tile's steps: notches along it from close by.) 4 loads of four texels, 40 at an edge.
 // `pixel`: a pixel's size there, metres. Where a texel covers less, and with none given (the air,
 // drops, hair strands: no edge shows), the four nearest taps alone, bilinearly.
 float light_shadow(LocalLights ls, ByteAddressBuffer b, LocalLight light, float3 world, float3 surface_n, float pixel = 1e9) {
@@ -235,7 +236,7 @@ float light_shadow(LocalLights ls, ByteAddressBuffer b, LocalLight light, float3
     }
     const float4 x = float4(-1.0, 0.0, 1.0, 2.0) - w.x;
     const float4 wx = float4(1.0 - w.x, 1.0, 1.0, w.x);     // (3 x 3 filtered taps)
-    const float4 close = max(1.5 - abs(x), 0.0);
+    const float4 close = max(2.0 - abs(x), 0.0);
     float hard = 0.0;
     float seen = 0.0;
     [unroll] for (int j = -1; j <= 2; ++j) {
@@ -244,7 +245,7 @@ float light_shadow(LocalLights ls, ByteAddressBuffer b, LocalLight light, float3
         const float4 lit = select(stored <= (t.lifted + max(x * t.slope.x + y * t.slope.y, 0.0)) * 1.0005, ones, none);
         const float4 plain = select(stored <= t.receiver * 1.0005, ones, none);
         hard += dot(lit, wx) * (j == -1 ? 1.0 - w.y : (j == 2 ? w.y : 1.0));
-        seen += dot(plain, close) * max(1.5 - abs(y), 0.0);
+        seen += dot(plain, close) * max(2.0 - abs(y), 0.0);
     }
     hard /= 9.0;
     if (seen <= 0.0 || hard <= 0.001 || hard >= 0.999) {

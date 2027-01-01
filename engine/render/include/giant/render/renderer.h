@@ -69,6 +69,7 @@ struct HairPush;
 struct ResolvePush;
 struct ResolveExtras;
 struct SkyParams;
+struct SkyPush;
 }
 class GeometryStreamer; // src/streaming.h
 class VoxelScene;       // src/voxel_scene.h
@@ -444,6 +445,10 @@ struct Material {
     // Thin surfaces (leaves): how much of the sun shines through to the
     // side away from it (0 to 1), tinted by the base colour.
     float translucency = 0.0f;
+    // Small shiny things in their thousands (icicles): reflections as a rough surface's, a wide glow, however
+    // smooth it is; the sun's and lamps' glints stay sharp. A sharp ray a pixel costs the most just where
+    // its picture is too thin to be seen.
+    bool soft_reflections = false;
     // Cut-outs (leaves on cards, grass, fences): where the base colour
     // texture's alpha is under this (0 to 1), nothing is there, in the
     // image and in shadows. 0, or no base colour texture (yet): solid.
@@ -554,8 +559,14 @@ struct Material {
     TextureId through_texture = k_no_texture;
     // The ground reaches this many metres (0 to 0.5) up what stands on it, where grime_ground would show: its own
     // look as soil against its foot, specks of earth and a film above (ground_heights.slang's seam_cover): no hard
-    // line where a mesh meets the ground.
+    // line where a mesh meets the ground. Where snow lies under an open sky, a drift banked against the foot
+    // instead, higher the deeper the snow (to three times as high, at most 0.75 m).
     float grime_seam = 0.0f;
+    // What years of weather leave on its outside walls (0 to 1 each; world::Grime::streaks, algae): dark runs of
+    // rainwater, strongest under the wall's top; green algae at its damp foot. Only where the cover map
+    // (RenderSettings::weather_cover) shows it stands outdoors: none under a roof, none without the map.
+    float grime_streaks = 0.0f;
+    float grime_algae = 0.0f;
     // Glass's own wear (0 to 1 each; world::Grime::smudges, prints, dust, spots), with glass alone:
     // greasy smears, fingerprints, a dry dust film heaviest on faces turned up, dried water spots;
     // laid in the instance's own space (copies of one thing differ by Instance::seed). Each hazes
@@ -990,6 +1001,13 @@ struct Sky {
     bool moon = false;
     float moon_lit = 1.0f;
     Vec3 moon_sun{0.0f, -1.0f, 0.0f};
+    // The moon before the sun (not with `moon`): how far, 0 clear of it to 1 all of it (negative: from its
+    // other side); the share of the sun's light that Lighting::sun_light still carries, so what is
+    // left of the disc is as bright as ever; and how far day is gone (0 to 1), when the corona shows and
+    // a dusk lies all round the horizon.
+    float eclipse = 0.0f;
+    float eclipse_light = 1.0f;
+    float eclipse_dark = 0.0f;
     // Thunderstorms (the first storm_count; RenderSettings::clouds draws them).
     std::array<StormCloud, k_max_storms> storms{};
     u32 storm_count = 0;
@@ -1512,12 +1530,6 @@ struct RenderSettings {
     // nearest match works its own out. The same light (it changes over metres), a quarter of the
     // lookups, and out of the shading pass. Off: shading works each pixel's out itself.
     bool half_size_bounce = true;
-    // With multisampling (and RenderStats::sun_pass: shadows, or wet or snowy ground; and bounce light at half size when on): an edge
-    // pixel's other surfaces listed and shaded in a pass of their own ("edge surfaces" in the
-    // GPU's timings), one to a lane, and mixed in by shading: the same picture (but the normal's
-    // change for a highlight's anti-aliasing, measured within the pixel), cheaper where edges
-    // crowd (under trees). False: shading shades them in turn after the pixel's own.
-    bool edge_pass = true;
     // Contact shadows (lit views): the small shadows the sun's shadow maps
     // are too coarse for (a cup on a table, grass blades on the ground,
     // the crease under a rock), from this frame's depth marched towards
@@ -1538,6 +1550,10 @@ struct RenderSettings {
     // (Apart from the 4 to 12 taps with which a sunward pixel follows
     // the real sun between the steps the pages are drawn for: shadow_lean.)
     float shadow_softness = 0.5f;
+    // Slanted edges of the sun's shadows are drawn again as straight lines where a texel of the
+    // shadow covers more than this many pixels (all of it from one more), kept to 1 to 60; under it
+    // the texels' steps do not show. More is cheaper: Medium and Low do it close up only.
+    float shadow_edge_pixels = 2.5f;
     // Skin's light spread under its surface (lit views, materials with a
     // skin look): a separable pass over the skin pixels after shading.
     // Off, skin takes its light where it lands (its two-lobe highlight
@@ -1562,8 +1578,8 @@ struct RenderSettings {
     // lower blades go by how much leaf it holds there, times this (0 to 4;
     // 0: none).
     float grass_shade = 1.0f;
-    // Far grass (lit views, terrain ground: the editor gives plain ground one layer while dense
-    // grass grows): past where GPU foliage grows (the last third of a
+    // Far grass (lit views, terrain ground: the editor gives plain ground one layer of its
+    // plain look): past where GPU foliage grows (the last third of a
     // kind's reach, and on to the horizon) the ground takes each kind's colour from afar (its
     // material's, with its texture's cut-out average), by how much of the ground its leaf hides
     // there by its rules (more where the view grazes); this scales the leaf (0 to 1; 0: bare ground
@@ -2285,6 +2301,9 @@ struct FrameInput {
     // The ground's layers, for materials with `terrain` (the first
     // k_max_terrain_layers).
     std::span<const TerrainLayer> terrain_layers;
+    // Ground without layers (its materials not `terrain`): the look it has, its colour and roughness alone, for the
+    // soil it leaves at the foot of what stands on it. Not read with terrain_layers.
+    std::optional<TerrainLayer> plain_ground;
     std::span<const Decal> decals;
     std::span<const Decal> decals_over; // more, drawn over those (what comes and goes: the scene's need no copy)
     // Dust in the air, nearest first (lit views; past k_max_dust_puffs left out).
@@ -2334,6 +2353,18 @@ struct FrameInput {
     // leaves gone yellow, orange and red, and on to brown (grass to straw). See Material::season.
     float season_turned = 0.0f;
     float season_withered = 0.0f;
+    // How many of the leaves that turn have fallen (0 none to 1 all but a few, twig by twig, each tree in
+    // its own time): meshes drawn and their shadows, their light and shelter in the voxel world; far woods
+    // take the grey of bare twigs. Not grass, nor what stays green.
+    float season_fallen = 0.0f;
+    // The weather on the camera's lens (0 none to 1 each; lit views): drops of rain, sitting and running
+    // down, and frost in from the edges. The clocks they live by (seconds, a round of 3600: the same seconds
+    // draw the same drops), the second the one drops run down by. Over a flat
+    // background (no sky) only what is lit shows them. See shaders/lens.slang.
+    float lens_wet = 0.0f;
+    float lens_frost = 0.0f;
+    double lens_seconds = 0.0;
+    double lens_run_seconds = 0.0;
     // What stands in the water (see WaterObstacle).
     std::span<const WaterObstacle> water_obstacles;
     // Skin looks (Material::skin_look; at most k_max_skin_looks count).
@@ -2490,8 +2521,8 @@ struct RenderStats {
     bool glass_film_pass = false;    // and frosted or snowed on glass's film likewise, in a pass before its own
     bool sun_pass = false;           // sun shadows looked up, in their own pass before shading (lit views with shadows, or with open_pass)
     bool open_pass = false;          // that pass also found how open to the sky each surface stands (rain, snow or blown sand lies, something may shelter)
-    bool edge_pass = false;          // edge pixels' other surfaces shaded in their own pass (RenderSettings::edge_pass)
-    u32 edge_room = 0;               // the surfaces it has room to list (more are shaded by shading itself)
+    bool edge_pass = false;          // with multisampling: edge pixels' other surfaces listed and shaded in their own pass, one to a GPU lane ("edge surfaces" in the timings), and mixed in by shading
+    u32 edge_room = 0;               // the surfaces it has room to list (near its end each pixel's largest other alone; past it none: jagged there)
     bool contact_shadows = false;    // the sun's contact shadows marched
     bool subsurface_scattering = false; // skin's light spread this frame
     u32 occluders = 0;               // characters' capsules shading the light round them
@@ -2519,6 +2550,7 @@ struct RenderStats {
     bool lightning = false;     // a bolt to the ground lit this frame
     bool falling = false;       // rain or snow drawn falling
     bool wet_surfaces = false;  // wet or snowy surfaces
+    bool lens = false;          // the weather drawn on the camera's lens (FrameInput's lens_*)
     bool weather_cover = false; // the cover map made (sheltered places stay dry)
     bool air_shelter = false;   // how open the air is worked out (the weather's haze kept out of closed rooms)
     bool water_shore = false;   // the shore map read by shading this frame (the ground wet by the water)
@@ -2655,6 +2687,9 @@ struct RendererDesc {
     // has a coarse shadow until its own pages arrive, never none. Off:
     // only what shading asks for (tests that count pages).
     bool shadow_cover = true;
+    // Multisampling's edge surfaces a frame has room for (RenderStats::edge_room; 12 bytes each).
+    // 0: one a pixel up to 4.2 million, half the pixels above that (4K and more; a wood there lists one in three).
+    u32 edge_surfaces = 0;
     // Local lights' shadow tiles of 256 x 256 depths (256 KiB each; the
     // default is 48 MiB): a spot light takes one, a point light six; one
     // far from the camera (6 of its ranges) a quarter of that. Made on the
@@ -3505,7 +3540,7 @@ private:
     rhi::TextureHandle m_far_light;
     bool m_far_failed = false; // no memory for it at this size
     rhi::TextureHandle m_sun_shadow;
-    // The edge pass (RenderSettings::edge_pass): resolve.slang's cs_edge_* and cs_edges, their
+    // The edge pass (RenderStats::edge_pass): resolve.slang's cs_edge_* and cs_edges, their
     // buffer (gpu::ResolveExtras::edges; made when first wanted, by the frame's size) and the
     // shading pass's dispatch arguments.
     rhi::PipelineHandle m_edge_reset;
@@ -3514,7 +3549,7 @@ private:
     rhi::BufferHandle m_edge_surfaces;
     rhi::BufferHandle m_edge_dispatch;
     u32 m_edge_room = 0;
-    bool m_edges_failed = false; // could not be made at this size: shading shades them itself
+    bool m_edges_failed = false; // could not be made at this size: edges left jagged
     bool m_edges_new = false;    // made since its count was last set to none
     rhi::PipelineHandle m_contact_pass; // contact shadows (ao.slang's cs_contact)
     rhi::TextureHandle m_contact;       // the sun let through, full size
@@ -3748,6 +3783,7 @@ private:
     // The ground's heights this frame, for the sea's bed (draw_water) and grime near the ground (shading).
     // take_ground_heights: moves their store on, where the foliage pass has not this frame.
     void take_ground_heights(rhi::CommandList& cmd);
+    bool wear_pictures(); // m_wear there to be read (made the first time)
     gpu::WaterBed ground_heights_of(const View& view) const;
     u32 m_bed_table = 0, m_bed_table_offset = 0, m_bed_mask = 0;
     rhi::BufferHandle m_bed_pool;
@@ -3830,7 +3866,8 @@ private:
     std::unique_ptr<LandMap> m_land_map;         // and round the camera
     rhi::TransientMemory m_land_memory;          // this frame's copy of it (land_heights)
     std::unique_ptr<VoxelLightBudget> m_gi_budget; // bricks a frame held to gi_ms_per_frame
-    float m_gi_turned_before = 0.0f, m_gi_withered_before = 0.0f; // and how far the year had turned (FrameInput::season_turned, _withered)
+    float m_gi_turned_before = 0.0f, m_gi_withered_before = 0.0f, m_gi_fallen_before = 0.0f; // and how far the year had turned (FrameInput::season_turned, _withered, _fallen)
+    float m_shadow_fallen = 0.0f;   // the leaves fallen in the shadow pages kept (fallen_of)
     Lighting m_gi_light_before{};   // the last frame's light outside, with m_gi_light_known (VoxelLight::jumped)
     bool m_gi_light_known = false;
     std::array<u32, 2> m_gi_lit_before{}; // bricks lit the last two frames (the GPU's timings are a frame or two late)
@@ -3879,6 +3916,7 @@ private:
     rhi::TextureHandle m_sky_ambient;  // rgba16_float, 9 by 1: the sky's light from all round (spherical harmonics)
     rhi::TextureHandle m_cloud_map;    // rgba8_unorm, the clouds' pattern (made once)
     rhi::TextureHandle m_high_cloud_map; // rgba8_unorm, where the high clouds are of which kind (made once, in rows)
+    rhi::TextureHandle m_wear[3]; // bc4, with mips: what grime lays on walls: snow, streaks, algae (built in: assets/wear_*.bc4)
     rhi::TextureHandle m_high_cloud_kinds[3]; // bc4, with mips: ice seen from below, wispy, streaky and round (built in: assets/cirrus_*.bc4)
     rhi::TextureHandle m_cloud_noise;  // rgba8_unorm, the clouds' billows: a 3D noise's slices (made with the pattern)
     // The cloud stir map, two kept in turn (each frame's made from the last):
@@ -3922,6 +3960,10 @@ private:
         bool drawn = false;
     };
     CoverSquare m_cover_square[2];
+    void place_cover(const DVec3& cam, CoverSquare (&now)[2], bool (&draw)[2]) const;
+    void hold_cover(gpu::SkyParams& p, const DVec3& cam, const CoverSquare (&now)[2], const bool (&draw)[2]);
+    void draw_cover(rhi::CommandList& cmd, const gpu::SkyPush& to, const bool (&draw)[2], bool bodies);
+    bool draw_cover_alone(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame, rhi::TransientMemory& params);
     bool m_cover_next = false;   // the square whose turn it is (true: the near one)
     bool m_cover_bodied = false; // big bodies were in the last ones drawn
     rhi::TextureHandle m_cover_falling; // the same with big bodies in it (what falls stops at a giant overhead too)
