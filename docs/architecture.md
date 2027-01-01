@@ -512,9 +512,13 @@ an offline cooker can use it without a device.
   why. The build stops at any over 524,288 (`cmake/embed_file.cmake`), with
   its name and size. The way out is a pass of its own for a part that needs
   little from the rest: the sun's shadows (`cs_sun`), bounce light
-  (`cs_bounce`), the terrain's layers, the far field (`cs_far`).
+  (`cs_bounce`), the terrain's layers, the far field (`cs_far`), edge pixels'
+  other surfaces (`cs_edges`, always with multisampling: shading itself shades
+  a pixel's own surface alone, 56 KB less than with a loop over the others).
   First see whether a long piece is there more than once: a function is
-  written out again at every place that calls it. The clouds, fog and
+  written out again at every place that calls it (one call, not three, of
+  `light_shadow` in `local_lighting` and `sun_visibility` in
+  `shade_surface`). The clouds, fog and
   falling drops (`under_sky_lit`) were asked for by a surface and by the
   bare sky, 82 KB each time; `shade_surface` now asks once for both, over
   what `shade_bare` gives it. Compiled from Slang's HLSL by dxc with `-Zi`,
@@ -524,9 +528,7 @@ an offline cooker can use it without a device.
   the sun's shadows (`cs_sun_open`, where rain, snow or blown sand lies and the cover
   map is on, shadows or none), so shading holds only its reading: the
   search inside it cost dry worlds 0.15 ms at 4K for the shader's size.
-  An edge pixel's other surfaces look in full in `cs_edges`; what shading
-  shades itself of them (no edge pass, or no room in its list) goes by the
-  cover map's nearest texel.
+  An edge pixel's other surfaces look in full in `cs_edges`.
 - **Terrain layers (photoreal part 5a).** A material with
   `Material::terrain` is shaded from `FrameInput::terrain_layers` (up to
   8; `gpu::Material` grew to 64 bytes for its flags). A full-size compute
@@ -725,7 +727,7 @@ an offline cooker can use it without a device.
   cutoff up to 512, exact at 0.5 and close near it above, where the
   measured mip's alpha was scaled to keep 0.5's coverage) and, once the
   texture is drawn, reads both at the material's cutoff (until then:
-  white, solid). `voxel::BrickBuilder` thins cut-outs: each cut-out
+  nothing of it, coverage 0). `voxel::BrickBuilder` thins cut-outs: each cut-out
   triangle adds its coverage times its area inside the brick (clipped to
   it, shared among the voxels it touches there, at most a diagonal slice
   of one) over the voxel's face, and a voxel only cut-outs touch fills
@@ -852,7 +854,12 @@ an offline cooker can use it without a device.
   rebuilding cells, and tells the library which textures drawn materials
   use; one unused for 600 updates (about 10 s) leaves the GPU and comes
   back from the cache when used again. Until ready a material draws its
-  plain values. Closing drops cooks not yet begun. MCP: `maps` on entities
+  plain values, a cut-out (hair, leaves) nothing: a clear texel stands in
+  (`clear_until_ready`), and one whose image fails is drawn whole. A
+  cut-out's colour image is asked for while its plants are still seen from
+  afar (`ScatterShapeMaker`), and its small levels stay on the GPU when
+  unused (`keep`), so a camera flying into a wood does not meet bare trees.
+  Closing drops cooks not yet begun. MCP: `maps` on entities
   and scatter items, `get_textures`, `reload_textures`.
 - **glTF materials (photoreal part 3a-3c-2).** The importer reads the
   materials the shown meshes use (`ImportResult::materials`, most triangles
@@ -1363,13 +1370,13 @@ an offline cooker can use it without a device.
   particles, hair and the screen's reflections work as before, on the
   pixel's main surface. The other surfaces, the ones with
   the most samples first, go into a word a pixel (`m_sample_groups`),
-  and `resolve.slang` shades each of them once more, along one of its
-  samples, and mixes them all as their samples stand to each other
+  and `resolve.slang`'s `cs_edges` shades each of them, along one of its
+  samples, and shading mixes them with the pixel's own as their samples stand to each other
   (`multisampling_surfaces`, 2 to 4, says how many of a pixel's surfaces
   are listed and shaded, its own with them: 3 as it comes, so a third
   surface, the inside of a far crown mostly, is shaded too and a fourth
-  left out; in one loop over the pixel's surfaces so that the shading
-  is in the shader once), each lit one weighed by 1 over 1 + its exposed brightness so
+  left out; the list has room for one a pixel, half that above 4 million
+  pixels, and near its end each pixel lists its largest alone), each lit one weighed by 1 over 1 + its exposed brightness so
   that one bright sample does not leave the edge jagged (giving way to
   the plain mean where something is many times white, a lamp, so that
   bloom gets a small bright thing's whole light wherever it sits in the
@@ -4922,8 +4929,9 @@ before a blow, so a town at rest costs what it did.
   kit does (`Kit::other_cuts`, two to four, each pane cut anew), so walls
   of one kit side by side do not break alike (such a kit's placements go
   through all its ways in each run of ids, so no more than two placed one
-  after another are alike; a cut kit's pick is any of its ways, as games
-  saved with them have it). Left as they are: kits that are cut already
+  after another are alike; so do a cut kit's that says so, `Kit::in_turn`,
+  as kits cut from files do since it came; an older one's pick is any of its
+  ways, as games saved with it have it). Left as they are: kits that are cut already
   (a whole look, other cuts), what moves (dynamic, swinging, moved by a
   cutscene), what is hidden, a prefab's part, glass under 10 cm or over
   60 m, a slab over 20 m each way (a sheet of ice). In the editor it is one
@@ -6786,9 +6794,8 @@ its place takes it off again, `leave_file_surface`). The solid parts of
 such a file keep their file's surface (`Part::own_surface`), or a bush's
 stem would be cut out with its leaves. Cut-out materials with no map, a
 skinned file's own look (a body) and hair alone in its file still draw
-solid, with a warning. Known
-gaps, the cut-out path's own: a cut-out draws solid until its base
-colour map has come, and a cut-out material coming into use or leaving
+solid, with a warning. A known
+gap, the cut-out path's own: a cut-out material coming into use or leaving
 it draws the sun's shadow pages again (within their budget). The hair is a part of the skinned mesh, so it follows
 the head's joints as the rest of the character does; it is not simulated.
 
@@ -14945,10 +14952,22 @@ scene drops all, and one refused after all gets its points back with why. In pla
 what waits goes on waiting until it stops.
 
 With the Build tool in hand its set is read `ahead`: every file that may be laid, then the first 64
-cut, each role's first file before any second. What is read ahead comes after all that somebody waits
+cut, each role's first file, in every way it is to break, before any second. What is read ahead comes after all that somebody waits
 for, goes into the library every two seconds at most (each time the scene's draw lists are made anew),
 and what has not started is let go when the tool is put away or another set taken. A file exported again
 after it was loaded is loaded again before it is cut from.
+
+**A set's pieces break in several ways.** A breakable set's files are cut as other files are, in up to four
+ways (`building_piece_cut`'s `way`, `Kit::other_cuts`), which placements take in turn (`Kit::in_turn`), so
+a row of one wall does not break alike. Each way is a dozen meshes to keep in memory (1.2 MB for a plain box,
+4.5 MB for a wall of 5,000 triangles, 25 MB for one of 51,000; not video memory, their triangles stream), so
+the ways past each file's first share 256 MB a scene (`WaysPlan`, building_commands.cpp): until half of it is
+taken a file gets all four, then two, then its one. Kits of one file (another role's, those cut to a length)
+share its ways. In the background every way is cut on the threads (`cut_later`), and the Build tool's set is read
+ahead in them too: each role's first file, then the rest once each is cut in one way, to half of those 256 MB and
+all in all no more than them while the editor runs (what was made ahead stays in memory, built with or not). A
+command without `background` cuts them all where it is run. A kit that is in the scene already is placed again as it
+is: one cut in one way before this goes on breaking so.
 
 **Building sets** (`world/building_set.h`, `editor/src/building_commands.cpp`).
 A set names a modular kit's pieces by role (wall, window, door, corner,
@@ -17186,7 +17205,7 @@ window is such a one, as Windows may give it less time than one in front). Where
   frame if larger than the device's 8 MiB per-frame staging. Cooks are
   capped at 4096 a side for cook memory. Textures are
   asked for when a cell is built, so a cell streamed in draws plain values
-  until its textures are ready.
+  (its cut-outs nothing) until its textures are ready.
   World streaming (N3 part 3): unloading cells is one `Scene::remove_many`,
   a pass over the scene's entities (a few milliseconds at tens of
   thousands of entities, once every `unload_every` frames that unloads

@@ -362,6 +362,40 @@ GIANT_TEST("far scatter: what each item is from afar") {
     GIANT_CHECK(shapes[0][1].coverage < 1.0f && shapes[0][2].height == 0.0f); // a crown lets light through; a plane has no height
 }
 
+GIANT_TEST("far scatter: leaves seen from afar have their images asked for, and kept, before they are near") {
+    world::Scene scene;
+    world::ScatterLayer l = stones();
+    l.items[0].material.maps.base_color = "nowhere/stone.png"; // (solid: asked for by its colour, not kept)
+    world::ScatterItem leaf;
+    leaf.shape = world::Shape::plane;
+    leaf.material.alpha_cutoff = 0.4f;
+    leaf.material.maps.base_color = "nowhere/leaf.png";
+    world::Kit kit;
+    kit.name = "bush";
+    world::KitPiece twig;
+    twig.shape = world::Shape::plane;
+    twig.material.alpha_cutoff = 0.4f;
+    twig.material.maps.base_color = "nowhere/twig.png";
+    kit.pieces.push_back(twig);
+    scene.kits = {kit};
+    world::ScatterItem bush;
+    bush.shape = world::Shape::kit;
+    bush.kit = "bush";
+    l.items.push_back(leaf);
+    l.items.push_back(bush);
+    scene.scatter = {l};
+    TextureLibrary textures(nullptr, {});
+    ScatterShapeMaker maker;
+    (void)maker.shapes(scene, nullptr, nullptr, &textures);
+    const auto kept = [&](const char* image) {
+        for (const TextureLibrary::Entry& e : textures.entries()) {
+            if (e.key.path.find(image) != std::string::npos) return e.kept ? 1 : 0;
+        }
+        return -1;
+    };
+    GIANT_CHECK(kept("leaf.png") == 1 && kept("twig.png") == 1 && kept("stone.png") == 0);
+}
+
 GIANT_TEST("far scatter: a kit of wood and leaves is its leaves' colour from afar") {
     // Two pieces as wide as each other (a made tree's wood and its leaves are): by width alone
     // the far tiles would be half bark, a grey wood beside the green trees drawn.

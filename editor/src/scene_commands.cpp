@@ -1433,7 +1433,6 @@ Json render_settings_json(const EditorState& state) {
             {"ambient_occlusion", state.render_settings.ambient_occlusion},
             {"ambient_occlusion_radius", state.render_settings.ambient_occlusion_radius},
             {"half_size_bounce", state.render_settings.half_size_bounce},
-            {"edge_pass", state.render_settings.edge_pass},
             {"contact_shadows", state.render_settings.contact_shadows},
             {"contact_shadow_length", state.render_settings.contact_shadow_length},
             {"shadow_softness", state.render_settings.shadow_softness},
@@ -2042,20 +2041,6 @@ void place_cut_pieces(std::vector<world::KitPiece>& pieces, const world::Transfo
     }
 }
 
-// A kit just cut (or whose pieces were just made by `make`, given a seed over 0) in as many other ways as it is to
-// have, so placements side by side do not break alike: `make` gives the pieces of another, none where it cannot.
-void cut_other_ways(world::Kit& kit, const std::function<std::optional<std::vector<world::KitPiece>>(u32 seed)>& make) {
-    const u32 ways = kit.cuts != 0 ? std::min(kit.cuts, world::k_most_kit_cuts) : world::default_kit_cuts(kit.pieces.size());
-    std::vector<world::Kit> others;
-    for (u32 n = 1; n < ways; ++n) {
-        std::optional<std::vector<world::KitPiece>> pieces = make(n);
-        if (!pieces) break; // (the kit breaks all the same, less varied)
-        others.emplace_back().pieces = std::move(*pieces);
-    }
-    kit.other_cuts.set(std::move(others));
-    world::match_cuts(kit);
-}
-
 // The seed of another way to cut what was asked.
 MeshLibrary::CutAsk another_way(MeshLibrary::CutAsk ask, u32 n) {
     ask.seed += n * 7919u;
@@ -2143,7 +2128,12 @@ Recut recut_kits(MeshLibrary& meshes, std::vector<world::Kit>& kits,
         }
         const world::Kit was = kit;
         kit.pieces = std::move(*pieces);
-        if (!was.other_cuts.empty()) cut_other_ways(kit, [&](u32 n) { return cut(another_way(*ask, n)); });
+        if (!was.other_cuts.empty()) {
+            // (A file so heavy, grown since perhaps, that its ways alone take more than all building sets' may: in fewer, two at least.)
+            const MeshLibrary::Mesh* const file = meshes.find(ask->file);
+            const double each = way_megabytes(file != nullptr ? file->triangles : 0);
+            cut_other_ways(kit, [&](u32 n) { return kit.cuts == 0 && n > 1 && n * each > k_most_ways_mb ? std::nullopt : cut(another_way(*ask, n)); });
+        }
         world::each_piece(was, [&out](const world::KitPiece& p) {
             if (MeshLibrary::cut_ask(p.mesh)) out.gone.insert(p.mesh);
         });
@@ -2375,6 +2365,8 @@ CommandResult make_breakable(const Json& args, EditorState& state, CommandContex
             return;
         }
         kit.cuts = args.value("cut_ways", 0u);
+        // (Not a box's: panes are cut anew at each start of play, and a saved game's damage goes by the way each took.)
+        kit.in_turn = other_ways && !kit.pieces.empty() && kit.pieces.front().shape == world::Shape::mesh;
         if (other_ways) cut_other_ways(kit, other_ways);
         kind.kit = kit.name;
         kits_json.push_back({{"name", kit.name}, {"pieces", kit.pieces.size()}, {"cuts", kit.other_cuts.size() + 1}});
@@ -3058,6 +3050,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              kit.strength = args.value("strength", kit.strength);
              if (cut_before != nullptr) kit.cuts = cut_before->cuts;
              kit.cuts = args.value("cut_ways", kit.cuts);
+             kit.in_turn = cut_before != nullptr ? cut_before->in_turn : cut_how.has_value();
              std::vector<EntityId> sources;
              DVec3 origin{};
              if (precut) {
@@ -3395,7 +3388,19 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
 
 } // namespace
 
-MeshLibrary::CutAsk building_piece_cut(const MeshLibrary::Mesh& whole) {
+void cut_other_ways(world::Kit& kit, const std::function<std::optional<std::vector<world::KitPiece>>(u32 way)>& make) {
+    const u32 ways = kit.cuts != 0 ? std::min(kit.cuts, world::k_most_kit_cuts) : world::default_kit_cuts(kit.pieces.size());
+    std::vector<world::Kit> others;
+    for (u32 n = 1; n < ways; ++n) {
+        std::optional<std::vector<world::KitPiece>> pieces = make(n);
+        if (!pieces) break; // (the kit breaks all the same, less varied)
+        others.emplace_back().pieces = std::move(*pieces);
+    }
+    kit.other_cuts.set(std::move(others));
+    world::match_cuts(kit);
+}
+
+MeshLibrary::CutAsk building_piece_cut(const MeshLibrary::Mesh& whole, u32 way) {
     MeshLibrary::CutAsk ask;
     ask.file = whole.path;
     ask.style = break_style_for(whole.material ? whole.material->surface : world::Surface::standard);
@@ -3405,17 +3410,17 @@ MeshLibrary::CutAsk building_piece_cut(const MeshLibrary::Mesh& whole) {
     ask.pieces = std::min<u32>(ask.pieces, 12);
     ask.under = 0;
     ask.seed = 1;
-    return ask;
+    return another_way(std::move(ask), way);
 }
 
 std::optional<std::vector<world::KitPiece>> cut_building_piece(MeshLibrary& meshes, const std::string& file, const world::Transform& fit,
-                                                               std::string& why) {
+                                                               std::string& why, u32 way) {
     const MeshLibrary::Loaded whole = meshes.load(file);
     if (whole.mesh == nullptr) {
         why = whole.error;
         return std::nullopt;
     }
-    const MeshLibrary::CutAsk ask = building_piece_cut(*whole.mesh);
+    const MeshLibrary::CutAsk ask = building_piece_cut(*whole.mesh, way);
     Json problems = Json::array();
     std::optional<std::vector<world::KitPiece>> pieces = cut_kit_pieces(meshes, ask, std::nullopt, false, problems, why);
     if (!pieces) return std::nullopt;
@@ -4678,10 +4683,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "half_size_bounce: the bounce light (gi) worked out in a pass of its own, once for each 2 x 2 pixels, and "
          "taken up by the pixels round it that show the same surface; any other works its own out (default on; "
          "lit views with gi; last_frame.half_size_bounce). "
-         "edge_pass: with multisampling, an edge pixel's other surfaces listed and shaded in a pass of their own, "
-         "every GPU lane busy, then mixed in by shading: the same picture, cheaper where edges crowd, under trees "
-         "(default on; with shadows or wet or snowy ground, and bounce light at half size when gi is on; GPU timing \"edge surfaces\"; "
-         "last_frame.edge_pass, edge_room: the surfaces it has room for, the rest shaded by shading itself). "
+         "(With multisampling an edge pixel's other surfaces are listed and shaded in a pass of their own, GPU timing "
+         "\"edge surfaces\", then mixed in by shading: last_frame.edge_pass, edge_room, the surfaces it has room for; past "
+         "it each pixel's largest other alone.) "
          "contact_shadows: the small shadows the sun's shadow maps are too coarse for (a cup on a table, "
          "the crease under a rock), from this frame's depth marched towards the sun for "
          "contact_shadow_length metres (default 0.3, never past 48 pixels; default on; lit views; "
@@ -4858,7 +4862,6 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"ambient_occlusion", {{"type", "boolean"}}},
                 {"ambient_occlusion_radius", number(0.1, 4, "Metres creases and contact are looked for out to. Default 1.")},
                 {"half_size_bounce", {{"type", "boolean"}}},
-                {"edge_pass", {{"type", "boolean"}}},
                 {"contact_shadows", {{"type", "boolean"}}},
                 {"contact_shadow_length", number(0.05, 2, "Metres contact shadows are looked for towards the sun. Default 0.3.")},
                 {"shadow_softness", number(0, 4, "How soft the sun's shadows get with distance from what casts them. 1: the real sun; 0.5: the default; 0: hard.")},
@@ -5045,7 +5048,6 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.ambient_occlusion = args.value("ambient_occlusion", r.ambient_occlusion);
              r.ambient_occlusion_radius = args.value("ambient_occlusion_radius", r.ambient_occlusion_radius);
              r.half_size_bounce = args.value("half_size_bounce", r.half_size_bounce);
-             r.edge_pass = args.value("edge_pass", r.edge_pass);
              r.contact_shadows = args.value("contact_shadows", r.contact_shadows);
              r.contact_shadow_length = args.value("contact_shadow_length", r.contact_shadow_length);
              r.shadow_softness = args.value("shadow_softness", r.shadow_softness);
