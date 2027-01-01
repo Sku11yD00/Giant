@@ -9343,6 +9343,10 @@ stands over all of its tile's ground stops at the table. Glass
 reads none of it, and the cover map is made in dry weather only for
 streaks or where there is ground, also in a scene with no weather and so
 no sky (`Renderer::draw_cover_alone`; `grime_on`'s bit 1 in resolve.slang).
+`Material::grime_abandoned` lets them in, and lays dust on what faces up
+under a roof (one at least `k_cover_low` over it), with earth near the ground
+within two metres of the open: the map holds tops alone, so a wall between is
+not known.
 
 Breakers (`RenderSettings::water_breakers`, on by default; `breaking` in
 water.slang). Where the bed shelves the surf's waves (one every
@@ -15327,7 +15331,11 @@ one: what a thing's surface lays over its look, each value changeable on it.
 It shows only what the thing takes: nothing on skin, eyes, hair and decals,
 glass's own wear on glass (smudges, fingerprints, dust, water spots), only the brightness on cloth, ropes and anything with bones, and
 nothing from the ground on what can move (a dynamic body, a swing). On a kit
-it says where its pieces' grime comes from. The Scatter panel has the same
+it has how abandoned the placement is (`Grime::abandoned`: grime indoors, for
+all its pieces but those with their own; `SceneFrame::abandoned` while they are
+emitted, a kit made once for each value) with a button for the whole building
+(set_building_abandoned: the set's pieces that touch), and says where the rest
+of its pieces' grime comes from. The Scatter panel has the same
 rows (`grime_rows`) for each thing a layer spreads, in a folded list
 (ui/scatter_items.h) whose changes are set_scatter_item_grime, and the Picture
 panel has a switch for the whole view (set_render_settings' `grime`). Such a change

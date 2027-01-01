@@ -394,7 +394,7 @@ gpu::MaterialGrime grime_of(const Material& m, u32 flags) {
     g.ground = std::isfinite(m.grime_ground) ? std::clamp(m.grime_ground, 0.0f, 1.0f) : 0.0f;
     g.ground_height = std::isfinite(m.grime_ground_height) ? std::clamp(m.grime_ground_height, 0.05f, 10.0f) : 0.6f;
     const auto byte = [](float v) { return static_cast<u32>(std::lround((std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f) * 255.0f)); };
-    g.wear = byte(m.grime_streaks) | byte(m.grime_algae) << 8u;
+    g.wear = byte(m.grime_streaks) | byte(m.grime_algae) << 8u | byte(m.grime_abandoned) << 16u;
     return g;
 }
 
@@ -520,6 +520,7 @@ struct Renderer::FrameData {
     bool grime_ground = false; // some material has dirt splashed up from the ground, or a seam (the heights are wanted)
     bool grime_seam = false;   // the ground creeps up some material
     bool grime_wear = false;   // some material has rain streaks or algae
+    bool grime_left = false;   // something is abandoned (then grime_streaks too: all it has is asked for anywhere)
     bool grime_streaks = false; // rain streaks (the rest of what stands outdoors take needs ground under it)
     rhi::TransientMemory grime; // a gpu::MaterialGrime per material, the default last (none: no grime anywhere)
     rhi::TransientMemory glow;  // a gpu::MaterialGlow per material, the default last (none: no glow map or tint anywhere)
@@ -6963,6 +6964,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     data.grime_seam = false;
     data.grime_wear = false;
     data.grime_streaks = false;
+    data.grime_left = false;
     for (usize i = 0; i < material_limit; ++i) {
         // (The ground creeping up it: in its flags, terrain.slang's pass reads no table for it.)
         if (const u32 seam = frame.settings.grime ? seam_bits(frame.materials[i], m_gpu_materials[i].flags) : 0u; seam != 0u) {
@@ -6975,7 +6977,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                     m_gpu_grime.back().ground > 0.0f || m_gpu_grime.back().glass_wear != 0u || m_gpu_grime.back().wear != 0u;
         data.grime_ground = data.grime_ground || m_gpu_grime.back().ground > 0.0f || (m_gpu_grime.back().wear >> 8u) != 0u;
         data.grime_wear = data.grime_wear || m_gpu_grime.back().wear != 0u;
-        data.grime_streaks = data.grime_streaks || (m_gpu_grime.back().wear & 255u) != 0u;
+        data.grime_left = data.grime_left || (m_gpu_grime.back().wear >> 16u) != 0u;
+        data.grime_streaks = data.grime_streaks || (m_gpu_grime.back().wear & 255u) != 0u || data.grime_left;
     }
     m_gpu_grime.push_back(gpu::MaterialGrime{});
     data.grime = any_grime ? cmd.upload(bytes_of(m_gpu_grime)) : rhi::TransientMemory{};
@@ -7986,7 +7989,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         extras.grime = data.grime.descriptor;
         extras.grime_offset = static_cast<u32>(data.grime.offset);
         extras.grime_count = data.material_count;
-        extras.grime_on = 1u;
+        extras.grime_on = data.grime_left ? 5u : 1u;
     }
     {
         // (Whatever is on: the water's foam is patterned by this place where there is no sky to give it one. Read

@@ -567,6 +567,9 @@ struct Material {
     // (RenderSettings::weather_cover) shows it stands outdoors: none under a roof, none without the map.
     float grime_streaks = 0.0f;
     float grime_algae = 0.0f;
+    // How long it has stood empty (0 to 1; world::Grime::abandoned): grime indoors too, dust on what faces up under a
+    // roof, stains and dirt on its inside walls, more of all of it. With no cover map everything counts as indoors.
+    float grime_abandoned = 0.0f;
     // Glass's own wear (0 to 1 each; world::Grime::smudges, prints, dust, spots), with glass alone:
     // greasy smears, fingerprints, a dry dust film heaviest on faces turned up, dried water spots;
     // laid in the instance's own space (copies of one thing differ by Instance::seed). Each hazes

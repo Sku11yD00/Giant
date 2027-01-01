@@ -13,6 +13,7 @@
 #include "physics_state.h"
 #include "play_state.h"
 #include "viewport_pick.h"
+#include "world_streaming.h"
 
 #include "giant/core/assert.h"
 #include "giant/core/math.h"
@@ -1930,6 +1931,92 @@ std::optional<PlacedPiece> building_piece_of(const world::Scene& scene, const wo
 
 namespace {
 
+// Every piece of a building set that touches `first`, or one that does, and so on: the building it is part of (`first` too).
+// (By their boxes, turned as they stand, a hand's width apart at most: what a set snaps together touches.)
+// `unseen`: how many of the scene's have no box yet, their mesh files still on their way: they may be of it.
+std::vector<world::EntityId> touching_pieces(const EditorState& state, const world::Entity& first, PieceLookup& lookup, usize& unseen) {
+    constexpr double k_cell = 8.0, k_near = 0.1;
+    struct Piece {
+        world::EntityId id;
+        WorldBox box;
+        DVec3 middle;
+        Vec3 axes[3]; // its own box's, each half as long as it is
+        bool taken = false;
+    };
+    std::vector<Piece> pieces;
+    KitBoxes kits;
+    std::unordered_map<std::string, bool> known; // (thousands of placements share a few kits)
+    usize start = 0;
+    for (const world::Entity& e : state.scene.entities()) {
+        if (e.shape != world::Shape::kit) continue;
+        const auto [is, added] = known.try_emplace(e.kit + '\n' + e.name, false);
+        if (added) is->second = building_piece_of(state.scene, e, &lookup).has_value();
+        if (!is->second && e.id != first.id) continue;
+        const std::optional<WorldBox> box = entity_box(state.scene, state.meshes, e, &kits);
+        if (!box) {
+            ++unseen;
+            continue;
+        }
+        if (e.id == first.id) start = pieces.size();
+        Piece piece{e.id, *box, (box->lo + box->hi) * 0.5, {}};
+        if (const auto own = kits.find(e.kit); own != kits.end() && own->second) {
+            const Vec3 lo = own->second->first, hi = own->second->second;
+            const Vec3 half = (hi - lo) * 0.5f, mid = (hi + lo) * 0.5f, s = e.transform.scale;
+            const Vec3 off = rotate(e.transform.rotation, Vec3{mid.x * s.x, mid.y * s.y, mid.z * s.z});
+            piece.middle = e.transform.position + DVec3{off.x, off.y, off.z};
+            piece.axes[0] = rotate(e.transform.rotation, Vec3{half.x * s.x, 0.0f, 0.0f});
+            piece.axes[1] = rotate(e.transform.rotation, Vec3{0.0f, half.y * s.y, 0.0f});
+            piece.axes[2] = rotate(e.transform.rotation, Vec3{0.0f, 0.0f, half.z * s.z});
+        }
+        pieces.push_back(piece);
+    }
+    if (pieces.empty() || pieces[start].id != first.id) return {first.id}; // (its mesh is not here: no box)
+    const auto cells_of = [&](const WorldBox& b, auto&& each) {
+        const auto at = [](double v) { return static_cast<i64>(std::floor(v / k_cell)); };
+        for (i64 x = at(b.lo.x - k_near); x <= at(b.hi.x + k_near); ++x) {
+            for (i64 z = at(b.lo.z - k_near); z <= at(b.hi.z + k_near); ++z) each(std::pair(x, z));
+        }
+    };
+    std::map<std::pair<i64, i64>, std::vector<usize>> grid;
+    for (usize i = 0; i < pieces.size(); ++i) cells_of(pieces[i].box, [&](const std::pair<i64, i64>& c) { grid[c].push_back(i); });
+    // Apart along one of the first's own ways (seen along each, the other's box is as wide as its three sides are together).
+    const auto beyond = [](const Piece& a, const Piece& b) {
+        const DVec3 to = b.middle - a.middle;
+        for (const Vec3& axis : a.axes) {
+            const float half = length(axis);
+            if (half < 1e-6f) continue;
+            const Vec3 way = axis * (1.0f / half);
+            const double gap = std::abs(to.x * double{way.x} + to.y * double{way.y} + to.z * double{way.z});
+            double reach = half;
+            for (const Vec3& other : b.axes) reach += std::abs(dot(other, way));
+            if (gap - reach > k_near) return true;
+        }
+        return false;
+    };
+    std::vector<usize> found{start};
+    pieces[start].taken = true;
+    for (usize next = 0; next < found.size(); ++next) {
+        const Piece from = pieces[found[next]];
+        const WorldBox& a = from.box;
+        cells_of(a, [&](const std::pair<i64, i64>& c) {
+            for (const usize k : grid[c]) {
+                Piece& p = pieces[k];
+                const auto apart = [](double alo, double ahi, double blo, double bhi) { return std::max(blo - ahi, alo - bhi) > k_near; };
+                if (p.taken || apart(a.lo.x, a.hi.x, p.box.lo.x, p.box.hi.x) || apart(a.lo.y, a.hi.y, p.box.lo.y, p.box.hi.y) ||
+                    apart(a.lo.z, a.hi.z, p.box.lo.z, p.box.hi.z) || beyond(from, p) || beyond(p, from)) {
+                    continue;
+                }
+                p.taken = true;
+                found.push_back(k);
+            }
+        });
+    }
+    std::vector<world::EntityId> ids;
+    ids.reserve(found.size());
+    for (const usize k : found) ids.push_back(pieces[k].id);
+    return ids;
+}
+
 // The map of `file`'s face as its role fits it, by least squares over that face's corners (exact for a picture
 // laid flat on it, as modular pieces' are): the face of its busiest material (the look the made pieces take) that
 // looks one way, the side with more of it (a wall's two sides are often mapped apart, the far one mirrored). None
@@ -3181,6 +3268,60 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              Json kit_of = Json::object();
              for (const Swap& s : *swaps) kit_of[std::to_string(s.id)] = s.kit;
              return CommandResult::success({{"kits", std::move(kit_of)}, {"kits_made", std::move(kits_made)}, {"swapped", swaps->size()}});
+         }});
+
+    add(registry,
+        {"set_building_abandoned",
+         "Sets how abandoned a whole building is (`abandoned`, 0 to 1: dust on its floors, stained inside walls, earth in from "
+         "its doorways, dirty glass; 0 clean, null as its pieces say), in one undo step: the thing `id` and, when it was placed from a "
+         "building set, every other piece of a set that touches it or touches one that does (walls, floors, stairs, roof). "
+         "Anything else (a kit that is a whole house, a mesh) is set alone. Each piece can then be given its own with "
+         "set_entity's `grime`. Only what is loaded is reached (a `warning` says when not all is). Returns how many were in the `building` and the ids `changed`.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"id", "abandoned"}},
+              {"properties",
+               {{"id", {{"type", "integer"}, {"minimum", 1}}},
+                {"abandoned", {{"type", {"number", "null"}}, {"minimum", 0}, {"maximum", 1}}}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             const world::EntityId id = args["id"].get<world::EntityId>();
+             const world::Entity* first = state.scene.find(id);
+             if (first == nullptr) return CommandResult::failure("no entity with id " + std::to_string(id));
+             if (first->person != 0) return CommandResult::failure("entity " + std::to_string(id) + " stands for a person: no building");
+             const std::optional<float> amount = args["abandoned"].is_null() ? std::nullopt : std::optional(args["abandoned"].get<float>());
+             std::vector<world::EntityId> building{id};
+             PieceLookup lookup;
+             usize unseen = 0;
+             if (building_piece_of(state.scene, *first, &lookup)) building = touching_pieces(state, *first, lookup, unseen);
+             struct Was {
+                 world::EntityId id;
+                 std::optional<float> abandoned;
+             };
+             auto was = std::make_shared<std::vector<Was>>();
+             Json changed = Json::array();
+             for (const world::EntityId one : building) {
+                 const std::optional<float> had = state.scene.find(one)->material.grime.abandoned;
+                 if (had == amount) continue;
+                 was->push_back({one, had});
+                 changed.push_back(one);
+             }
+             if (!was->empty()) {
+                 const auto apply = [&state, was, amount](bool forward) {
+                     for (const Was& w : *was) {
+                         if (world::Entity* e = state.scene.modify(w.id)) e->material.grime.abandoned = forward ? amount : w.abandoned;
+                     }
+                 };
+                 apply(true);
+                 context.record(scene_change(state, [apply] { apply(false); }, [apply] { apply(true); }));
+             }
+             Json out = {{"building", building.size()}, {"changed", std::move(changed)}};
+             if (state.world != nullptr && state.world->active(state.scene_generation) && !state.world->all_loaded()) {
+                 out["warning"] = "cells of the open world not loaded now may hold more of the building: they stay as they were (set_world_streaming load_radius loads more)";
+             } else if (unseen > 0) {
+                 out["warning"] = std::to_string(unseen) + " building pieces have no mesh loaded and may be part of it: they stay as they were (ask again once their files are read)";
+             }
+             return CommandResult::success(std::move(out));
          }});
 
     add(registry,

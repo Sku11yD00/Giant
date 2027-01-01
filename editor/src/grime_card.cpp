@@ -39,10 +39,17 @@ bool takes_grime(world::Shape shape, const world::Material& m) {
     return shape != world::Shape::kit && shape != world::Shape::decal && !m.skin && !m.eye && !m.hair_cards;
 }
 
+void abandoned_row(const world::Material& material, const SetGrime& set) {
+    value(set, "Abandoned", "abandoned", 0.0f, material.grime.abandoned, 0.0f, 1.0f, "%.2f",
+          "How long it has stood empty: dust on floors and ledges, stained and dirty inside walls, earth in from doorways, "
+          "grimy glass. 0: kept clean indoors.");
+}
+
 void grime_rows(const world::Material& material, GrimeRows rows, const SetGrime& set) {
     const world::Grime given = material.grime; // (a copy: `set` may change the material)
     world::Material plain = material;
     plain.grime = {};
+    plain.grime.abandoned = given.abandoned; // (the longer empty the dustier its glass)
     const world::GrimeValues automatic = world::grime_of(plain);
     if (material.glass) { // (its own wear alone, on whatever shape)
         value(set, "Smudges", "smudges", automatic.smudges, given.smudges, 0.0f, 1.0f, "%.2f",
@@ -54,6 +61,7 @@ void grime_rows(const world::Material& material, GrimeRows rows, const SetGrime&
               "A pale dry film, heaviest on faces turned up, dimming what shows through.");
         value(set, "Water spots", "spots", automatic.spots, given.spots, 0.0f, 1.0f, "%.2f",
               "Dried water drops: chalky rings a few millimetres across.");
+        abandoned_row(material, set);
         return;
     }
     value(set, "Brightness spread", "copy_tone", automatic.copy_tone, given.copy_tone, 0.0f, 1.0f, "%.2f",
@@ -76,6 +84,7 @@ void grime_rows(const world::Material& material, GrimeRows rows, const SetGrime&
           "Dark runs that rainwater leaves down outside walls, strongest under their tops. None indoors.");
     value(set, "Algae", "algae", automatic.algae, given.algae, 0.0f, 1.0f, "%.2f",
           "Green patches at the damp foot of outside walls, more on the sides turned north. None indoors.");
+    abandoned_row(material, set);
 }
 
 void kit_grime_line() {
@@ -91,12 +100,19 @@ void add_grime_card(EditorState& state) {
     card.icon = icons::layers;
     card.about = "Dirt and wear laid over its look, worked out from its surface (brick, wood, metal...).";
     card.settings = {"Brightness spread", "Blotches", "Blotch size", "Ground dirt", "Ground dirt height", "Ground creep",
-                     "Rain streaks", "Algae", "Smudges", "Fingerprints", "Dust", "Water spots"};
+                     "Rain streaks", "Algae", "Abandoned", "Smudges", "Fingerprints", "Dust", "Water spots"};
     card.order = 300;
     // (A decal has a look of its own; skin, eyes and hair take no grime, glass its own wear: grime_of. A kit says where its pieces' is.)
     card.shows = [](const world::Entity& e) { return e.shape == world::Shape::kit || takes_grime(e.shape, e.material); };
     card.draw = [&state](const world::Entity& e, DetailsEdit& edit) {
         if (e.shape == world::Shape::kit) {
+            // (All its pieces', but those with a value of their own.)
+            abandoned_row(e.material, [&edit](ai::Json values) { edit.set("grime", std::move(values)); });
+            if (ImGui::Button("Whole building")) {
+                edit.run("set_building_abandoned", {{"id", e.id}, {"abandoned", e.material.grime.abandoned ? ai::Json(*e.material.grime.abandoned) : ai::Json(nullptr)}});
+            }
+            item_help("Whole building", "Gives every building piece that touches it, and every one that touches those, the same Abandoned as this one. "
+                                        "Houses built wall to wall count as one building.");
             kit_grime_line();
             return;
         }
