@@ -917,13 +917,11 @@ static bool g_quick_reflections = false;
 // `brick`: the pool index of the brick holding `p` (voxel_at). Held cheap, as a ray along the
 // ground takes dozens of steps beside the ground's own voxels: the corners at the cone's own
 // surface (`ground`) are dropped before anything is read, and eight in one brick read their
-// occupancy from its two to four words. `four`: 1 takes only the four corners of the tetrahedron the
-// point is in, weighted so that the blend is still unbroken from ray to ray (rough surfaces);
-// between 0 and 1, all eight by a mix of both weights. False (nothing done) within half a voxel of
-// the window's edge, where the eight are not all inside.
+// occupancy from its two to four words. False (nothing done) within half a voxel of the window's
+// edge, where the eight are not all inside.
 bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddressBuffer levels,
                               ByteAddressBuffer pool, ByteAddressBuffer table, float3 p, float3 dir, float4 ground,
-                              Level l, uint level, uint brick, float four, out float4 met) {
+                              Level l, uint level, uint brick, out float4 met) {
     met = float4(0.0, 0.0, 0.0, 0.0);
     const int n = int(w.bricks_per_axis);
     const uint slots = uint(n * n * n);
@@ -953,26 +951,6 @@ bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, 
     if (above == 0u) {
         return true;
     }
-    // The tetrahedron: from the first corner along the axes in the order of the point's shares of
-    // them to the opposite one.
-    const bool four_alone = four >= 1.0;
-    uint4 corners = uint4(0u, 0u, 0u, 7u);
-    float4 weights = float4(0.0, 0.0, 0.0, 0.0);
-    if (four > 0.0) {
-        const float3 o = within;
-        const uint most = o.x >= o.y ? (o.x >= o.z ? 1u : 4u) : (o.y >= o.z ? 2u : 4u);
-        const uint least = o.x < o.y ? (o.x < o.z ? 1u : 4u) : (o.y < o.z ? 2u : 4u);
-        const float high = max(o.x, max(o.y, o.z));
-        const float low = min(o.x, min(o.y, o.z));
-        const float middle = o.x + o.y + o.z - high - low;
-        corners.y = most;
-        corners.z = 7u - least;
-        weights = float4(1.0 - high, high - middle, middle - low, low);
-        above &= four_alone ? 129u | (1u << corners.y) | (1u << corners.z) : 255u;
-        if (above == 0u) {
-            return true;
-        }
-    }
     uint filled = above; // (bit c: corner c may be filled; not known across bricks, loaded below)
     bool known = false;
     if (one && brick < k_unbuilt) {
@@ -995,15 +973,13 @@ bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, 
             return true;
         }
     }
-    for (uint i = 0; i < (four_alone ? 4u : 8u); ++i) {
-        const uint c = four_alone ? corners[i] : i;
+    for (uint c = 0; c < 8; ++c) {
         if (((filled >> c) & 1u) == 0u) {
             continue;
         }
         const int3 o = int3(int(c & 1u), int((c >> 1) & 1u), int(c >> 2));
         const float3 t3 = lerp(1.0 - within, within, float3(o));
-        const float wt = four_alone ? weights[i]
-                                    : lerp(t3.x * t3.y * t3.z, dot(weights, float4(corners == uint4(c, c, c, c))), four);
+        const float wt = t3.x * t3.y * t3.z;
         const int3 v = base + o;
         if (wt < 0.02) {
             continue; // (next to no weight)
@@ -1041,8 +1017,6 @@ static const float k_smooth_step = 1.25; // voxels a blended step
 static const float k_quick_from = 0.1;
 static const float k_quick_whole = 0.25;
 static const float k_quick_enough = 0.7;
-static const float k_quick_four = 0.18; // from here a sample takes four voxels for eight, all by k_quick_four_whole
-static const float k_quick_four_whole = 0.24;
 
 // The light reflected towards a glossy surface point (camera-relative,
 // normal `n`): a cone through the lit voxel world along the mirror
@@ -1082,7 +1056,6 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
     float3 color = float3(0.0, 0.0, 0.0);
     float a = 0.0;
     const bool quick = g_quick_reflections && cone_tan > k_quick_from;
-    const float four = quick ? saturate((cone_tan - k_quick_four) / (k_quick_four_whole - k_quick_four)) : 0.0;
     // (What is taken is cut off at `most` exactly: a ray a hair's breadth under it takes next to
     // nothing more, so where cones end is no line across a floor.)
     const float most = quick ? lerp(1.0, k_quick_enough, smoothstep(k_quick_from, k_quick_whole, cone_tan)) : 1.0;
@@ -1151,7 +1124,7 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
         // pass: its own surface's voxels are left out below, which the blend does not know.
         float4 met = float4(0.0, 0.0, 0.0, 0.0);
         if (smooth && used > first &&
-            voxels_around_reflection(w, light, f, levels, pool, table, p + dir * t, dir, ground, at_level, used, index, four, met)) {
+            voxels_around_reflection(w, light, f, levels, pool, table, p + dir * t, dir, ground, at_level, used, index, met)) {
             if (met.a > 1e-4) {
                 // As opaque over its longer step as the nearest voxels' shorter steps make a
                 // wall (else thin walls let a third of the light past), and in proportion to its
