@@ -218,14 +218,16 @@ float decal_distance(uint shape, float2 q, uint seed) {
     return decal_distance_at(shape, q, seed, (shape == 3 || shape == k_decal_dent) ? splat_phase(seed) : 0.0);
 }
 
-// As decal_distance, a bare sole's: its heel, the outer side of its arch and its ball with the toes (q.y 1: the
-// toes' end; q.x toward a left foot's outer side).
+// As decal_distance, a shoe's sole (q.y 1: the toes' end; q.x toward a left foot's outer side): its heel, its waist
+// dry on the inner side where the arch keeps off the ground, its ball leaning in to a round toe.
 float sole_distance(float2 q, bool left) {
-    const float2 p = float2(left ? q.x : -q.x, q.y);
-    const float heel = (1.0 - length((p - float2(0.0, -0.64)) / float2(0.60, 0.34))) * 0.34;
-    const float arch = (1.0 - length((p - float2(0.24, -0.14)) / float2(0.40, 0.60))) * 0.40;
-    const float ball = (1.0 - length((p - float2(-0.06, 0.44)) / float2(0.86, 0.52))) * 0.52;
-    return max(heel, max(arch, ball));
+    const float along = 0.5 + 0.5 * q.y;
+    const float heel = saturate((0.16 - along) / 0.14);
+    const float toe = saturate((along - 0.70) / 0.28);
+    const float wide = (0.64 + 0.28 * smoothstep(0.4, 0.72, along)) * sqrt(saturate(1.0 - heel * heel) * saturate(1.0 - toe * toe));
+    const float out_by = (left ? q.x : -q.x) + 0.06 * smoothstep(0.3, 0.9, along);
+    const float arch = 0.42 * smoothstep(0.22, 0.38, along) * (1.0 - smoothstep(0.46, 0.62, along));
+    return 0.6 * (out_by > 0.0 ? wide - out_by : wide - arch + out_by);
 }
 
 // How far (0 to 1 of its depth) a hole decal sinks at q: its shape's distance inside, over the
