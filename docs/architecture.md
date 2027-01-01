@@ -4896,7 +4896,10 @@ before a blow, so a town at rest costs what it did.
   till it is struck, then its shards fall in its place (64 at most, what
   may be cut from one piece); the kit gets other ways to break as a cut
   kit does (`Kit::other_cuts`, two to four, each pane cut anew), so walls
-  of one kit side by side do not break alike. Left as they are: kits that are cut already
+  of one kit side by side do not break alike (such a kit's placements go
+  through all its ways in each run of ids, so no more than two placed one
+  after another are alike; a cut kit's pick is any of its ways, as games
+  saved with them have it). Left as they are: kits that are cut already
   (a whole look, other cuts), what moves (dynamic, swinging, moved by a
   cutscene), what is hidden, a prefab's part, glass under 10 cm or over
   60 m, a slab over 20 m each way (a sheet of ice). In the editor it is one
