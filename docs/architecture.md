@@ -8856,6 +8856,39 @@ waves' clock is the game's time (not a screenshot's; paused, it stands
 still; it keeps up with physics stepped by a command). `set_render_settings` `water` turns it
 off; `last_frame.water` counts triangles drawn, dropped and overflow.
 
+The tide (`world::Water::tide`, metres from low to high water; editor/src/tides.h):
+the sea stands `world::tide_share` of half of it off its level, by the scene's
+clock: the moon's part and 0.4 of it the sun's, so high about every 12 h 25 min
+and the most at a new and a full moon. No clock: none. A river that runs out
+into it rises and falls with it at its mouth (`world::tidal_level`: all of it at
+the sea's level, none from four times as high over it; a rising sea backs up
+into it). Nothing is made again as it moves: the sea is given where it stands,
+the rivers' corners are moved in water.slang (never under a thin sheet over
+their bed, so at low water a river runs on over the flats) and physics moves
+what it answers by `PhysicsWorld::set_tide`; only the shore map is built anew
+each 0.1 m, and is wet as far up as a falling sea stood. What grows keeps over
+the spring tide's high water (`world::high_water`).
+
+Giant waves (`world::GiantWave`, up to four a sea, in `Water::giants`;
+editor/src/giant_waves.h: `place_giant_wave`, `set_giant_wave`,
+`remove_giant_wave`): a wall of water that comes in every `every` seconds, by the
+water's clock alone (`world::giant_wave_now`: the same picture at the same time).
+It rises over the first of its run, its crest is pushed on until its front stands
+nearly upright at its place, throws its lip over as fast as water falls from
+there and runs on as a bore, its middle first and its ends later. What it does
+at a place is one function, in `world::giant_wave_at` for physics (what floats,
+swims and lies in its way is lifted and carried on; sleepers are woken before
+it is there) and in water.slang's `giant_at` for the sea's corners and pixels:
+keep them in step. It floods whatever ground is lower than it, so it runs up a
+beach by itself. Its lip is a second drawing of the corners ahead of the crest,
+as the breakers', its white water stands in tumbling lumps and is thrown up as
+spray (within 350 m, the water's share of the particles). It is heard as
+rushing water is, from the place on its crest nearest the listener (`roar`). One sets out
+when it is placed and when it is shown again (`GiantWave::start`), so a game
+calls for one by its `visible`. While one is there the other water is drawn by
+depth against the seas (water.slang's `by_depth`), so none shows through it.
+Live water (water_wake) is not woken in a river's reach the tide has moved.
+
 Small fish live in water that is deep and slow enough (editor/src/fish_schools.h,
 `Water::fish`): a square of the world 20 m wide has a school or not, the same
 each time; at most 12 schools (the nearest) and 128 fish within 55 m, drawn as instances of

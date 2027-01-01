@@ -123,8 +123,12 @@ std::optional<FishSchools::Place> FishSchools::water_for(const Water& water, con
     // (Water of nobody's keeps those there are.)
     place.fish = here->water == nullptr ? 1.0f : std::isfinite(here->water->fish) ? std::clamp(here->water->fish, 0.0f, 1.0f) : 0.0f;
     place.sea = here->water != nullptr && here->water->kind == world::WaterKind::sea;
-    // (No fish holds its own in water this fast.)
-    if (std::hypot(place.flow_x, place.flow_z) > 2.0f) return std::nullopt;
+    // (No fish holds its own in a river this fast. A sea's is a giant wave going by: they go with it a little.)
+    if (const float fast = std::hypot(place.flow_x, place.flow_z); fast > 2.0f) {
+        if (!place.sea) return std::nullopt;
+        place.flow_x *= 0.5f / fast;
+        place.flow_z *= 0.5f / fast;
+    }
     return place;
 }
 

@@ -1942,6 +1942,9 @@ struct WaterLook {
     // How strongly plankton in it glows by night where it is stirred: breakers, whitecaps, wakes, what stands in a
     // current (0 none to 1; not a river's rapids).
     float plankton = 0.0f;
+    // It rises and falls with the tide (FrameInput::sea_tide): a sea with one, or a river that runs out into it, whose
+    // `level` is then that sea's (world::tidal_level: all of the tide at that level, none well over it).
+    bool tidal = false;
 };
 struct WaterVertex {
     DVec3 position{}; // world, on the surface
@@ -2183,6 +2186,22 @@ struct SwellWave {
     float amplitude = 0.0f; // metres (0: none)
     float phase = 0.0f;     // radians
 };
+// A giant wave on the seas now (world::GiantWaveNow, as physics has it): its crest's middle, the way it runs (unit),
+// how high, how long and how wide it is to each side, how far through its run (-1 to 1, its place 0) and how much of
+// it its lip takes to fall.
+struct GiantWave {
+    double x = 0.0;
+    double z = 0.0;
+    float dir_x = 0.0f;
+    float dir_z = -1.0f;
+    float height = 0.0f;
+    float length = 0.0f;
+    float half_width = 0.0f;
+    float progress = 0.0f;
+    float falls = 0.1f;
+    float seconds = 0.0f; // it has been there
+};
+inline constexpr u32 k_max_giant_waves = 4;
 inline constexpr u32 k_swell_waves = 8; // (world::k_swell_waves: a set and the one fading out)
 // The water the camera is in (water plan W3), as the caller finds it at the
 // camera (x, z): wherever the camera's near plane dips under `level`, the
@@ -2343,6 +2362,9 @@ struct FrameInput {
     std::span<const EyeLook> eye_looks;
     // Hair card looks (Material::hair_card_look; at most k_max_hair_card_looks count).
     std::span<const HairCardLook> hair_card_looks;
+    // How far the tide has moved what is `tidal` off where it was given (metres, under 0: lower). The `seas` are
+    // given where they stand.
+    double sea_tide = 0.0;
     // The seas (past k_max_seas: left out, RenderStats::water_overflow).
     std::span<const SeaSurface> seas;
     // How many of water_indices (from the first; whole triangles) are
@@ -2354,6 +2376,13 @@ struct FrameInput {
     u64 water_version = 0;
     // The sea's swell (WaterVertex::swell): none when every amplitude is 0.
     std::array<SwellWave, k_swell_waves> swell{};
+    // The giant waves on the seas now (past k_max_giant_waves: left out; bad numbers too), and how high they stand
+    // over the camera's place (metres; for what is under water).
+    // Other water may lie lower than a sea before it (a lake by the shore at high tide): drawn by depth, not over the sea.
+    // (With a giant wave always.)
+    bool water_by_depth = false;
+    std::span<const GiantWave> giant_waves;
+    double giant_here = 0.0;
     // The water the camera is in (lit views, with RenderSettings::water).
     Underwater underwater;
     // Water that moves (see WaterSimInput).

@@ -9057,8 +9057,20 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     u32 swell_count = 0;
     const std::array<gpu::SwellWave, k_swell_waves> swell = water_swell(frame.swell, frame.water_seconds,
                                                                         frame.view.position, swell_count);
+    std::array<gpu::GiantWave, k_max_giant_waves> giants{};
+    u32 giant_count = 0;
+    for (const GiantWave& g : frame.giant_waves) {
+        const double x = g.x - frame.view.position.x, z = g.z - frame.view.position.z;
+        const float sound = g.dir_x + g.dir_z + g.height + g.length + g.half_width + g.progress + g.falls + g.seconds;
+        if (giant_count == k_max_giant_waves || !std::isfinite(x + z + static_cast<double>(sound)) || !(g.height > 0.0f) || !(g.length > 0.0f) ||
+            !(g.half_width > 0.0f)) {
+            continue;
+        }
+        giants[giant_count++] = {static_cast<float>(x), static_cast<float>(z), g.dir_x, g.dir_z, g.height, g.length, g.half_width,
+                                 g.progress, std::max(g.falls, 1e-3f), g.seconds, {}};
+    }
     // Riding the swell, the camera's water may be as high as its highest crest.
-    const bool under_swell = under.swell && swell_count > 0;
+    const bool under_swell = under.swell && (swell_count > 0 || giant_count > 0);
     double under_reach = 0.0;
     double under_rides = 0.0; // how high the swell stands at the camera now
     if (under_swell) {
@@ -9066,6 +9078,10 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         for (u32 i = 0; i < swell_count; ++i) {
             under_reach += static_cast<double>(swell[i].amplitude) * packed.waves;
             under_rides += static_cast<double>(swell[i].amplitude) * packed.waves * std::sin(static_cast<double>(swell[i].phase));
+        }
+        if (giant_count > 0 && std::isfinite(frame.giant_here)) { // (it changes little across the near plane)
+            under_reach += std::max(frame.giant_here, 0.0) + 0.5;
+            under_rides += frame.giant_here;
         }
     }
     const float aspect = m_aspect;
@@ -9097,7 +9113,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         return light;
     }
     WaterBatch batch = pack_water(frame.water_vertices, frame.water_indices, frame.water_looks, frame.view.position,
-                                  frame.water_indices_under_seas, frame.water_seconds);
+                                  frame.water_indices_under_seas, frame.water_seconds, frame.sea_tide);
     m_stats.water_dropped = batch.dropped;
     m_stats.water_overflow = batch.overflow || seas_left_out;
     if (!under_on && sea_count == 0 && !sim_on && batch.indices.empty()) return light;
@@ -9158,7 +9174,8 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     const usize bed_at = chop_at + gpu::k_water_chop_bytes;
     const usize swell_at = bed_at + gpu::k_water_bed_bytes;
     const std::vector<float>& radii = sea_radii();
-    const usize radii_at = aligned(swell_at + swell.size() * sizeof(gpu::SwellWave));
+    const usize giants_at = swell_at + swell.size() * sizeof(gpu::SwellWave);
+    const usize radii_at = aligned(giants_at + 16 + sizeof giants);
     // Under water, how the little waves gather the sun's light, round the line to it (at most 8 KB).
     const Vec3 to_sun = normalize_or_zero(frame.lighting.sun_direction);
     const bool shafts_on = under_on && frame.settings.water_shafts > 0.0f && to_sun.y > 0.0f;
@@ -9240,6 +9257,9 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         }
     }
     std::memcpy(bytes + swell_at, swell.data(), swell.size() * sizeof(gpu::SwellWave));
+    const std::array<u32, 4> how_many{giant_count, 0, 0, 0};
+    std::memcpy(bytes + giants_at, how_many.data(), sizeof how_many);
+    std::memcpy(bytes + giants_at + 16, giants.data(), sizeof giants);
     std::memcpy(bytes + radii_at, radii.data(), radii.size() * sizeof(float));
     cmd.begin_timing("water");
     // Water that moves: its surface made on the GPU into its own buffer,
@@ -9318,9 +9338,13 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     u32 triangles = 0;
     if (sea_count > 0 || !batch.indices.empty() || sim_mesh.index_count > 0) cmd.set_pipeline(m_water);
     const u32 under_seas = sea_count > 0 ? static_cast<u32>(batch.under_seas) : 0u;
+    // (A giant wave or a high tide stands before what else is drawn over the seas: tested against them then.)
+    const bool by_depth = sea_count > 0 && (giant_count > 0 || frame.water_by_depth);
+    bool over_by_depth = false;
     const auto draw_indices = [&](u32 first, u32 count) {
         if (count == 0) return;
         push.sea_on = 0u;
+        push.sea_look = over_by_depth ? 1u : 0u;
         push.indices_offset = memory.offset + static_cast<u32>(indices_at) + first * 4u;
         cmd.push(push);
         cmd.draw(count);
@@ -9331,11 +9355,13 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     // The water over the seas (`seen`; not: only where it covers them, below).
     const auto draw_rest = [&](bool seen) {
         const u32 before = triangles;
+        over_by_depth = by_depth;
         draw_indices(under_seas, static_cast<u32>(batch.indices.size()) - under_seas);
         if (!seen) triangles = before; // (each counted once)
         if (sim_mesh.index_count > 0) {
             gpu::WaterPush sim = push;
             sim.sea_on = 0u;
+            sim.sea_look = by_depth ? 1u : 0u;
             sim.data = m_device.read_descriptor(sim_mesh.buffer);
             sim.vertices_offset = 0;
             sim.indices_offset = sim_mesh.indices_offset;
@@ -9365,6 +9391,8 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     push.surf = water_surf(water_open_wind(frame.wind.velocity, sea_ice));
     push.whitecaps = water_whitecaps(water_open_wind(frame.wind.velocity, sea_ice));
     push.whitecap_z = water_whitecap_z(push.whitecaps);
+    float lip_reach = breakers ? k_water_lip_reach : 0.0f;
+    for (u32 g = 0; g < giant_count; ++g) lip_reach = std::max(lip_reach, k_water_giant_lip * giants[g].length); // (the longer the wave, the further off triangles carry its lip)
     for (u32 i = 0; i < sea_count; ++i) {
         push.sea_on = 1u;
         push.sea_level = static_cast<float>(seas[i].level - frame.view.position.y);
@@ -9373,13 +9401,13 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         cmd.draw(3 * sea_triangles());
         triangles += sea_triangles();
         m_stats.post_draws += 1;
-        if (breakers && !under_on) {
+        if ((breakers || giant_count > 0) && !under_on) {
             // Its breakers' lips, over it: the same rings again, the corners just ahead of each breaking
             // crest laid along its lip and the rest left out (water.slang's `breaking`). Only the rings near
             // enough to carry a lip (the first radii: they are made far to near from however many are given);
             // not from under water (a lip is no surface seen from below).
             const u32 all = push.sea_rings;
-            const u32 near = std::max<u32>(2, static_cast<u32>(std::upper_bound(radii.begin(), radii.end(), k_water_lip_reach) - radii.begin()));
+            const u32 near = std::max<u32>(2, static_cast<u32>(std::upper_bound(radii.begin(), radii.end(), lip_reach) - radii.begin()));
             push.sea_on = 2u;
             push.sea_rings = std::min(near, all);
             cmd.set_pipeline(m_water_lip);
@@ -9394,7 +9422,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     push.surf = open_water.surf;
     push.whitecaps = open_water.whitecaps;
     push.whitecap_z = open_water.whitecap_z;
-    if (sea_count > 0) cmd.set_pipeline(m_water);
+    if (sea_count > 0) cmd.set_pipeline(by_depth ? m_water_lip : m_water); // (the lips': tested, nothing written)
     draw_rest(true);
     // Half under: the water clinging to the lens along the line, over all of it. (On a swell the surface leans
     // over the near plane's few centimetres: by half their length at most.)

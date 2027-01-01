@@ -88,6 +88,13 @@ float moon_up(float elevation_degrees) { return std::clamp((elevation_degrees + 
 
 } // namespace
 
+double tide_share(const Clock& clock) {
+    if (!clock.on || !std::isfinite(clock.hours)) return 0.0;
+    const double sun = 2.0 * k_pi_d * clock.hours / 24.0; // (from midnight: twice round, it is as from noon)
+    const double age = (static_cast<double>(clock.day) - 1.0 + clock.hours / 24.0) / static_cast<double>(k_lunar_month_days);
+    return (std::cos(2.0 * (sun - 2.0 * k_pi_d * age)) + 0.4 * std::cos(2.0 * sun)) / 1.4;
+}
+
 SkyBodies sky_bodies(const Clock& clock) {
     SkyBodies b;
     const double hours = std::isfinite(clock.hours) ? std::clamp(clock.hours, 0.0, 24.0) : 12.0;

@@ -94,9 +94,10 @@ struct WaterBatch {
 // the default's); a vertex's look past the looks given takes the default.
 // `under_seas`: how many of the caller's indices come before the seas
 // (WaterBatch::under_seas: how many of the kept ones those are). `seconds`: the water's
-// clock, for how far each look's litter has been carried.
+// clock, for how far each look's litter has been carried; `tide`: FrameInput::sea_tide, for those `tidal`.
 WaterBatch pack_water(std::span<const WaterVertex> vertices, std::span<const u32> indices,
-                      std::span<const WaterLook> looks, const DVec3& camera, usize under_seas = 0, double seconds = 0.0);
+                      std::span<const WaterLook> looks, const DVec3& camera, usize under_seas = 0, double seconds = 0.0,
+                      double tide = 0.0);
 
 // Running water's clock at `seconds`: seconds into its cycle (0 to
 // k_water_flow_period; worked out in double, so it keeps its precision late on).
@@ -112,6 +113,9 @@ Vec3 water_open_wind(const Vec3& velocity, float sea_ice);
 // The breakers' sizes (water.slang's k_break_depth, k_breaker_height, k_swash: keep in step).
 inline constexpr float k_water_break_depth = 1.5f;    // metres of water a whole wave breaks in
 inline constexpr float k_water_breaker_height = 0.7f; // a wave's height there, of that depth
+// Of a giant wave's length: how far from the camera its lip is drawn (where water.slang's `fine` comes to none: 0.28 of
+// k_giant_window over k_swell_mesh).
+inline constexpr float k_water_giant_lip = 0.28f * 0.14f / 0.03f;
 inline constexpr float k_water_lip_reach = 90.0f;     // metres from the camera past which no lip is thrown (water.slang's k_lip_far, and a ring more: further off the triangles are metres long and lips stood as ticks)
 inline constexpr float k_water_swash = 0.35f;         // the swash's run up the beach, of that height
 // The share of open water whose crests foam under wind `velocity` (m/s
