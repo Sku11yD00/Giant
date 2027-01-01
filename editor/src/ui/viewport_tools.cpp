@@ -416,7 +416,7 @@ void ViewportTools::draw_waiting() {
     if (m_state.building_loads == nullptr || m_state.building_loads->asks.empty()) return;
     const ImGuiIO& io = ImGui::GetIO();
     // (With the Build tool in hand Esc takes its points first: draw_build.)
-    if (m_state.tool.kind != ViewportTool::Kind::build && !m_escape_taken && !io.WantTextInput && over_viewport() && !m_state.mouse_tool_active() && ImGui::IsKeyPressed(ImGuiKey_Escape)) (void)drop_waiting_build(m_state);
+    if (m_state.tool.kind != ViewportTool::Kind::build && m_state.tool.kind != ViewportTool::Kind::blockout && !m_escape_taken && !io.WantTextInput && over_viewport() && !m_state.mouse_tool_active() && ImGui::IsKeyPressed(ImGuiKey_Escape)) (void)drop_waiting_build(m_state);
     ImDrawList* const draw = ImGui::GetBackgroundDrawList();
     const float ui = ImGui::GetFontSize() / 13.0f;
     const float width = io.DisplaySize.x;

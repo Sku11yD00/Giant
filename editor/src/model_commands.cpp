@@ -54,6 +54,15 @@ bool good_name(std::string_view name) {
     });
 }
 
+// Whether another entity draws the model this one does (a copy of it).
+bool shared_model(const world::Scene& scene, const Entity& e) {
+    const std::optional<std::string> name = e.shape == world::Shape::mesh ? model_name_of_path(e.mesh) : std::nullopt;
+    if (!name || find_model(scene, *name) == nullptr) return false;
+    return std::any_of(scene.entities().begin(), scene.entities().end(), [&](const Entity& other) {
+        return other.id != e.id && other.shape == world::Shape::mesh && model_name_of_path(other.mesh) == name;
+    });
+}
+
 // The entity drawing `model`: its mesh the model's version, a part a colour (the blockout grid on each).
 void dress(Entity& e, const Model& model) {
     e.shape = world::Shape::mesh;
@@ -196,13 +205,14 @@ std::string fresh_name(const world::Scene& scene, const Entity& e) {
 CommandResult make_model_now(EditorState& state, CommandContext& context, EntityId id, const std::optional<std::string>& asked) {
     const Entity* e = state.scene.find(id);
     if (e == nullptr) return CommandResult::failure("no entity with id " + std::to_string(id));
-    if (const Model* m = model_of(state.scene, *e); m != nullptr && e->transform.scale == Vec3{1.0f, 1.0f, 1.0f}) {
-        return CommandResult::success(model_json(*e, *m, false));
-    }
     const Model* own = model_of(state.scene, *e);
-    const std::string name = asked ? *asked : own != nullptr ? own->name : fresh_name(state.scene, *e);
+    // Drawn by another entity too (a copy of this one): this one gets a model of its own, so editing it leaves the
+    // other's version (its mesh names it) as it is.
+    const bool shared = shared_model(state.scene, *e);
+    if (own != nullptr && !shared && e->transform.scale == Vec3{1.0f, 1.0f, 1.0f}) return CommandResult::success(model_json(*e, *own, false));
+    const std::string name = asked ? *asked : own != nullptr && !shared ? own->name : fresh_name(state.scene, *e);
     if (!good_name(name)) return CommandResult::failure("a model's name is letters, digits, space, _ and - (at most 64)");
-    if (const Model* other = find_model(state.scene, name); other != nullptr && own != other) {
+    if (const Model* other = find_model(state.scene, name); other != nullptr && (own != other || shared)) {
         return CommandResult::failure("there is a model named \"" + name + "\" already");
     }
     std::string why;
@@ -311,7 +321,7 @@ void register_model_commands(ai::CommandRegistry& registry, EditorState& state) 
              const EntityId id = args["id"].get<EntityId>();
              const Entity* e = state.scene.find(id);
              if (e == nullptr) return CommandResult::failure("no entity with id " + std::to_string(id));
-             if (model_of(state.scene, *e) == nullptr || e->transform.scale != Vec3{1.0f, 1.0f, 1.0f}) {
+             if (model_of(state.scene, *e) == nullptr || e->transform.scale != Vec3{1.0f, 1.0f, 1.0f} || shared_model(state.scene, *e)) {
                  const CommandResult made = make_model_now(state, context, id, std::nullopt);
                  if (!made.ok) return made;
                  e = state.scene.find(id);

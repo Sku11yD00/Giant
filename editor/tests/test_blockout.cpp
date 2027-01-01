@@ -276,3 +276,23 @@ GIANT_TEST("blockout: pieces brought back land at their places, hide what they r
     GIANT_CHECK(f.commands.undo());
     GIANT_CHECK(f.state.scene.find(first_piece)->visible);
 }
+
+GIANT_TEST("models: a copy of a modelled block gets a model of its own when either is edited") {
+    Fixture f;
+    const world::EntityId a = f.block({{"shape", "box"}, {"size", {2, 2, 2}}, {"position", {0, 0, 0}}});
+    GIANT_CHECK(f.run("make_model", {{"id", a}}).ok);
+    world::Entity copy = *f.state.scene.find(a);
+    copy.id = 0;
+    copy.transform.position = {10.0, 0.0, 0.0};
+    const world::EntityId b = f.state.scene.add(copy);
+    const std::string shared = f.state.scene.find(a)->mesh;
+    GIANT_CHECK(f.state.scene.find(b)->mesh == shared);
+    GIANT_CHECK(f.run("edit_model", {{"id", b}, {"op", "extrude"}, {"faces", {0}}, {"by", 1.0}}).ok);
+    // The first still draws its version, which the scene still has; the copy a new model.
+    GIANT_CHECK(f.state.scene.find(a)->mesh == shared);
+    GIANT_CHECK(f.state.scene.models.size() == 2);
+    GIANT_CHECK(model_name_of_path(f.state.scene.find(b)->mesh) != model_name_of_path(shared));
+    world::Scene again;
+    GIANT_CHECK(!world::load_scene(world::save_scene(f.state.scene), again).has_value());
+    GIANT_CHECK(again.models.size() == 2);
+}

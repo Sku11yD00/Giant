@@ -43,6 +43,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <deque>
 #include <filesystem>
 #include <map>
 #include <functional>
@@ -543,6 +544,8 @@ private:
     ModelSource m_model_source;
     mutable std::mutex m_models_mutex;
     std::unordered_map<std::string, std::shared_ptr<const geometry::ImportResult>> m_models;
+    std::deque<std::string> m_model_order;  // oldest first
+    static constexpr usize k_kept_models = 64;
     void give_model(const std::string& path);
     std::shared_ptr<const geometry::ImportResult> given_model(const std::string& path) const;
 

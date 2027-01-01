@@ -502,7 +502,18 @@ std::string move_points(Model& m, std::span<const u32> points, const Vec3& offse
 
 std::string transform_points(Model& m, std::span<const u32> points, const Vec3& centre, const Quat& turn, const Vec3& scale, const Vec3& offset) {
     if (std::string bad = check_points(m, points); !bad.empty()) return bad;
+    for (const float v : {scale.x, scale.y, scale.z}) {
+        if (!std::isfinite(v) || std::fabs(v) < 1e-4f) return "a scale must not be 0";
+    }
     const Model before = m;
+    // Mirrored (an odd number of sizes below 0): faces wholly made of moved points turn back round to face out.
+    if (scale.x * scale.y * scale.z < 0.0f) {
+        std::vector<u8> moving(m.points.size(), 0);
+        for (const u32 p : points) moving[p] = 1;
+        for (ModelFace& f : m.faces) {
+            if (std::all_of(f.corners.begin(), f.corners.end(), [&](u32 c) { return moving[c] != 0; })) std::reverse(f.corners.begin(), f.corners.end());
+        }
+    }
     for (const u32 p : unique(points)) {
         const Vec3 d = m.points[p] - centre;
         m.points[p] = centre + rotate(turn, Vec3{d.x * scale.x, d.y * scale.y, d.z * scale.z}) + offset;
@@ -654,6 +665,7 @@ std::string loop_cut(Model& m, const ModelEdge& edge, float at, u32 cuts) {
     };
     // Walk the ring: each quad met gets cut, (x -> y) the edge it was entered by, from the side `at` counts.
     std::vector<u8> done(m.faces.size(), 0);
+    std::vector<u8> stopped(m.faces.size(), 0);  // faces no quads, where a walk ended (points put in their side)
     std::vector<ModelFace> added;
     const auto cut_across = [&](u32 from_side, u32 to_side) {
         u32 x = from_side, y = to_side;
@@ -663,13 +675,30 @@ std::string loop_cut(Model& m, const ModelEdge& edge, float at, u32 cuts) {
             // The face on this side of the edge: the one that has x -> y, else y -> x.
             const bool forward = it != edges.end() && done[it->second.face] == 0;
             const auto found = forward ? it : back;
-            if (found == edges.end() || done[found->second.face] != 0) return;
+            if (found == edges.end()) return;
+            if (done[found->second.face] != 0) {
+                // Reached again from the other way: a face that is no quad still takes the points on this side too
+                // (else the quad before it has them and it has not: a crack).
+                for (const auto& side : {it, back}) {
+                    if (side == edges.end() || stopped[side->second.face] == 0) continue;
+                    auto& c = m.faces[side->second.face].corners;
+                    for (usize i = 0; i < c.size(); ++i) {
+                        const u32 a = c[i], b = c[(i + 1) % c.size()];
+                        if (!((a == x && b == y) || (a == y && b == x))) continue;
+                        const std::vector<u32> between = points_on(a, b);
+                        c.insert(c.begin() + static_cast<std::ptrdiff_t>(i + 1), between.begin(), between.end());
+                        break;
+                    }
+                }
+                return;
+            }
             const u32 f = found->second.face;
             auto& c = m.faces[f].corners;
             const usize k = c.size();
             const u32 i = found->second.corner;
             done[f] = 1;
             if (k != 4) {
+                stopped[f] = 1;
                 // Not a quad: the cut stops here; the points go into its side so it stays joined.
                 const u32 a = c[i], b = c[(i + 1) % k];
                 const std::vector<u32> between = points_on(a, b);
@@ -735,6 +764,10 @@ std::string knife_face(Model& m, u32 face, const ModelEdge& edge_a, float at_a, 
     const auto edges = directed_edges(m);
     // A point on an edge: a corner when it is at an end, else a new one put into the faces on both sides.
     const auto point_on = [&](const ModelEdge& e, float at, std::string& why) -> u32 {
+        if (e[0] >= m.points.size() || e[1] >= m.points.size() || e[0] == e[1]) {
+            why = "no edge " + std::to_string(e[0]) + " to " + std::to_string(e[1]);
+            return 0;
+        }
         if (!std::isfinite(at) || at < 0.0f || at > 1.0f) {
             why = "at must be 0 to 1";
             return 0;
@@ -940,8 +973,13 @@ std::string mirror_model(Model& m, usize axis) {
         by_corners[key].push_back(f);
     }
     std::vector<u8> gone(m.faces.size(), 0);
+    const auto on_plane_point = [&](u32 p) {
+        const Vec3 q = m.points[p];
+        return std::fabs(axis == 0 ? q.x : axis == 1 ? q.y : q.z) < 1e-4f;
+    };
     for (const auto& [key, list] : by_corners) {
-        if (list.size() >= 2) {
+        // (Only faces lying on the mirror's plane met their own mirror there.)
+        if (list.size() >= 2 && std::all_of(key.begin(), key.end(), on_plane_point)) {
             for (const usize f : list) gone[f] = 1;
         }
     }

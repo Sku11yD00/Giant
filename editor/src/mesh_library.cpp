@@ -1570,7 +1570,14 @@ void MeshLibrary::give_model(const std::string& path) {
     std::optional<geometry::ImportResult> made = m_model_source(path);
     if (!made) return;
     const std::lock_guard lock(m_models_mutex);
-    m_models.emplace(path, std::make_shared<const geometry::ImportResult>(std::move(*made)));
+    if (!m_models.emplace(path, std::make_shared<const geometry::ImportResult>(std::move(*made))).second) return;
+    // Every edit is a new version: only the newest are kept (a version is needed only until its mesh is made, and
+    // the model source makes the scene's own again if asked).
+    m_model_order.push_back(path);
+    while (m_model_order.size() > k_kept_models) {
+        m_models.erase(m_model_order.front());
+        m_model_order.pop_front();
+    }
 }
 
 std::shared_ptr<const geometry::ImportResult> MeshLibrary::given_model(const std::string& path) const {
