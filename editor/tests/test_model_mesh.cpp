@@ -298,3 +298,77 @@ GIANT_TEST("models: edge loops run through corners where four quads meet") {
     }
     GIANT_CHECK(edge_loop(m, cut).size() == 4);
 }
+
+GIANT_TEST("models: edits from the reviews: no crack, no bad edge, no lost faces, no faces turned in") {
+    // A loop cut whose ring meets the same face that is no quad from both ends puts the new points in both its sides.
+    {
+        const Model box = box_model();
+        Model m = box;
+        const u32 left = face_toward(m, {-1.0f, 0.0f, 0.0f}), top = face_toward(m, {0.0f, 1.0f, 0.0f});
+        u32 a = 0, b = 0;
+        const auto& lc = m.faces[left].corners;
+        const auto& tc = m.faces[top].corners;
+        for (usize i = 0; i < lc.size(); ++i) {
+            for (usize j = 0; j < tc.size(); ++j) {
+                if (tc[j] == lc[(i + 1) % lc.size()] && tc[(j + 1) % tc.size()] == lc[i]) {
+                    a = lc[i];
+                    b = lc[(i + 1) % lc.size()];
+                }
+            }
+        }
+        const u32 p = static_cast<u32>(m.points.size());
+        m.points.push_back((m.points[a] + m.points[b]) * 0.5f);
+        for (const u32 f : {left, top}) {
+            auto& c = m.faces[f].corners;
+            for (usize i = 0; i < c.size(); ++i) {
+                const u32 x = c[i], y = c[(i + 1) % c.size()];
+                if ((x == a && y == b) || (x == b && y == a)) {
+                    c.insert(c.begin() + static_cast<std::ptrdiff_t>(i + 1), p);
+                    break;
+                }
+            }
+        }
+        GIANT_CHECK(closed(m));
+        const u32 front = face_toward(m, {0.0f, 0.0f, 1.0f}), right = face_toward(m, {1.0f, 0.0f, 0.0f});
+        ModelEdge shared{};
+        const auto& fc = m.faces[front].corners;
+        const auto& rc = m.faces[right].corners;
+        for (usize i = 0; i < fc.size(); ++i) {
+            for (usize j = 0; j < rc.size(); ++j) {
+                if (rc[j] == fc[(i + 1) % fc.size()] && rc[(j + 1) % rc.size()] == fc[i]) shared = {fc[i], fc[(i + 1) % fc.size()]};
+            }
+        }
+        GIANT_CHECK(loop_cut(m, shared, 0.5f).empty());
+        GIANT_CHECK(closed(m));
+        GIANT_CHECK_NEAR(volume(m), 1.0, 1e-4);
+    }
+    // The knife on an edge the model does not have: refused, nothing read past the points.
+    {
+        Model m = box_model();
+        GIANT_CHECK(!knife_face(m, 0, {999999u, 0u}, 0.5f, {0u, 1u}, 0.5f).empty());
+        GIANT_CHECK(m.faces.size() == 6 && closed(m));
+    }
+    // Mirror drops only faces that met their mirror on its plane: a two-sided card away from it stays.
+    {
+        Model m;
+        m.name = "card";
+        m.points = {{1.0f, 0.0f, 0.0f}, {2.0f, 0.0f, 0.0f}, {2.0f, 1.0f, 0.0f}, {1.0f, 1.0f, 0.0f}};
+        world::ModelFace f;
+        f.corners = {0, 1, 2, 3};
+        m.faces.push_back(f);
+        f.corners = {3, 2, 1, 0};
+        m.faces.push_back(f);
+        GIANT_CHECK(mirror_model(m, 0).empty());
+        GIANT_CHECK(m.faces.size() == 4);
+    }
+    // A size below 0 on one axis mirrors the points: the faces turn round with them and still face out.
+    {
+        Model m = box_model();
+        std::vector<u32> all(m.points.size());
+        for (u32 i = 0; i < all.size(); ++i) all[i] = i;
+        GIANT_CHECK(transform_points(m, all, {}, Quat{}, {-1.0f, 1.0f, 1.0f}, {}).empty());
+        GIANT_CHECK(closed(m));
+        GIANT_CHECK_NEAR(volume(m), 1.0, 1e-4);
+        GIANT_CHECK(!transform_points(m, all, {}, Quat{}, {0.0f, 1.0f, 1.0f}, {}).empty());
+    }
+}

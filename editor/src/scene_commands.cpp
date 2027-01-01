@@ -6,6 +6,7 @@
 #include "grime_card.h"
 #include "material_maps.h"
 #include "mesh_library.h"
+#include "model_mesh.h"
 #include "scatter_by_kind.h"
 #include "texture_library.h"
 #include "physics_state.h"
@@ -4138,9 +4139,16 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (state.meshes != nullptr) state.meshes->follow_animations(loaded);
              const ForgetCuts forget;
              const Recut recut = state.meshes != nullptr ? recut_kits(*state.meshes, loaded.kits) : Recut{};
-             Json mesh_errors = import_meshes(state, meshes_used(loaded));
+             // (Models are made from the scene that has them: once it is there.)
+             models_as_now(loaded);
+             std::vector<std::string> files = meshes_used(loaded);
+             const auto made = std::stable_partition(files.begin(), files.end(), [](const std::string& m) { return !is_model_path(m); });
+             const std::vector<std::string> models(made, files.end());
+             files.erase(made, files.end());
+             Json mesh_errors = import_meshes(state, files);
              const usize count = loaded.size();
              swap_scene(state, std::move(loaded), context);
+             for (Json& e : import_meshes(state, models)) mesh_errors.push_back(std::move(e));
              Json result = {{"entities", count}};
              recut.add_to(result);
              if (!mesh_errors.empty()) result["mesh_errors"] = std::move(mesh_errors);
@@ -4199,6 +4207,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                                      ? recut_kits(*state.meshes, next.kits, [&w](const world::Kit& was, const world::Kit& now) { w.mods_kit_cut_again(was, now); })
                                      : Recut{};
              // swap_scene takes the next generation: the one open() was given.
+             models_as_now(next);
              auto memo = w.memo(next);
              swap_scene(state, std::move(next), context, std::move(memo));
              // The world's meshes, and those of the looks and kits its mods brought (not in its list: they are not its own).
@@ -4217,6 +4226,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  std::erase_if(meshes, [&](const std::string& path) { return recut.gone.contains(path); });
                  for (const std::string& path : meshes_used(state.scene))
                      if (MeshLibrary::cut_ask(path)) meshes.push_back(path);
+             }
+             // (Models of its unloaded parts are made as those come: follow_made_meshes.)
+             std::erase_if(meshes, [](const std::string& path) { return is_model_path(path); });
+             for (const std::string& path : meshes_used(state.scene)) {
+                 if (is_model_path(path)) meshes.push_back(path);
              }
              Json mesh_errors = import_meshes(state, meshes);
              // The mods' scripts that run with this opening (the main loop loads them after this frame).

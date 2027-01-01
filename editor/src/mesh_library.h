@@ -43,6 +43,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <deque>
 #include <filesystem>
 #include <map>
 #include <functional>
@@ -433,6 +434,10 @@ public:
     // shapes behind and not hundreds. Whoever goes back to one loads it again. Main thread.
     static constexpr usize k_spare_made = 64;
     void superseded(const std::string& path, const world::Scene& scene);
+    // load, of a made shape that only what is changed in this same frame draws (the piece an edit gives it to):
+    // told of by made_version() and not by version(), at which everything in the scene is looked through again,
+    // a tenth of a second where 100,000 things stand. A file, or one on its way: as load.
+    Loaded load_made(std::string_view path);
 
     // Imports the file unless it is loaded already. Failures are not kept,
     // so a fixed file can be tried again.
@@ -508,6 +513,8 @@ public:
     const std::vector<std::unique_ptr<Mesh>>& meshes() const { return m_meshes; }
     // Changes whenever a mesh is imported or replaced.
     u64 version() const { return m_version; }
+    // Changes whenever a made shape comes (load_made) or goes (superseded), besides version().
+    u64 made_version() const { return m_made_version; }
 
     // Follows the scene's lists of characters' animation files
     // (world::Scene::character_animations): a loaded character whose list
@@ -548,6 +555,8 @@ private:
     ModelSource m_model_source;
     mutable std::mutex m_models_mutex;
     std::unordered_map<std::string, std::shared_ptr<const geometry::ImportResult>> m_models;
+    std::deque<std::string> m_model_order;  // oldest first
+    static constexpr usize k_kept_models = 64;
     void give_model(const std::string& path);
     std::shared_ptr<const geometry::ImportResult> given_model(const std::string& path) const;
 
@@ -616,6 +625,8 @@ private:
     std::vector<std::string> m_superseded; // superseded()'s, each once, oldest first (at most twice k_spare_made)
     std::unordered_map<std::string, geometry::ImportResult> m_read_objects; // read_file_objects': "file|object"
     u64 m_version = 0;
+    u64 m_made_version = 0;
+    bool m_making_quietly = false; // in load_made
     u64 m_serial = 0; // the last Mesh::serial given
     // The stamp of the scene's lists as last followed, and the lists by normalised character path.
     u64 m_followed = 0;

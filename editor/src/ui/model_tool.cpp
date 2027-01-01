@@ -1,5 +1,5 @@
-// The blockout tool's modeling mode (Tab on a block, cube or model): Unreal's modeling tools and Blender's edit
-// mode in the viewport. Points, edges or faces (1, 2, 3) are picked with a click (Shift adds or takes away, Alt
+// The blockout tool's modeling mode (Tab on a block, cube or model; Shift+Tab on any mesh):
+// Unreal's modeling tools and Blender's edit mode in the viewport. Points, edges or faces (1, 2, 3) are picked with a click (Shift adds or takes away, Alt
 // picks an edge's whole loop, a drag on empty space picks everything inside a box); handles move, turn or size
 // what is picked (W, E, R); edits are dragged out and seen before they are made (extrude, inset, bevel, loop cut,
 // knife). Every edit is the edit_model command, so it is undone as one step and the AI can do the same.
@@ -19,7 +19,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <unordered_set>
+#include <span>
+#include <unordered_map>
 
 namespace giant::editor {
 
@@ -49,15 +50,20 @@ struct Space {
     const EditorCamera& camera;
     world::Transform at;
     float width, height;
+    // (Edits bake the entity's size into the points, but a size set in between, say in Details, still counts here.)
+    Vec3 unsize(const Vec3& v) const {
+        const auto safe = [](float k) { return std::fabs(k) > 1e-6f ? k : 1e-6f; };
+        return {v.x / safe(at.scale.x), v.y / safe(at.scale.y), v.z / safe(at.scale.z)};
+    }
     DVec3 world(const Vec3& p) const {
-        const Vec3 r = rotate(at.rotation, p);
+        const Vec3 r = rotate(at.rotation, Vec3{p.x * at.scale.x, p.y * at.scale.y, p.z * at.scale.z});
         return at.position + DVec3{r.x, r.y, r.z};
     }
     Vec3 local(const DVec3& p) const {
         const DVec3 d = p - at.position;
-        return rotate(conjugate(at.rotation), Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)});
+        return unsize(rotate(conjugate(at.rotation), Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)}));
     }
-    Vec3 local_dir(const Vec3& d) const { return rotate(conjugate(at.rotation), d); }
+    Vec3 local_dir(const Vec3& d) const { return unsize(rotate(conjugate(at.rotation), d)); }
     std::optional<ImVec2> screen(const Vec3& p) const {
         const std::optional<WindowPoint> w = project_to_window(camera, world(p), width, height);
         return w ? std::optional<ImVec2>(ImVec2(w->x, w->y)) : std::nullopt;
@@ -85,23 +91,14 @@ float segment_distance(const ImVec2& p, const ImVec2& a, const ImVec2& b, float*
 }
 
 // Points and edges on a face turned toward the camera (the rest are behind the model).
+// Kept between frames (ViewportTools::ModelLook): the model's edges, and which of them and of its points are seen;
+// made again only when the model or the eye (in the model's space) changes, so a still view costs no rebuilding.
 struct Seen {
-    std::vector<u8> point;
-    std::unordered_set<u64> edge;
+    const std::vector<u8>& point;
+    const std::vector<ModelEdge>& edges;
+    const std::vector<u8>& edge;  // by edges' numbers
 };
 u64 edge_key(u32 a, u32 b) { return (static_cast<u64>(std::min(a, b)) << 32) | std::max(a, b); }
-Seen seen_of(const Space& s, const world::Model& m) {
-    Seen out;
-    out.point.assign(m.points.size(), 0);
-    for (const world::ModelFace& f : m.faces) {
-        if (!s.facing(m, f)) continue;
-        for (usize i = 0; i < f.corners.size(); ++i) {
-            out.point[f.corners[i]] = 1;
-            out.edge.insert(edge_key(f.corners[i], f.corners[(i + 1) % f.corners.size()]));
-        }
-    }
-    return out;
-}
 
 std::optional<u32> hover_point(const Space& s, const world::Model& m, const Seen& seen, const ImVec2& mouse, float reach) {
     std::optional<u32> best;
@@ -126,8 +123,9 @@ struct EdgeHit {
 std::optional<EdgeHit> hover_edge(const Space& s, const world::Model& m, const Seen& seen, const ImVec2& mouse, float reach) {
     std::optional<EdgeHit> best;
     float nearest = reach;
-    for (const ModelEdge& e : model_edges(m)) {
-        if (!seen.edge.contains(edge_key(e[0], e[1]))) continue;
+    for (usize i = 0; i < seen.edges.size(); ++i) {
+        if (seen.edge[i] == 0) continue;
+        const ModelEdge& e = seen.edges[i];
         const auto a = s.screen(m.points[e[0]]), b = s.screen(m.points[e[1]]);
         if (!a || !b) continue;
         float along = 0.0f;
@@ -160,9 +158,11 @@ void draw_face(ImDrawList* draw, const Space& s, const world::Model& m, const wo
     if (line != 0) draw->AddPolyline(pts.data(), static_cast<int>(pts.size()), line, ImDrawFlags_Closed, thick);
 }
 
-void draw_edges(ImDrawList* draw, const Space& s, const world::Model& m, const Seen* seen, ImU32 colour, float thick) {
-    for (const ModelEdge& e : model_edges(m)) {
-        if (seen != nullptr && !seen->edge.contains(edge_key(e[0], e[1]))) continue;
+void draw_edges(ImDrawList* draw, const Space& s, const world::Model& m, std::span<const ModelEdge> edges, const std::vector<u8>* seen,
+                ImU32 colour, float thick) {
+    for (usize i = 0; i < edges.size(); ++i) {
+        if (seen != nullptr && (*seen)[i] == 0) continue;
+        const ModelEdge& e = edges[i];
         const auto a = s.screen(m.points[e[0]]), b = s.screen(m.points[e[1]]);
         if (a && b) draw->AddLine(*a, *b, colour, thick);
     }
@@ -311,6 +311,8 @@ void ViewportTools::model_keys() {
 }
 
 void ViewportTools::draw_model(bool in_view) {
+    // The panel first: its edits change the model, and all below reads the model as it is after them.
+    model_panel();
     const world::Entity* e = m_state.scene.find(m_model_entity);
     const world::Model* m = e != nullptr ? model_of_entity(m_state.scene, *e) : nullptr;
     if (m == nullptr) {
@@ -318,7 +320,8 @@ void ViewportTools::draw_model(bool in_view) {
         return;
     }
     // Changed by something else (undo, a command): what was picked may name other things now.
-    if (e->mesh != m_model_seen) {
+    // (Not while the handles are held: ImGuizmo must see the drag through to its end; it is then not made.)
+    if (e->mesh != m_model_seen && m_model_do != ModelDo::handles) {
         m_model_faces.clear();
         m_model_points.clear();
         m_model_edges.clear();
@@ -339,14 +342,54 @@ void ViewportTools::draw_model(bool in_view) {
     ImDrawList* draw = ImGui::GetBackgroundDrawList();
     const float ui = ImGui::GetFontSize() / 13.0f;
     const bool flying = ImGui::IsMouseDown(ImGuiMouseButton_Right);
-    const Seen seen = seen_of(space, *m);
+    ModelLook& look = m_model_look;
+    if (look.mesh != e->mesh) {
+        look.mesh = e->mesh;
+        look.edges = model_edges(*m);
+        look.has_eye = false;
+        look.preview_key.clear();
+    }
+    if (const Vec3 eye = space.local(m_state.camera.position); !look.has_eye || eye.x != look.eye.x || eye.y != look.eye.y || eye.z != look.eye.z) {
+        look.eye = eye;
+        look.has_eye = true;
+        look.point_seen.assign(m->points.size(), 0);
+        std::unordered_map<u64, u32> number;
+        number.reserve(look.edges.size());
+        for (u32 i = 0; i < look.edges.size(); ++i) number.emplace(edge_key(look.edges[i][0], look.edges[i][1]), i);
+        look.edge_seen.assign(look.edges.size(), 0);
+        for (const world::ModelFace& f : m->faces) {
+            if (!space.facing(*m, f)) continue;
+            for (usize i = 0; i < f.corners.size(); ++i) {
+                look.point_seen[f.corners[i]] = 1;
+                if (const auto it = number.find(edge_key(f.corners[i], f.corners[(i + 1) % f.corners.size()])); it != number.end()) look.edge_seen[it->second] = 1;
+            }
+        }
+    }
+    const Seen seen{look.point_seen, look.edges, look.edge_seen};
+    // An edit seen before it is made: done again only when what it is made from changes.
+    const auto preview = [&](const std::string& key, const auto& edit) -> const std::string& {
+        if (look.preview_key != key) {
+            look.preview_key = key;
+            look.preview = *m;
+            look.preview_why = edit(look.preview);
+            look.preview_edges = look.preview_why.empty() ? model_edges(look.preview) : std::vector<ModelEdge>{};
+        }
+        return look.preview_why;
+    };
+    const auto key_of = [](std::initializer_list<double> values) {
+        std::string k;
+        for (const double v : values) {
+            char t[32];
+            std::snprintf(t, sizeof t, "%a,", v);
+            k += t;
+        }
+        return k;
+    };
     const double step = grid_step(m_state.tool.snap_position);
     const bool free = io.KeyCtrl;
 
-    model_panel();
-
     // The whole wire, then what is picked over it.
-    draw_edges(draw, space, *m, &seen, k_wire, 1.0f * ui);
+    draw_edges(draw, space, *m, look.edges, &look.edge_seen, k_wire, 1.0f * ui);
     for (const u32 f : m_model_faces) draw_face(draw, space, *m, m->faces[f], IM_COL32(255, 160, 40, 70), k_picked, 2.0f * ui);
     for (const ModelEdge& x : m_model_edges) {
         const auto a = space.screen(m->points[x[0]]), b = space.screen(m->points[x[1]]);
@@ -408,17 +451,21 @@ void ViewportTools::draw_model(bool in_view) {
                 m_model_by = static_cast<float>(free ? along - m_model_along_from : std::round((along - m_model_along_from) / step) * step);
             }
         } else {
-            const double by = (mouse.x - m_model_mouse_from) * per_point;
+            if (std::isnan(m_model_mouse_from) && in_view) m_model_mouse_from = mouse.x;
+            const double by = std::isnan(m_model_mouse_from) ? 0.0 : (mouse.x - m_model_mouse_from) * per_point;
             m_model_by = static_cast<float>(std::max(free ? by : std::round(by / (step * 0.25)) * step * 0.25, 0.0));
         }
-        world::Model preview = *m;
         std::string why;
         const char* name = m_model_do == ModelDo::extrude ? "Extrude" : m_model_do == ModelDo::inset ? "Inset" : "Bevel";
         if (m_model_by != 0.0f) {
-            why = m_model_do == ModelDo::extrude ? extrude_faces(preview, m_model_faces, m_model_by)
-                  : m_model_do == ModelDo::inset ? inset_faces(preview, m_model_faces, m_model_by)
-                                                 : bevel_faces(preview, m_model_faces, m_model_by);
-            if (why.empty()) draw_edges(draw, space, preview, nullptr, k_preview, 2.0f * ui);
+            std::string key = key_of({static_cast<double>(m_model_do), m_model_by});
+            for (const u32 f : m_model_faces) key += std::to_string(f) + ",";
+            why = preview(key, [&](world::Model& p) {
+                return m_model_do == ModelDo::extrude ? extrude_faces(p, m_model_faces, m_model_by)
+                       : m_model_do == ModelDo::inset ? inset_faces(p, m_model_faces, m_model_by)
+                                                      : bevel_faces(p, m_model_faces, m_model_by);
+            });
+            if (why.empty()) draw_edges(draw, space, look.preview, look.preview_edges, nullptr, k_preview, 2.0f * ui);
         }
         label(std::string(name) + " " + metres(m_model_by) + (why.empty() ? "   click to make, Esc to drop" : "   " + why), why.empty() ? k_preview : k_hover);
         if ((clicked || enter) && m_model_by != 0.0f && why.empty()) {
@@ -439,14 +486,14 @@ void ViewportTools::draw_model(bool in_view) {
         std::string text = "Loop cut: point at an edge";
         if (hit) {
             const float at = std::clamp(m_model_cuts == 1 ? (free ? hit->along : std::round(hit->along * 8.0f) / 8.0f) : 0.5f, 0.02f, 0.98f);
-            world::Model preview = *m;
-            const std::string why = loop_cut(preview, hit->edge, at, m_model_cuts);
+            const std::string why = preview(key_of({10.0, static_cast<double>(hit->edge[0]), static_cast<double>(hit->edge[1]), at, static_cast<double>(m_model_cuts)}),
+                                            [&](world::Model& p) { return loop_cut(p, hit->edge, at, m_model_cuts); });
             if (why.empty()) {
                 // The new edges only.
                 const usize had = m->points.size();
-                for (const ModelEdge& x : model_edges(preview)) {
+                for (const ModelEdge& x : look.preview_edges) {
                     if (x[0] < had || x[1] < had) continue;
-                    const auto a = space.screen(preview.points[x[0]]), b = space.screen(preview.points[x[1]]);
+                    const auto a = space.screen(look.preview.points[x[0]]), b = space.screen(look.preview.points[x[1]]);
                     if (a && b) draw->AddLine(*a, *b, k_preview, 2.5f * ui);
                 }
             }
@@ -530,8 +577,9 @@ void ViewportTools::draw_model(bool in_view) {
                     if (seen.point[p] != 0 && inside(m->points[p]) && std::find(m_model_points.begin(), m_model_points.end(), p) == m_model_points.end()) m_model_points.push_back(p);
                 }
             } else if (m_model_pick == ModelPick::edges) {
-                for (const ModelEdge& x : model_edges(*m)) {
-                    if (seen.edge.contains(edge_key(x[0], x[1])) && inside(m->points[x[0]]) && inside(m->points[x[1]]) &&
+                for (usize i = 0; i < look.edges.size(); ++i) {
+                    const ModelEdge& x = look.edges[i];
+                    if (look.edge_seen[i] != 0 && inside(m->points[x[0]]) && inside(m->points[x[1]]) &&
                         std::find(m_model_edges.begin(), m_model_edges.end(), x) == m_model_edges.end()) {
                         m_model_edges.push_back(x);
                     }
@@ -553,14 +601,14 @@ void ViewportTools::draw_model(bool in_view) {
     // Handles on what is picked: move, turn or size it (seen as a wire until let go, then one edit).
     const std::vector<u32> picked = points_of(*m, m_model_faces, m_model_edges, m_model_points);
     bool on_handles = false;
-    if (!picked.empty()) {
+    if (!picked.empty() || m_model_do == ModelDo::handles) {
         ImGuizmo::SetDrawlist(draw);
         ImGuizmo::SetOrthographic(false);
         ImGuizmo::SetRect(0.0f, 0.0f, width, height);
         ImGuizmo::Enable(ImGuizmo::IsUsing() || (over_viewport() && !flying));
         const Mat4 view = handle_view(m_state.camera);
         const Mat4 projection = handle_projection(m_state.camera, width / height);
-        const Vec3 c = middle(*m, picked);
+        const Vec3 c = picked.empty() ? Vec3{} : middle(*m, picked);
         world::Transform start;
         start.position = space.world(c);
         start.rotation = e->transform.rotation;
@@ -584,16 +632,17 @@ void ViewportTools::draw_model(bool in_view) {
             const Vec3 offset = space.local(to.position) - space.local(from.position);
             const Quat turn = normalize(conjugate(e->transform.rotation) * to.rotation * conjugate(from.rotation) * e->transform.rotation);
             const Vec3 scale{to.scale.x / std::max(from.scale.x, 1e-6f), to.scale.y / std::max(from.scale.y, 1e-6f), to.scale.z / std::max(from.scale.z, 1e-6f)};
-            world::Model preview = *m;
-            (void)transform_points(preview, picked, c, turn, scale, offset);
-            draw_edges(draw, space, preview, nullptr, k_preview, 2.0f * ui);
+            (void)preview(key_of({20.0, offset.x, offset.y, offset.z, turn.x, turn.y, turn.z, turn.w, scale.x, scale.y, scale.z}) + std::to_string(picked.size()),
+                          [&](world::Model& p) { return transform_points(p, picked, c, turn, scale, offset); });
+            draw_edges(draw, space, look.preview, look.preview_edges, nullptr, k_preview, 2.0f * ui);
             if (m_model_handle == 0) label("Move " + metres(length(offset)), k_preview);
             if (!using_now) {
                 m_model_do = ModelDo::nothing;
                 const EulerDegrees r = euler_from_quat(turn);
                 const bool moved = length(offset) > 1e-6f || std::fabs(r.pitch) + std::fabs(r.yaw) + std::fabs(r.roll) > 1e-4f ||
                                    std::fabs(scale.x - 1.0f) + std::fabs(scale.y - 1.0f) + std::fabs(scale.z - 1.0f) > 1e-6f;
-                if (moved) {
+                // (Undone or changed while held: what was picked names other things now, so the drag is not made.)
+                if (moved && !picked.empty() && e->mesh == m_model_seen) {
                     const std::vector<u32> keep_faces = m_model_faces;
                     const std::vector<u32> keep_points = m_model_points;
                     const std::vector<ModelEdge> keep_edges = m_model_edges;
@@ -716,12 +765,14 @@ void ViewportTools::model_panel() {
     ImGui::SameLine();
     if (tool_button("Inset", "A smaller face inside each picked face: move the pointer right, click.", "I", faces, m_model_do == ModelDo::inset)) {
         m_model_do = ModelDo::inset;
-        m_model_mouse_from = ImGui::GetIO().MousePos.x;
+        m_model_mouse_from = std::nanf("");  // (taken where the pointer first is in the viewport, not at this button)
+        m_model_by = 0.0f;
     }
     ImGui::SameLine();
     if (tool_button("Bevel", "Chamfers the picked faces' edges: move the pointer right, click.", "Ctrl+B", faces, m_model_do == ModelDo::bevel)) {
         m_model_do = ModelDo::bevel;
-        m_model_mouse_from = ImGui::GetIO().MousePos.x;
+        m_model_mouse_from = std::nanf("");
+        m_model_by = 0.0f;
     }
     ImGui::SameLine();
     if (tool_button("Loop cut", "Point at an edge: a cut round the ring of faces across it; + and - for more cuts; click.", "Ctrl+R", true,
@@ -789,9 +840,16 @@ void ViewportTools::model_panel() {
     ImGui::SameLine();
     {
         // Any colour: the first picked face's, changed (sRGB in the picker, linear kept), made when the picker lets go.
-        static float picked_colour[3] = {0.5f, 0.5f, 0.5f};
-        static u64 shown_for = ~u64{0};
-        const u64 key = faces ? (static_cast<u64>(m_model_faces.front()) << 8 | m->faces[m_model_faces.front()].colour) ^ (m_model_entity << 40) : ~u64{0};
+        // (Shown again whenever the face, the shape or the colour itself changes: after "Whole shape" or an undo too.)
+        float* picked_colour = m_model_any_colour;
+        std::string key;
+        if (faces) {
+            const Vec3 now = m->colours[m->faces[m_model_faces.front()].colour];
+            char t[96];
+            std::snprintf(t, sizeof t, "%llu/%u/%a/%a/%a", static_cast<unsigned long long>(m_model_entity), m_model_faces.front(), now.x, now.y, now.z);
+            key = t;
+        }
+        std::string& shown_for = m_model_any_colour_for;
         if (key != shown_for && faces) {
             const Vec3 c = m->colours[m->faces[m_model_faces.front()].colour];
             picked_colour[0] = std::pow(c.x, 1.0f / 2.2f);

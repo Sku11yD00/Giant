@@ -132,7 +132,7 @@ Entity out_of_the_way(Entity e) {
 // Loads the block's mesh (made from its name at once): "" or why not.
 std::string load_block(EditorState& state, const std::string& path) {
     if (state.meshes == nullptr) return {};
-    const MeshLibrary::Loaded loaded = state.meshes->load(path);
+    const MeshLibrary::Loaded loaded = state.meshes->load_made(path);
     return loaded.mesh == nullptr ? loaded.error : std::string{};
 }
 
@@ -557,7 +557,7 @@ void register_blockout_commands(ai::CommandRegistry& registry, EditorState& stat
          "entity's id, or a list of them). Each piece becomes a mesh entity with its file's own look at that place in the scene; a piece "
          "brought back before (an entity drawing the same file) is moved and its file read again instead. What it "
          "replaces: `blocks` hide (default: hidden and no longer solid, `body` none, kept to go back to), delete, or keep. One undo step. Returns the ids "
-         "made, moved and replaced, and those hidden because their file is in the pieces file's `gone` (deleted in Blender).",
+         "made, moved and replaced, and those hidden because their file is in the pieces file's `gone` (deleted in Blender: no longer solid either; brought back again they stand fixed. The blocks they stood for stay hidden).",
          Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["file"], "properties": {
              "file": {"type": "string", "minLength": 1, "maxLength": 1024},
              "blocks": {"type": "string", "enum": ["hide", "delete", "keep"]}}})"),

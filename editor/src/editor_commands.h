@@ -855,6 +855,12 @@ ai::Change scene_change(EditorState& state, std::function<void()> undo,
 
 // Registers every editor command. Asserts on a bad registration (a bug).
 void register_editor_commands(ai::CommandRegistry& registry, EditorState& state);
+// Every frame, before the scene is drawn: the made meshes ("@block/", "@model/") of entities added or changed that
+// the library does not have are made: let go since (MeshLibrary::superseded) and brought back by any command's
+// undo, or come with a part of the world (model_commands.cpp).
+void follow_made_meshes(EditorState& state);
+// A scene just read: what names another version of a model than the scene has draws the one it has.
+void models_as_now(world::Scene& scene);
 // The scene, lighting and camera commands (scene_commands.cpp).
 void register_scene_commands(ai::CommandRegistry& registry, EditorState& state);
 // What breaks, burns and is marked takes the scene's amounts (world::Destruction): each frame, and at once

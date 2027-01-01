@@ -26,10 +26,33 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <type_traits>
 
 namespace giant::editor {
 
 namespace {
+
+// A slider or drag whose value is made only when it is let go: every size is a mesh of its own, so making one each
+// frame of a drag would build and upload a mesh a frame. The value dragged to is shown meanwhile (kept in ImGui's
+// storage, so it needs no state of its own).
+template <typename T, typename Draw>
+bool held_edit(const char* label, T& value, const Draw& draw) {
+    ImGuiStorage* storage = ImGui::GetStateStorage();
+    const ImGuiID held = ImGui::GetID(label);
+    const ImGuiID kept = held ^ 0x9e3779b9u;
+    if (storage->GetBool(held)) {
+        if constexpr (std::is_same_v<T, float>) value = storage->GetFloat(kept, value);
+        else value = storage->GetInt(kept, value);
+    }
+    draw(value);
+    const bool active = ImGui::IsItemActive();
+    storage->SetBool(held, active);
+    if (active) {
+        if constexpr (std::is_same_v<T, float>) storage->SetFloat(kept, value);
+        else storage->SetInt(kept, value);
+    }
+    return ImGui::IsItemDeactivatedAfterEdit();
+}
 
 constexpr u64 k_face_groups = 0x6b00000000000000ull; // (undo groups, one a drag)
 constexpr float k_press_slop = 4.0f;                  // points the pointer moves before a press is a drag
@@ -275,6 +298,26 @@ void ViewportTools::draw_blockout(bool in_view) {
         return;
     }
     const Vec3 dir = camera_ray(camera, mouse.x, mouse.y, width, height);
+    // The ground under the pointer: found again only when the pointer, the view or the scene moved (a pick tries
+    // every entity and the terrain, too dear to do each frame for nothing).
+    const auto ground = [&]() -> DVec3 {
+        BuildLook key;
+        key.x = mouse.x;
+        key.y = mouse.y;
+        key.width = width;
+        key.height = height;
+        key.camera = camera.position;
+        key.yaw = camera.yaw_degrees;
+        key.pitch = camera.pitch_degrees;
+        key.changes = m_commands.changes();
+        key.level = std::nan("");
+        if (!m_block_look.valid || !m_block_look.same(key)) {
+            key.ground = drop_point(m_state.scene, m_state.meshes, Ray{camera.position, dir}).point;
+            key.valid = true;
+            m_block_look = key;
+        }
+        return m_block_look.ground;
+    };
     if (in_view && !typing && !m_escape_taken && ImGui::IsKeyPressed(ImGuiKey_Escape)) m_block_do = BlockDo::nothing;
 
     // The picked block: its sizes along its edges and a square on each face toward the camera.
@@ -322,8 +365,8 @@ void ViewportTools::draw_blockout(bool in_view) {
             m_block_do = BlockDo::face;
             ++m_drag;
         } else {
-            const DropHit hit = drop_point(m_state.scene, m_state.meshes, Ray{camera.position, dir});
-            m_block_from = {snap(hit.point.x, step, free), hit.point.y, snap(hit.point.z, step, free)};
+            const DVec3 hit = ground();
+            m_block_from = {snap(hit.x, step, free), hit.y, snap(hit.z, step, free)};
             m_block_to = m_block_from;
             m_block_do = BlockDo::pressed;
         }
@@ -333,8 +376,8 @@ void ViewportTools::draw_blockout(bool in_view) {
     case BlockDo::nothing: {
         // Where a drag would start: a mark on the grid there, the grid round it and a person for scale.
         if (!in_view || flying) break;
-        const DropHit hit = drop_point(m_state.scene, m_state.meshes, Ray{camera.position, dir});
-        const DVec3 at{snap(hit.point.x, step, free), hit.point.y, snap(hit.point.z, step, free)};
+        const DVec3 hit = ground();
+        const DVec3 at{snap(hit.x, step, free), hit.y, snap(hit.z, step, free)};
         if (tool.show_grid) draw_grid(at, step);
         if (const auto p = pen.at(at)) pen.draw->AddCircle(*p, 5.0f * pen.ui, drawing, 0, 2.0f * pen.ui);
         if (tool.blockout_figure) pen.figure(at + DVec3{0.6, 0.0, 0.0});
@@ -479,7 +522,15 @@ void ViewportTools::blockout_keys() {
     const float step = m_state.tool.snap_position;
     if (viewport_key(ImGuiKey_LeftBracket)) run("set_viewport_tool", {{"snap_position", std::max(step * 0.5f, 0.0625f)}});
     if (viewport_key(ImGuiKey_RightBracket)) run("set_viewport_tool", {{"snap_position", std::min(step * 2.0f, 64.0f)}});
-    if (viewport_key(ImGuiKey_Tab) && m_state.selected != 0) enter_model(true);
+    // Tab: blocks, cubes and models. A mesh file (a kit piece, an imported prop) only with Shift+Tab, on purpose:
+    // it is read and made a model at once, and keeps its exact shape for collision after.
+    if (viewport_key(ImGuiKey_Tab) && m_state.selected != 0) {
+        const world::Entity* e = m_state.scene.find(m_state.selected);
+        const bool easy = e != nullptr && (e->shape == world::Shape::cube || entity_block(*e).has_value() || is_model_path(e->mesh));
+        if (easy) enter_model(true);
+        else log_info("editor", "Tab edits blocks, cubes and models; Shift+Tab makes this mesh a model to edit");
+    }
+    if (viewport_key(ImGuiMod_Shift | ImGuiKey_Tab) && m_state.selected != 0) enter_model(true);
     if (viewport_key(ImGuiKey_T)) {
         if (const auto picked = picked_block(m_state)) {
             const EulerDegrees r = euler_from_quat(picked->second->transform.rotation);
@@ -575,7 +626,9 @@ void add_block_card(EditorState& state) {
              item_help("Shape", "What the block is; its size stays.");
              const auto metres = [&](const char* label, float value, const char* field, float least, const char* about) {
                  float v = value;
-                 if (ImGui::DragFloat(label, &v, 0.05f, least, k_most_block, "%.2f m", ImGuiSliderFlags_AlwaysClamp)) set({{field, v}});
+                 if (held_edit(label, v, [&](float& x) { ImGui::DragFloat(label, &x, 0.05f, least, k_most_block, "%.2f m", ImGuiSliderFlags_AlwaysClamp); })) {
+                     set({{field, v}});
+                 }
                  item_help(label, about);
              };
              float size[3] = {b.size.x, b.size.y, b.size.z};
@@ -583,19 +636,20 @@ void add_block_card(EditorState& state) {
                  static constexpr const char* k_labels[3] = {"Width", "Height", "Depth"};
                  static constexpr const char* k_about[3] = {"Along its own x: a ramp's or stairs' run, a wall's length.", "Up from its bottom.",
                                                              "Along its own z: a wall's thickness."};
-                 if (ImGui::DragFloat(k_labels[i], &size[i], 0.05f, k_least_block, k_most_block, "%.2f m", ImGuiSliderFlags_AlwaysClamp)) {
+                 if (held_edit(k_labels[i], size[i],
+                               [&](float& x) { ImGui::DragFloat(k_labels[i], &x, 0.05f, k_least_block, k_most_block, "%.2f m", ImGuiSliderFlags_AlwaysClamp); })) {
                      set({{"size", {size[0], size[1], size[2]}}});
                  }
                  item_help(k_labels[i], k_about[i]);
              }
              if (b.shape == BlockShape::stairs) {
                  int steps = static_cast<int>(b.steps);
-                 if (ImGui::SliderInt("Steps", &steps, 1, 64)) set({{"steps", steps}});
+                 if (held_edit("Steps", steps, [&](int& x) { ImGui::SliderInt("Steps", &x, 1, 64); })) set({{"steps", steps}});
                  item_help("Steps", "How many steps (each its height over the count: 15 to 20 cm is comfortable).");
              }
              if (b.shape == BlockShape::cylinder) {
                  int sides = static_cast<int>(b.sides);
-                 if (ImGui::SliderInt("Sides", &sides, 3, 64)) set({{"sides", sides}});
+                 if (held_edit("Sides", sides, [&](int& x) { ImGui::SliderInt("Sides", &x, 3, 64); })) set({{"sides", sides}});
                  item_help("Sides", "How many flat sides round it.");
              }
              if (b.shape == BlockShape::room) {

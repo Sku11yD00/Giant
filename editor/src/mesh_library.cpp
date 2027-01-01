@@ -1571,7 +1571,14 @@ void MeshLibrary::give_model(const std::string& path) {
     std::optional<geometry::ImportResult> made = m_model_source(path);
     if (!made) return;
     const std::lock_guard lock(m_models_mutex);
-    m_models.emplace(path, std::make_shared<const geometry::ImportResult>(std::move(*made)));
+    if (!m_models.emplace(path, std::make_shared<const geometry::ImportResult>(std::move(*made))).second) return;
+    // Every edit is a new version: only the newest are kept (a version is needed only until its mesh is made, and
+    // the model source makes the scene's own again if asked).
+    m_model_order.push_back(path);
+    while (m_model_order.size() > k_kept_models) {
+        m_models.erase(m_model_order.front());
+        m_model_order.pop_front();
+    }
 }
 
 std::shared_ptr<const geometry::ImportResult> MeshLibrary::given_model(const std::string& path) const {
@@ -1614,12 +1621,17 @@ void MeshLibrary::superseded(const std::string& path, const world::Scene& scene)
         release(*it->second);
         std::erase_if(m_meshes, [&](const std::unique_ptr<Mesh>& m) { return m.get() == it->second; });
         m_by_path.erase(it);
-        const std::lock_guard lock(m_models_mutex);
-        m_models.erase(file);
         any = true;
     }
     m_superseded.erase(m_superseded.begin(), keep);
-    if (any) ++m_version;
+    if (any) ++m_made_version;
+}
+
+MeshLibrary::Loaded MeshLibrary::load_made(std::string_view path) {
+    m_making_quietly = (is_model_path(path) || is_block_path(path)) && job(std::string(path)) == nullptr;
+    const Loaded out = load(path);
+    m_making_quietly = false;
+    return out;
 }
 
 MeshLibrary::Loaded MeshLibrary::load(std::string_view path) {
@@ -3214,7 +3226,7 @@ MeshLibrary::Loaded MeshLibrary::commit(Prepared& prepared, Mesh* replace, bool 
     Mesh* const made = m_meshes.back().get();
     m_by_path[made->path] = made;
     if (choppable) commit_chops(*made, prepared);
-    if (!within) ++m_version;
+    if (!within) ++(m_making_quietly ? m_made_version : m_version);
     return {made, {}};
 }
 

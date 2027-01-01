@@ -6,6 +6,8 @@
 #include "../src/mesh_library.h"
 #include "../src/model_mesh.h"
 #include "../src/physics_state.h"
+#include "../src/scene_render.h"
+#include "../src/world_streaming.h"
 
 #include "giant/core/text.h"
 #include "giant/geometry/gltf.h"
@@ -105,6 +107,7 @@ struct Solid {
         register_scene_commands(commands, state);
         register_blockout_commands(commands, state);
         register_model_commands(commands, state);
+        register_viewport_commands(commands, state);
         folder = fs::temp_directory_path() / ("giant_blockout_solid_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         fs::create_directories(folder);
     }
@@ -120,6 +123,55 @@ struct Solid {
         return r.ok ? r.value["id"].get<world::EntityId>() : 0;
     }
 };
+
+// How high one comes down on what stands at x (from above, off the middle: a ray down an edge may slip by), and
+// how high it is drawn, as a frame has both; -1: nothing there.
+struct Seen {
+    double met = -1.0, drawn = -1.0;
+};
+Seen seen_at(Solid& f, world::EntityId id) {
+    follow_made_meshes(f.state);
+    f.physics.flush(f.state.scene);
+    Seen out;
+    const world::Entity* e = f.state.scene.find(id);
+    if (e == nullptr) return out;
+    const auto hit = f.physics.world().raycast({e->transform.position.x + 0.13, 500.0, e->transform.position.z + 0.07}, {0.0f, -1.0f, 0.0f}, 1000.0);
+    if (hit) out.met = hit->point.y;
+    if (const MeshLibrary::Mesh* m = f.meshes->find_normalized(e->mesh)) out.drawn = static_cast<double>(m->box_max.y);
+    return out;
+}
+bool stands(Solid& f, world::EntityId id, double height) {
+    const Seen s = seen_at(f, id);
+    if (std::fabs(s.met - height) < 2e-3 && std::fabs(s.drawn - height) < 2e-3) return true;
+    std::printf("    entity %llu: wants %.3f, met %.3f, drawn %.3f\n", static_cast<unsigned long long>(id), height, s.met, s.drawn);
+    return false;
+}
+// A box model's top raised.
+void raise_top(Solid& f, world::EntityId id, double by, u64 group = 0) {
+    const std::optional<std::string> name = model_name_of_path(f.state.scene.find(id)->mesh);
+    for (const world::Model& m : f.state.scene.models) {
+        if (m.name != name) continue;
+        u32 up = 0;
+        float most = -1.0f;
+        for (u32 i = 0; i < m.faces.size(); ++i) {
+            const float y = normalize_or_zero(face_normal(m, m.faces[i])).y;
+            if (y > most) {
+                most = y;
+                up = i;
+            }
+        }
+        ai::ExecuteOptions o;
+        o.merge_group = group;
+        GIANT_CHECK(f.commands.execute("edit_model", {{"id", id}, {"op", "move"}, {"faces", {up}}, {"offset", {0.0, by, 0.0}}}, o).ok);
+        return;
+    }
+    GIANT_CHECK(false);
+}
+void drag_top(Solid& f, world::EntityId id, int frames, u64 group) {
+    ai::ExecuteOptions o;
+    o.merge_group = group;
+    for (int k = 0; k < frames; ++k) GIANT_CHECK(f.commands.execute("set_block", {{"id", id}, {"push", {{"face", "+y"}, {"by", 0.01}}}}, o).ok);
+}
 
 // How far along a ray the first triangle of `mesh` lies, from either side (edits may push a piece through
 // itself); -1: none does.
@@ -506,7 +558,6 @@ GIANT_TEST("models: what one bumps into is the shape as drawn after every one of
             default: edit["op"] = "colour"; edit["colour"] = {between(0.0f, 1.0f), 0.2f, 0.3f}; break;
             }
             if (f.run("edit_model", edit).ok) ++done;
-
             check();
             if (k % 10 == 9) {
                 for (int u = 0; u < 5; ++u) GIANT_CHECK(f.commands.undo());
@@ -575,6 +626,26 @@ GIANT_TEST("models: a copy of an edited piece stays whole when either is edited 
     GIANT_CHECK(hit.has_value() && hit->user == b);
 }
 
+GIANT_TEST("models: a copy of a modelled block gets a model of its own when either is edited") {
+    Fixture f;
+    const world::EntityId a = f.block({{"shape", "box"}, {"size", {2, 2, 2}}, {"position", {0, 0, 0}}});
+    GIANT_CHECK(f.run("make_model", {{"id", a}}).ok);
+    world::Entity copy = *f.state.scene.find(a);
+    copy.id = 0;
+    copy.transform.position = {10.0, 0.0, 0.0};
+    const world::EntityId b = f.state.scene.add(copy);
+    const std::string shared = f.state.scene.find(a)->mesh;
+    GIANT_CHECK(f.state.scene.find(b)->mesh == shared);
+    GIANT_CHECK(f.run("edit_model", {{"id", b}, {"op", "extrude"}, {"faces", {0}}, {"by", 1.0}}).ok);
+    // The first still draws its version, which the scene still has; the copy a new model.
+    GIANT_CHECK(f.state.scene.find(a)->mesh == shared);
+    GIANT_CHECK(f.state.scene.models.size() == 2);
+    GIANT_CHECK(model_name_of_path(f.state.scene.find(b)->mesh) != model_name_of_path(shared));
+    world::Scene again;
+    GIANT_CHECK(!world::load_scene(world::save_scene(f.state.scene), again).has_value());
+    GIANT_CHECK(again.models.size() == 2);
+}
+
 GIANT_TEST("blockout: a piece goes to Blender and back again and again, and what one bumps into is always the newest") {
     Solid f;
     const world::EntityId old = f.block("box", {2.0f, 6.0f, 2.0f}, {10.0, 0.0, 0.0});
@@ -615,6 +686,37 @@ GIANT_TEST("blockout: a piece goes to Blender and back again and again, and what
     GIANT_CHECK(f.meshes->meshes().size() <= 4);
 }
 
+GIANT_TEST("blockout: dragging a block among thousands looks through none of the others") {
+    Solid f;
+    SceneFrame frame;
+    const world::EntityId id = f.block("box", {2.0f, 2.0f, 2.0f}, {-80.0, 0.0, 0.0});
+    world::Entity other = *f.state.scene.find(id);
+    for (int k = 0; k < 5000; ++k) {
+        other.id = 0;
+        other.transform.position = {(k % 100) * 20.0, 0.0, (k / 100) * 20.0 + 100.0};
+        f.state.scene.add(other);
+    }
+    const auto drawn = [&] {
+        follow_made_meshes(f.state);
+        scene_frame(f.state.scene, *f.renderer, *f.meshes, frame);
+        return frame.cells_rebuilt;
+    };
+    (void)drawn();
+    GIANT_CHECK(drawn() == 0);
+    for (int k = 0; k < 300; ++k) { // (past where old shapes are let go)
+        drag_top(f, id, 1, 3);
+        GIANT_CHECK(drawn() == 1);
+    }
+    GIANT_CHECK(f.run("make_model", {{"id", id}}).ok && drawn() == 1);
+    for (int k = 0; k < 300; ++k) {
+        raise_top(f, id, 0.01, 4);
+        GIANT_CHECK(drawn() == 1);
+    }
+    GIANT_CHECK(f.commands.undo() && drawn() == 1);
+    GIANT_CHECK(f.commands.undo() && f.commands.undo() && drawn() == 1);
+    GIANT_CHECK(stands(f, id, 2.0));
+}
+
 GIANT_TEST("models: edited while the game runs, what stands on a piece comes down onto its new shape") {
     Solid f;
     const world::EntityId id = f.block("box", {4.0f, 3.0f, 4.0f}, {0.0, 0.0, 0.0});
@@ -652,4 +754,135 @@ GIANT_TEST("models: edited while the game runs, what stands on a piece comes dow
         const double y = lies(300);
         GIANT_CHECK(std::fabs(y - (top + 0.5)) < 0.03);
     }
+}
+
+GIANT_TEST("models: whatever a command's undo brings back is there and solid, however long ago its mesh was let go") {
+    Solid f;
+    const Vec3 two{2.0f, 2.0f, 2.0f};
+    const world::EntityId a = f.block("box", two, {0.0, 0.0, 0.0}), b = f.block("box", two, {10.0, 0.0, 0.0}), c = f.block("box", {3.0f, 2.0f, 3.0f}, {20.0, 0.0, 0.0});
+    GIANT_CHECK(f.run("set_block", {{"id", a}, {"size", {2, 3, 2}}}).ok);
+    GIANT_CHECK(f.run("delete_entities", {{"ids", {b}}}).ok);
+    drag_top(f, c, 200, 7);
+    GIANT_CHECK(stands(f, c, 4.0));
+    GIANT_CHECK(f.commands.undo() && f.commands.undo());
+    GIANT_CHECK(stands(f, b, 2.0) && stands(f, a, 3.0));
+    // Commands at random on blocks, models and their copies, back and forth through them.
+    for (u32 seed = 1; seed <= 6; ++seed) {
+        Solid g;
+        std::mt19937 rng(seed);
+        const auto pick = [&](u32 n) { return static_cast<u32>(rng() % n); };
+        for (int i = 0; i < 4; ++i) (void)g.block("box", two, {i * 10.0, 0.0, 0.0});
+        const auto all_stand = [&] {
+            for (usize i = 0; i < g.state.scene.entities().size(); ++i) {
+                const world::Entity& e = g.state.scene.entities()[i];
+                double height = -5.0;
+                if (const auto block = block_from_path(e.mesh)) height = static_cast<double>(block->size.y);
+                for (const world::Model& m : g.state.scene.models) {
+                    if (model_path(m) != e.mesh) continue;
+                    for (const Vec3& p : m.points) height = std::max(height, static_cast<double>(p.y));
+                }
+                GIANT_CHECK(stands(g, e.id, height));
+            }
+        };
+        u64 group = 100;
+        for (int k = 0; k < 60 && !g.state.scene.entities().empty(); ++k) {
+            const auto& list = g.state.scene.entities();
+            const world::EntityId id = list[pick(static_cast<u32>(list.size()))].id;
+            const bool model = is_model_path(g.state.scene.find(id)->mesh);
+            switch (pick(7)) {
+            case 0: GIANT_CHECK(g.run("make_model", {{"id", id}}).ok); break;
+            case 1:
+            case 2: {
+                ++group;
+                const int n = pick(3) != 0 ? 3 : 90;
+                if (!model) drag_top(g, id, n, group);
+                for (int i = 0; model && i < n; ++i) raise_top(g, id, 0.01, group);
+                break;
+            }
+            case 3: GIANT_CHECK(g.run("duplicate_entities", {{"ids", {id}}, {"offset", {100.0 + k * 10.0, 0.0, 0.0}}}).ok); break;
+            case 4: GIANT_CHECK(g.run("delete_entities", {{"ids", {id}}}).ok); break;
+            case 5:
+                for (u32 n = 1 + pick(6); n > 0; --n) (void)g.commands.undo();
+                break;
+            default:
+                for (u32 n = 1 + pick(4); n > 0; --n) (void)g.commands.redo();
+                break;
+            }
+            all_stand();
+        }
+        while (g.commands.undo()) {}
+        all_stand();
+        while (g.commands.redo()) {}
+        all_stand();
+    }
+}
+
+GIANT_TEST("models: a saved scene opens with its pieces as they were saved, over any other") {
+    Solid first;
+    const std::string file = path_to_utf8(first.folder / "one.scene.json");
+    const world::EntityId id = first.block("box", {2.0f, 2.0f, 2.0f}, {0.0, 0.0, 0.0});
+    GIANT_CHECK(first.run("make_model", {{"id", id}}).ok);
+    raise_top(first, id, 1.0);
+    GIANT_CHECK(first.run("save_scene", {{"path", file}}).ok);
+    Solid f; // (an editor that never had it)
+    ai::CommandResult r = f.run("load_scene", {{"path", file}});
+    GIANT_CHECK(r.ok && !r.value.contains("mesh_errors"));
+    GIANT_CHECK(stands(f, id, 3.0));
+    // Changed, a long drag too, and opened again: as it was saved. Undone: as it was changed.
+    raise_top(f, id, 2.0);
+    for (int k = 0; k < 200; ++k) raise_top(f, id, 0.01, 5);
+    GIANT_CHECK(stands(f, id, 7.0));
+    r = f.run("load_scene", {{"path", file}});
+    GIANT_CHECK(r.ok && !r.value.contains("mesh_errors"));
+    GIANT_CHECK(stands(f, id, 3.0));
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(stands(f, id, 7.0));
+    // Over another scene's model of the same name.
+    Solid g;
+    GIANT_CHECK(g.block("box", {2.0f, 5.0f, 2.0f}, {0.0, 0.0, 0.0}) == id && g.run("make_model", {{"id", id}}).ok);
+    raise_top(g, id, 2.0);
+    GIANT_CHECK(g.run("load_scene", {{"path", file}}).ok);
+    GIANT_CHECK(stands(g, id, 3.0));
+}
+
+GIANT_TEST("models: far parts of a world keep their blocks and copies while the near ones are edited") {
+    Solid f;
+    WorldStreaming world;
+    SceneFrame frame;
+    f.state.world = &world;
+    f.physics.take_frame_changes = [&frame] { return frame.take_for_followers(); };
+    world.settings.load_radius = 200;
+    world.settings.unload_margin = 64;
+    world.settings.unload_every = 1;
+    const Vec3 wall{4.0f, 3.0f, 2.0f};
+    const world::EntityId near_wall = f.block("box", wall, {0.0, 0.0, 0.0}), far_wall = f.block("box", wall, {3000.0, 0.0, 0.0});
+    const world::EntityId piece = f.block("box", {2.0f, 2.0f, 2.0f}, {10.0, 0.0, 0.0});
+    GIANT_CHECK(f.run("make_model", {{"id", piece}}).ok);
+    raise_top(f, piece, 1.0);
+    world::Entity copy = *f.state.scene.find(piece);
+    copy.id = 0;
+    copy.transform.position.x = 3010.0;
+    const world::EntityId far_copy = f.state.scene.add(copy);
+    const auto go = [&](double x) {
+        for (int k = 0; k < 60; ++k) {
+            world.finish_reads();
+            follow_made_meshes(f.state);
+            scene_frame(f.state.scene, *f.renderer, *f.meshes, frame);
+            world.update(f.state.scene, f.state.scene_generation, {x, 10.0, 0.0}, frame);
+        }
+    };
+    GIANT_CHECK(f.run("save_world", {{"folder", path_to_utf8(f.folder / "world")}}).ok);
+    go(0.0);
+    GIANT_CHECK(f.state.scene.find(far_wall) == nullptr && f.state.scene.find(far_copy) == nullptr);
+    GIANT_CHECK(f.run("set_block", {{"id", near_wall}, {"size", {5, 3, 2}}}).ok);
+    drag_top(f, near_wall, 200, 4);
+    for (int k = 0; k < 200; ++k) raise_top(f, piece, 0.01, 5);
+    GIANT_CHECK(stands(f, near_wall, 5.0) && stands(f, piece, 5.0));
+    go(3000.0);
+    GIANT_CHECK(stands(f, far_wall, 3.0));
+    GIANT_CHECK(stands(f, far_copy, 5.0)); // (the model as it is now)
+    go(0.0);
+    GIANT_CHECK(stands(f, piece, 5.0) && stands(f, near_wall, 5.0));
+    f.physics.take_frame_changes = nullptr;
+    f.state.world = nullptr;
 }

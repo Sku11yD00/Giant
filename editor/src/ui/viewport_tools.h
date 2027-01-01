@@ -159,6 +159,7 @@ private:
         }
     };
     BuildLook m_build_look;
+    BuildLook m_block_look;  // the same, for the Blockout tool (level unused)
     // What finishing would build, for the words beside the pointer.
     struct BuildPlan {
         DVec3 at{1e300, 0.0, 0.0};
@@ -217,6 +218,22 @@ private:
     Mat4 m_model_handle_from{};          // where the handles began a drag
     Mat4 m_model_handle_now{};
     std::string m_model_note;            // why the last edit was not made
+    float m_model_any_colour[3] = {0.5f, 0.5f, 0.5f};  // the panel's colour picker (sRGB), and what it was last shown for
+    std::string m_model_any_colour_for;
+    // Kept between frames (model_tool.cpp): the model's edges and what of it is seen from the eye, and the last
+    // edit seen before it is made; each made again only when what it comes from changes.
+    struct ModelLook {
+        std::string mesh;
+        Vec3 eye{};
+        bool has_eye = false;
+        std::vector<ModelEdge> edges;
+        std::vector<u8> edge_seen, point_seen;
+        std::string preview_key;
+        world::Model preview;
+        std::vector<ModelEdge> preview_edges;
+        std::string preview_why;
+    };
+    ModelLook m_model_look;
 
 };
 
