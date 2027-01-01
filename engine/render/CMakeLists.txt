@@ -189,6 +189,18 @@ foreach(kind wispy streaky round)
   target_sources(giant_render PRIVATE ${cirrus_cpp})
 endforeach()
 
+# What grime lays on walls (tools/make_wear_textures.py makes them from pictures): assets::wear_snow() and so on.
+foreach(kind snow streaks algae)
+  set(wear_cpp ${CMAKE_CURRENT_BINARY_DIR}/wear_${kind}.cpp)
+  add_custom_command(
+    OUTPUT ${wear_cpp}
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/assets/wear_${kind}.bc4 -DOUTPUT=${wear_cpp}
+            -DNAME=wear_${kind} -DNAMESPACE=render::assets -P ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/assets/wear_${kind}.bc4 ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+    VERBATIM)
+  target_sources(giant_render PRIVATE ${wear_cpp})
+endforeach()
+
 giant_module_tests(render
   SHARDS 4
   SOURCES

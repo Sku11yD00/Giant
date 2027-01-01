@@ -582,12 +582,21 @@ struct Grime {
     // The ground reaches up the foot of what stands on it, metres (0 to 0.5: where its specks end, not its
     // soil), so nothing meets the terrain in a hard line. Where `ground` shows,
     // and on a rock's shoulders; not on flat tops, on a small thing at most a tenth of its size, on what
-    // stands on a road none. Inside walls whose floor lies flush with the terrain take it too: 0 on those.
+    // stands on a road none. None under a roof (as the ground's dirt).
     // From the terrain's own heights: relief under 0.1 m or so. Automatic by surface: dirt 0.25, brick, concrete,
     // stone and plaster 0.22, wood and standard 0.18, metal 0.12, foliage and flesh 0. Not a band: the terrain's own
     // look as soil against it (a crust centimetres high), specks of earth splashed higher and a film under them, none
     // from this height up (seam_cover).
     std::optional<float> seam;
+    // Rain streaks (0 to 1): dark runs of dirt that rainwater leaves down outside walls, strongest under the wall's
+    // top, fainter all the way down. Only on sides that stand outdoors (never inside a building or under a roof), on what
+    // stays put, within 120 m of the camera. Automatic by surface: concrete and plaster 0.5, brick and stone 0.35,
+    // metal 0.3, wood 0.2, the rest 0 (standard too: what it is made of is not known, a car as likely as a wall).
+    std::optional<float> streaks;
+    // Algae (0 to 1): a green film in patches at an outside wall's damp foot, up to 0.7 m, more on the sides turned
+    // north (-z). Where streaks show. Automatic by surface: stone 0.5, brick and concrete 0.35, plaster and wood 0.3, the
+    // rest 0.
+    std::optional<float> algae;
     // Glass's own wear (0 to 1 each; only on glass, Material::glass: the values above leave it clean),
     // laid in its own space so it rides with it, each copy of one thing its own:
     // `smudges`: greasy wipes and smears, hazing its reflections and a little of what shows through;
@@ -623,6 +632,8 @@ struct GrimeValues {
     float ground = 0.0f;
     float ground_height = 0.6f;
     float seam = 0.0f;
+    float streaks = 0.0f;
+    float algae = 0.0f;
     float smudges = 0.0f; // glass's (Grime::smudges and on)
     float prints = 0.0f;
     float dust = 0.0f;

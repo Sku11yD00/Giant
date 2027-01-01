@@ -31,6 +31,7 @@ constexpr usize k_image_slices = 64;
 struct ImageSlice {
     Vec3 color{1.0f, 1.0f, 1.0f};
     float alpha = 1.0f;
+    float lean = 0.0f; // its normal map's mean slope across the slice (the sine; 0: upright, or no normal map)
 };
 using ImageProfile = std::array<ImageSlice, k_image_slices>;
 
@@ -42,8 +43,8 @@ struct RoadImageFit {
     // Where the road lies across the image (0 to 1): its left edge and right, or half's above
     // (then, or flipped, `to` may be the lower).
     float from = 0.0f, to = 1.0f;
-    // The part of that which is bare road, with no painted line or verge, for where two roads
-    // cross; from under to. Both 0: none found.
+    // The part of that which is bare road, with no painted line or verge and as even as can be, for
+    // where two roads cross; from under to. Both 0: none found.
     float plain_from = 0.0f, plain_to = 0.0f;
     bool operator==(const RoadImageFit&) const = default;
 };

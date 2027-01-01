@@ -510,6 +510,13 @@ an offline cooker can use it without a device.
   its name and size. The way out is a pass of its own for a part that needs
   little from the rest: the sun's shadows (`cs_sun`), bounce light
   (`cs_bounce`), the terrain's layers, the far field (`cs_far`).
+  First see whether a long piece is there more than once: a function is
+  written out again at every place that calls it. The clouds, fog and
+  falling drops (`under_sky_lit`) were asked for by a surface and by the
+  bare sky, 82 KB each time; `shade_surface` now asks once for both, over
+  what `shade_bare` gives it. Compiled from Slang's HLSL by dxc with `-Zi`,
+  the listing's `inlinedAt` chains tell how much each function takes and
+  in how many copies.
 - **How open to the sky (rain and snow under roofs).** Looked for beside
   the sun's shadows (`cs_sun_open`, where rain, snow or blown sand lies and the cover
   map is on, shadows or none), so shading holds only its reading: the
@@ -2689,9 +2696,12 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   mask tiles end a tile past it); one kept out of water alone counts on to
   the horizon where no tile is (so far riverbeds take its colour). Only
   on terrain ground and while GPU foliage grows; ground with no layers is
-  shaded in the terrain pass as one layer of its plain look whenever a
-  visible dense layer has items (the editor's `ground_layered`), so far
-  grass shows there too.
+  shaded in the terrain pass as one layer of its plain look while dense
+  grass grows on it (the editor's `ground_layered`), so far grass shows
+  there too. Plain ground without grass goes through no such pass (0.35 to
+  0.46 ms at 4K on a 5090): what creeps up the foot of things takes its one
+  colour and roughness from `FrameInput::plain_ground` (`terrain_on` 2 in
+  resolve.slang), its slope from the ground's heights.
   **Grass shade (`RenderSettings::grass_shade`).** Grown foliage casts no
   shadow of its own (the shadow cache plans from CPU instances, and a page
   a blade would cost what a field cannot pay), so the light a field of
@@ -3489,8 +3499,9 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   reddens it by the dust above; dry ground in a wind has streaks of it (as blown snow does: two layers of noise stretched along the wind,
   bent aside by slower noise so they snake, thicker in gusts, their mean where a pixel is too wide for them). In the sky passes a cover map (256^2, a metre a
   texel round the camera, and the near square below it, r32) marches the voxel world straight down per
-  column (from 800 m above, or the coarsest window's top, to the finest
-  window holding it, then down that window) and stores the height of what
+  column (from 800 m above, or the coarsest window's top, window by window
+  to the finest holding it, so a tower's top is met in the finest voxels
+  there: one march from up there stays 8 m wide) and stores the height of what
   is on top, less the size of the voxel it hit (the march reports it,
   whichever level or stand-in brick it was found on). Big bodies stop
   what falls too (a giant is not in the voxel world): occluders a metre
@@ -3918,7 +3929,8 @@ moved, turned off or given other numbers, and the ground follows.
   with the voxel world's colour): automatic only for an image whose alpha fades out along
   one side or two opposite ones, `road.image`, `image_way` and `image_length` say otherwise.
   It finds where the road lies in the image and which part of that is bare surface, with no
-  line or verge. The mesh stays as it is (its uv is metres, which wear and weather go by);
+  line or verge, and without the ends of it that darken or that its normal map leans at
+  (`texture::summarize_normal`: mirrored, they would show as a band). The mesh stays as it is (its uv is metres, which wear and weather go by);
   `road_image` in resolve.slang turns the uv, its steps and the tangent to the picture's
   where its textures are read (`render::Material::RoadImage`), so a road that widens
   widens its picture. Where a side of the road lies on another (`geometry::pack_laid`'s
@@ -3945,8 +3957,8 @@ moved, turned off or given other numbers, and the ground follows.
   the ground showing is left to the ground among its other samples, as
   any mesh's edge is. No vertex is added and no
   pass: the cost is the ground's shading on the roads' outermost strip.
-  (A ground with no layers has no such pass and nothing to fray into:
-  the edge stays hard there.)
+  (A ground with no layers has no such pass and nothing to fray into,
+  unless dense grass grows on it: the edge stays hard there.)
   An edge point lying on another road's surface (or on a far part of its
   own road, a loop) is left hard, so roads join without a verge between
   them (past a road's very end is not on it; each road lies 12 mm over
@@ -4901,7 +4913,10 @@ before a blow, so a town at rest costs what it did.
   till it is struck, then its shards fall in its place (64 at most, what
   may be cut from one piece); the kit gets other ways to break as a cut
   kit does (`Kit::other_cuts`, two to four, each pane cut anew), so walls
-  of one kit side by side do not break alike. Left as they are: kits that are cut already
+  of one kit side by side do not break alike (such a kit's placements go
+  through all its ways in each run of ids, so no more than two placed one
+  after another are alike; a cut kit's pick is any of its ways, as games
+  saved with them have it). Left as they are: kits that are cut already
   (a whole look, other cuts), what moves (dynamic, swinging, moved by a
   cutscene), what is hidden, a prefab's part, glass under 10 cm or over
   60 m, a slab over 20 m each way (a sheet of ice). In the editor it is one
@@ -9242,8 +9257,18 @@ creeping up the foot of what stands on it, `gpu::TerrainSeam` and
 `seam_share` in terrain.slang, laid as dirt lies at a real wall's foot
 by `seam_cover`: a crumbled crust of soil, specks of earth splashed
 higher and a film under them, lit as the wall they are on, each grain
-size given as its mean once a pixel is as large (`seam_reach` is the
-part without noise, for terrain.slang's "any here"); the crush only with foliage). The sea's vertex
+size given as its mean once a pixel is as large; where snow lies there
+under an open sky (`ground_here`, `open_sky`) a drift banked against
+the foot instead, a couple of centimetres under a dusting to half a
+metre in deep snow (three times the soil's reach, at most 0.75 m), in long
+swells, laid over the surface after `weather_surface` (`seam_reach` is the
+part without noise, for terrain.slang's "any here"), and clumps of snow
+clinging to the side over it, higher where the wind drove it (noise along
+the wall, its upper edge torn, with powder round them from a blurred read of
+the same picture, so they grow out of the drift); none of the dirt or soil under a roof
+(`stands_outdoors` in resolve.slang, by the weather's cover map, which is
+made in dry weather too for streaks, or where there is ground for dirt to
+come from); the crush only with foliage). The sea's vertex
 shader reads the ground under each corner (`shoaling` in water.slang):
 the swell's height fades to nothing over the last `k_shoal_depth` (2.5 m,
 times the sea's `waves`) of water and on dry ground, rising a little
@@ -9252,6 +9277,24 @@ reach's edge and where no tile is held; the pixel's lean takes the same
 factor. `RenderStats::water_bed` says the bed was read. Physics does not
 shoal yet: a body afloat in the last metres off a beach bobs against a
 sea drawn flat.
+
+What weather leaves on outside walls (`Material::grime_streaks`,
+`grime_algae`; `grime_over` in resolve.slang): dark runs of rainwater,
+strongest under the wall's own top, and algae at its damp foot. They and
+the clinging snow are three pictures built in (`assets/wear_*.bc4`, made
+by tools/make_wear_textures.py), laid by the world's place along the way
+the side faces, with the pixel's own footprint for the sampler's
+gradients. Only where the cover map shows the side stands outdoors: a
+metre out from it, four texels vote, so a room's walls take none, though
+within a hand's width of an outside corner the vote can go either way.
+A pixel reads its material's row first (16 bytes) and nothing more unless
+that asks: the ground's heights for splashes, soil, algae or streaks, the
+cover map only within their reach of the ground or for streaks. Each tile
+of heights has its highest in the table (`GroundTileStore`), so a wall that
+stands over all of its tile's ground stops at the table. Glass
+reads none of it, and the cover map is made in dry weather only for
+streaks or where there is ground, also in a scene with no weather and so
+no sky (`Renderer::draw_cover_alone`; `grime_on`'s bit 1 in resolve.slang).
 
 Breakers (`RenderSettings::water_breakers`, on by default; `breaking` in
 water.slang). Where the bed shelves the surf's waves (one every
@@ -9377,6 +9420,25 @@ in two textures written once, and `water.slang`'s `ripple_slope` slides
 them over still water (a tile every turn of the surf's clock, each field
 twice, crossing) and carries them down running water from two starts
 cross-faded, scaled by the water's own waves and speed.
+What moves in the water makes waves (`RenderSettings::water_wakes`).
+After each physics step the editor's `WaterMovers` turns every dynamic body and
+character with some of it under water into an oval at the surface and a
+depth; `world::WakeField` presses them into two squares of 256 samples
+round the view (25.6 m and 102.4 m a side), and each step turns a square into
+its waves by a Fourier transform, turns each on by exactly the distance
+it runs at its own speed (deep water, `sqrt(g / k)`), carries them with
+the current and turns them back. What falls in opens a hole too, by its
+speed as it goes in (`WakeSource::fall`), whose closing a quarter of a second
+on sends out the big rings. So rings spread into trains, a boat's
+wake is Kelvin's V, and what stands in a current has its wake standing
+below it, with no step limit and nothing to blow up. The coarser square is
+given each dent smoothed over a metre, the finer what that leaves out;
+faces too steep break, waves die over a square's rim, and what is driven
+fast leaves foam lying in its own water. It runs on two worker threads,
+a square each, only while something stirs or waves are left, and is
+copied to the GPU as half floats with its smaller levels. The waves are
+in the water's slope alone (the surface's own height stays), pass
+through banks, and do not rock what floats: known gaps.
 The foam the chop lays and the breakers' froth are drawn through one
 pattern, a square of a froth's cells (`renderer.cpp`'s `foam_pattern`:
 the distances to the nearest two of points scattered one to a grid cell,
@@ -10458,7 +10520,7 @@ lake or a river its level from the ground (`lay_river`, `lay_lake`: never
 rising downstream) and a `Water::bed_depth`: from then on every command
 that changes it goes through `WaterShaping`, which puts the ground its bed
 lay in back, digs the bed and banks where it lies now (`dig_water_bed`,
-sides 0.6 and banks 0.7 metres a metre, a rim of 0.25 m), and digs again
+sides 0.6 metres a metre (a lake's 0.36 where that is deep enough) and banks 0.7, a rim of 0.25 m), and digs again
 the beds of others that lay in the same tiles. The ground without beds and
 the ground as digging left it are kept a tile each while the scene is open
 (not saved): a height that differs from what digging left was changed

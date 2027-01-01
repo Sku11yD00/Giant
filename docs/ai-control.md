@@ -539,7 +539,7 @@ Changes any fields of one entity.
 - `season` (how what is green in it turns with the clock's date: `automatic`, `evergreen`,
   `leaves`, `grass`);
 - `grime` {`copy_tone`, `noise`, `noise_size`, `ground`, `ground_height`,
-  `seam`} (grime laid over the material where drawn, under decals,
+  `seam`, `streaks`, `algae`} (grime laid over the material where drawn, under decals,
   AUTOMATIC by its `surface` until a value is given, also on scatter items: `copy_tone` 0 to 1,
   each placed copy, an entity, a kit piece or a scattered item, keeps a brightness of its own,
   its colour times 1 - v/2 to 1 + v/2, so repeated walls and rocks do not look cloned;
@@ -568,20 +568,30 @@ Changes any fields of one entity.
   the foot of what stands on it browner, darker and rougher,
   fading out `ground_height` 0.05 to 10 metres up with an edge ragged by splashes of its own,
   on sides and not tops or undersides, not on what can move,
-  roads or grown grass (a ground floor's inside walls take it too: 0 on those keeps them clean),
+  roads or grown grass (none under a roof, as far as the weather's cover map tells:
+  with `weather_cover` or the voxel world off, there too),
   within 128 m of the camera, automatic brick, concrete and stone 0.5 to 0.8 m,
   plaster 0.4 to 0.8 m, wood 0.4 and standard 0.3 to 0.6 m, metal 0.25 to 0.4 m, dirt, foliage,
   drywall and flesh 0; `seam` 0 to 0.5 metres: the terrain's own look, its layers,
   reaches that far up the foot of what stands on it as dirt does on a real wall,
-  not as a band (the terrain's own look as soil lying against it,
+  not as a band (where snow lies under an open sky, a drift banked against the foot instead,
+  in long swells, a few centimetres under a dusting to half a metre in deep snow,
+  three times the value and at most 0.75 m; the terrain's own look as soil lying against it,
   a crumbled crust centimetres high whatever the value;
   specks of earth splashed higher and a film under them, gone by that height:
   the value is where the specks end, so it no longer buries a gap that high),
   so nothing meets the ground in a hard line, a rock's shoulders too but not flat tops nor what
   stands on a road, and at most a fifth of its bounding radius;
-  0 on inside walls whose floor lies flush with the terrain keeps them clean; automatic dirt 0.25,
+  none under a roof; automatic dirt 0.25,
   brick, concrete, stone and plaster 0.22, wood and standard 0.18, metal 0.12, foliage,
-  drywall and flesh 0), also on scatter items
+  drywall and flesh 0; `streaks` 0 to 1: rain streaks, dark runs that rainwater leaves down
+  outside walls, strongest under their tops, automatic concrete and plaster 0.5,
+  brick and stone 0.35, metal 0.3, wood 0.2, the rest, standard too, 0;
+  `algae` 0 to 1: green patches at an outside wall's damp foot, up to 0.7 m,
+  more on sides turned north (-z), automatic stone 0.5, brick and concrete 0.35,
+  plaster and wood 0.3, the rest 0; both only where the weather's cover map shows the side
+  stands outdoors, none indoors, under a roof, on what can move or past 120 m),
+  also on scatter items
 - `skin` (characters: `scatter` metres the light spreads under it at its widest, 0.0005 to 0.1,
   default 0.012, red furthest; `strength` 0 to 1 of the diffuse light spread;
   `lobe_roughness` [two numbers 0.1 to 4, default 0.75 and 1.3 times the roughness] and `lobe_mix`
@@ -894,7 +904,7 @@ LOD error in pixels, debug view (`lit`, `clusters`, `lod_levels`, `triangles`, `
 - `bloom` (light spread round bright things, default on)
 - `bloom_strength` (default 0.04)
 - `grime` (default on: materials' grime, copies' brightness, blotches,
-  dirt from the ground and the ground's creep up their feet, as each asks;
+  dirt from the ground, the ground's creep up their feet, rain streaks and algae, as each asks;
   off to compare or measure its cost)
 - `tone_mapper` (`pbr_neutral`, default, `agx`, `agx_punchy`, `agx_golden`, `aces`, `aces_fast`,
   `filmic`, `gran_turismo`, `lottes`, `reinhard`, `reinhard_luminance`, `unreal_classic`,
@@ -948,6 +958,9 @@ LOD error in pixels, debug view (`lit`, `clusters`, `lod_levels`, `triangles`, `
 - `water_ripples` (lakes, ponds and rivers take their fine waves from a real sea's slopes,
   sliding over still water and carried down running water; default on; off:
   a few made-up waves alone; `last_frame.sky.water_ripples` says whether water was drawn with them)
+- `water_wakes` (rings round what falls or bobs in the water, wakes behind who wades or swims and
+  what floats by, foam behind what is fast; default on; `last_frame.sky.water_wakes` says whether
+  any were drawn)
 - `water_foam_pictures` (foam is drawn through built-in pictures of real foam,
   a sea's lace and a river's white water; default on; off: through a pattern of cells worked out)
 - `water_parts_off` (for measuring what the water's shading costs: the parts of it left out,

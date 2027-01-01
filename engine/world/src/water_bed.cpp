@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <unordered_map>
 #include <utility>
 
@@ -34,8 +35,13 @@ i64 floor_div(i64 a, i64 b) {
     return (a % b != 0 && (a < 0) != (b < 0)) ? q - 1 : q;
 }
 
-double reach_of(const WaterBed& bed) {
-    return std::max(k_reach, static_cast<double>(bed.depth) / std::max(0.05, static_cast<double>(bed.side)));
+constexpr double k_shelf = 1.5; // samples: how far out and in from the shore the ground runs evenly through the surface
+constexpr double k_lake_side = 0.36; // a lake's bed: silt lies on no steeper slope than about this
+constexpr double k_lake_floor = 0.95; // of the way to its middle: as deep as asked by there
+
+double reach_of(const WaterBed& bed, double spacing) {
+    // (The gentle shelf by the shore too: a deep lake was left as much too shallow all over.)
+    return std::max(k_reach, static_cast<double>(bed.depth) / std::max(0.05, static_cast<double>(bed.side)) + k_shelf * spacing);
 }
 
 double smooth01(double v) {
@@ -62,7 +68,7 @@ struct Shore {
     double wide = 0.0, slope = 0.0, bed_slope = 0.0, even = 0.0, rim = 0.0, depth = 0.0;
 
     Shore(const WaterBed& bed, double spacing, double half_width) {
-        wide = 1.5 * spacing;
+        wide = k_shelf * spacing;
         slope = std::max(static_cast<double>(bed.rim) / wide, std::min(k_shore_slope, static_cast<double>(bed.side)));
         bed_slope = std::min(slope, static_cast<double>(bed.side)); // (the bed's own never steeper than `side`)
         even = smooth01(half_width / wide - 1.0);
@@ -90,6 +96,48 @@ WaterBed checked(WaterBed bed) {
     return bed;
 }
 
+double area_of(std::span<const WaterPoint> outline) {
+    double twice = 0.0;
+    for (usize k = 0; k < outline.size(); ++k) {
+        const WaterPoint& p = outline[k];
+        const WaterPoint& q = outline[(k + 1) % outline.size()];
+        twice += (p.x - outline[0].x) * (q.z - outline[0].z) - (q.x - outline[0].x) * (p.z - outline[0].z);
+    }
+    return 0.5 * twice;
+}
+
+// Twice a lake's area over the way round it: a round one's radius, a long one's width.
+double breadth_of(std::span<const WaterPoint> outline) {
+    double round_it = 0.0;
+    for (usize k = 0; k < outline.size(); ++k) {
+        const WaterPoint& q = outline[(k + 1) % outline.size()];
+        round_it += std::hypot(q.x - outline[k].x, q.z - outline[k].z);
+    }
+    return round_it > 0.0 ? 2.0 * std::abs(area_of(outline)) / round_it : 0.0;
+}
+
+// The bed this water gets. A lake's sides are gentle where it is wide enough to be as deep as asked all the same: at
+// `side` they were steep enough for ground that is bare where it is steep, a zigzag ring round every pond under the
+// water (PC water_place10).
+WaterBed bed_for(const Water& water, const WaterBed& given, double spacing) {
+    WaterBed bed = checked(given);
+    if (water.kind != WaterKind::lake || water.outline.size() < 3) return bed;
+    // What the shelf by the shore takes of the way down is made up for past it (`Shore::under`).
+    const double wide = k_shelf * spacing;
+    const double shelf = std::min(k_lake_side, std::max(static_cast<double>(bed.rim) / wide, k_shore_slope));
+    // (Its middle is a radius from the shore of a round one, half its breadth from a long one's: told by its breadth
+    // against a round one's of the same area.)
+    const double breadth = breadth_of(water.outline);
+    const double area = std::abs(area_of(water.outline));
+    const double middle = breadth * (area > 0.0 ? 0.5 + 0.5 * std::pow(breadth * breadth * std::numbers::pi / area, 2.0) : 0.0);
+    const double room = k_lake_floor * middle - wide;
+    const double needed = (static_cast<double>(bed.depth) - shelf * wide) / room;
+    if (!(room > 0.0) || !std::isfinite(needed)) return bed;
+    // (In steps, so a point of its shore dragged leaves the rest of its bed as it is.)
+    bed.side = std::min(bed.side, static_cast<float>(std::max(k_lake_side, 0.06 * std::ceil(needed / 0.06))));
+    return bed;
+}
+
 struct Box {
     double x0, z0, x1, z1;
 };
@@ -97,7 +145,7 @@ struct Box {
 // mostly ground far from it.
 std::vector<Box> boxes_of(const Terrain& terrain, const Water& water, const WaterBed& bed) {
     std::vector<Box> out;
-    const double reach = reach_of(bed) + 2.0 * terrain.spacing();
+    const double reach = reach_of(bed, terrain.spacing()) + 2.0 * terrain.spacing();
     if (water.kind == WaterKind::river) {
         for (usize i = 0; i + 1 < water.path.size(); ++i) {
             const RiverPoint& a = water.path[i];
@@ -234,7 +282,7 @@ std::optional<float> lay_lake(const Terrain& terrain, std::span<const WaterPoint
 
 std::optional<std::vector<CellCoord>> water_bed_cells(const Terrain& terrain, const Water& water, const WaterBed& given,
                                                       std::vector<CellCoord>* missing) {
-    const WaterBed bed = checked(given);
+    const WaterBed bed = bed_for(water, given, terrain.spacing());
     std::vector<CellCoord> cells;
     if (terrain.empty()) return cells;
     std::unordered_map<CellCoord, bool, CellCoordHash> seen;
@@ -274,12 +322,12 @@ std::optional<std::vector<CellCoord>> water_bed_cells(const Terrain& terrain, co
 
 void dig_water_bed(Terrain& terrain, const Water& water, const WaterBed& given, std::span<const Water> others,
                    std::vector<CellCoord>& changed) {
-    const WaterBed bed = checked(given);
+    const WaterBed bed = bed_for(water, given, terrain.spacing());
     const auto cells = water_bed_cells(terrain, water, bed);
     if (!cells || cells->empty()) return;
     const double s = terrain.spacing();
     const usize n = terrain.samples();
-    const double reach = reach_of(bed);
+    const double reach = reach_of(bed, s);
     std::unordered_map<CellCoord, Tile, CellCoordHash> tiles;
     for (const CellCoord c : *cells) tiles.emplace(c, Tile(n * n));
     const std::vector<Box> boxes = boxes_of(terrain, water, bed);
@@ -378,15 +426,7 @@ void dig_water_bed(Terrain& terrain, const Water& water, const WaterBed& given, 
         }
     } else {
         // How far each place is from the shore, an edge at a time; then which side of it, a row at a time.
-        // (Half its width: a round lake's radius, half a long one's breadth.)
-        double area = 0.0, round_it = 0.0;
-        for (usize k = 0; k < water.outline.size(); ++k) {
-            const WaterPoint& p = water.outline[k];
-            const WaterPoint& q = water.outline[(k + 1) % water.outline.size()];
-            area += (p.x - water.outline[0].x) * (q.z - water.outline[0].z) - (q.x - water.outline[0].x) * (p.z - water.outline[0].z);
-            round_it += std::hypot(q.x - p.x, q.z - p.z);
-        }
-        const auto half = static_cast<float>(round_it > 0.0 ? std::abs(area) / round_it : 0.0);
+        const auto half = static_cast<float>(breadth_of(water.outline));
         for (const CellCoord c : *cells) {
             for (Near& near : tiles.at(c)) near.inside = static_cast<float>(-reach), near.level = water.level, near.half = half;
         }
