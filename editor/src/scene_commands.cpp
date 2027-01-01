@@ -6,6 +6,7 @@
 #include "grime_card.h"
 #include "material_maps.h"
 #include "mesh_library.h"
+#include "model_mesh.h"
 #include "scatter_by_kind.h"
 #include "texture_library.h"
 #include "physics_state.h"
@@ -26,6 +27,7 @@
 #include <algorithm>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <future>
 #include <chrono>
 #include <memory>
@@ -2266,7 +2268,10 @@ CommandResult make_breakable(const Json& args, EditorState& state, CommandContex
         for (u32 n = 2; taken(out); ++n) out = name + " " + std::to_string(n);
         return out;
     };
-    const auto make = [&](const Entity& e, Kind& kind) {
+    const auto make = [&](const Entity& placed, Kind& kind) {
+        // (How abandoned it is stays the placement's own to change: written into its pieces, theirs would win.)
+        Entity e = placed;
+        e.material.grime.abandoned.reset();
         world::Kit kit;
         kit.breakable = true;
         // (What carries a mirror or is drawn as glass is of glass unless it says otherwise.)
@@ -2406,9 +2411,14 @@ CommandResult make_breakable(const Json& args, EditorState& state, CommandContex
         // (A floor every house of a street stands on would make them one building.)
         if (all && std::min(size.x, size.z) > 20.0f && size.y < 0.25f * std::min(size.x, size.z)) { skip("the ground"); continue; }
         std::vector<usize>& like = by_mesh[mesh];
+        // (However abandoned each is: its placement's, not its kit's.)
+        const auto alike = [](world::Material a, const world::Material& b) {
+            a.grime.abandoned = b.grime.abandoned;
+            return a == b;
+        };
         const auto same = std::find_if(like.begin(), like.end(), [&](usize k) {
             const Entity& first = *kinds[k].first;
-            return first.shape == e->shape && first.material == e->material && first.mirror.on == e->mirror.on && first.parts == e->parts && (e->shape == world::Shape::mesh || first.transform.scale == e->transform.scale);
+            return first.shape == e->shape && alike(first.material, e->material) && first.mirror.on == e->mirror.on && first.parts == e->parts && (e->shape == world::Shape::mesh || first.transform.scale == e->transform.scale);
         });
         usize at = 0;
         if (same != like.end()) {
@@ -3053,6 +3063,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              kit.cuts = args.value("cut_ways", kit.cuts);
              kit.in_turn = cut_before != nullptr ? cut_before->in_turn : cut_how.has_value();
              std::vector<EntityId> sources;
+             std::optional<float> abandoned; // (the placement's, of the sources' own)
              DVec3 origin{};
              if (precut) {
                  kit.pieces = std::move(*precut);
@@ -3112,6 +3123,14 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                      p.transform.position = p.transform.position - origin;
                      kit.pieces.push_back(std::move(p));
                  }
+                 // How abandoned they all are is the placement's to say and to change: in its pieces, theirs would win.
+                 // (Where they differ each keeps its own.)
+                 abandoned = kit.pieces.front().material.grime.abandoned;
+                 if (std::all_of(kit.pieces.begin(), kit.pieces.end(), [&](const world::KitPiece& p) { return p.material.grime.abandoned == abandoned; })) {
+                     for (world::KitPiece& p : kit.pieces) p.material.grime.abandoned.reset();
+                 } else {
+                     abandoned.reset();
+                 }
              }
              auto change = std::make_shared<KitChange>();
              change->name = name;
@@ -3127,6 +3146,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                  placed->shape = world::Shape::kit;
                  placed->kit = name;
                  placed->transform.position = origin;
+                 placed->material.grime.abandoned = abandoned;
                  const EntityId id = state.scene.add(*placed);
                  if (id == 0) {
                      change->apply(state.scene, false);
@@ -3672,15 +3692,21 @@ void place_loaded(ai::CommandRegistry& registry, EditorState& state) {
     std::unordered_map<std::string, MeshLibrary::Loading> answers; // (many of one file: asked once)
     u32 landed = 0;
     std::vector<std::shared_ptr<Placing>> waiting;
+    std::unordered_set<std::string> awaited; // files one asked for earlier still waits for: theirs land in the order asked
     for (const std::shared_ptr<Placing>& placing : state.placing) {
         Placing& p = *placing;
         if (p.scene != state.scene_generation) {
             log_info("editor", "not placed: " + p.file + " (another scene was opened while it was read)");
             continue;
         }
+        if (awaited.contains(p.file)) {
+            waiting.push_back(placing);
+            continue;
+        }
         if (p.reading.valid()) {
             if (p.reading.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
                 waiting.push_back(placing);
+                awaited.insert(p.file);
                 continue;
             }
             std::tie(p.paths, p.failed) = p.reading.get();
@@ -4138,9 +4164,16 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (state.meshes != nullptr) state.meshes->follow_animations(loaded);
              const ForgetCuts forget;
              const Recut recut = state.meshes != nullptr ? recut_kits(*state.meshes, loaded.kits) : Recut{};
-             Json mesh_errors = import_meshes(state, meshes_used(loaded));
+             // (Models are made from the scene that has them: once it is there.)
+             models_as_now(loaded);
+             std::vector<std::string> files = meshes_used(loaded);
+             const auto made = std::stable_partition(files.begin(), files.end(), [](const std::string& m) { return !is_model_path(m); });
+             const std::vector<std::string> models(made, files.end());
+             files.erase(made, files.end());
+             Json mesh_errors = import_meshes(state, files);
              const usize count = loaded.size();
              swap_scene(state, std::move(loaded), context);
+             for (Json& e : import_meshes(state, models)) mesh_errors.push_back(std::move(e));
              Json result = {{"entities", count}};
              recut.add_to(result);
              if (!mesh_errors.empty()) result["mesh_errors"] = std::move(mesh_errors);
@@ -4199,6 +4232,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                                      ? recut_kits(*state.meshes, next.kits, [&w](const world::Kit& was, const world::Kit& now) { w.mods_kit_cut_again(was, now); })
                                      : Recut{};
              // swap_scene takes the next generation: the one open() was given.
+             models_as_now(next);
              auto memo = w.memo(next);
              swap_scene(state, std::move(next), context, std::move(memo));
              // The world's meshes, and those of the looks and kits its mods brought (not in its list: they are not its own).
@@ -4217,6 +4251,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  std::erase_if(meshes, [&](const std::string& path) { return recut.gone.contains(path); });
                  for (const std::string& path : meshes_used(state.scene))
                      if (MeshLibrary::cut_ask(path)) meshes.push_back(path);
+             }
+             // (Models of its unloaded parts are made as those come: follow_made_meshes.)
+             std::erase_if(meshes, [](const std::string& path) { return is_model_path(path); });
+             for (const std::string& path : meshes_used(state.scene)) {
+                 if (is_model_path(path)) meshes.push_back(path);
              }
              Json mesh_errors = import_meshes(state, meshes);
              // The mods' scripts that run with this opening (the main loop loads them after this frame).

@@ -281,6 +281,9 @@ void NavState::follow(const world::Scene& scene, const world::SceneChanges& chan
     if (meshes) {
         m_meshes_version = m_meshes->version();
         if (m_solids) m_solids->tidy();
+    } else if (m_solids && m_meshes != nullptr && m_meshes->made_version() > m_made_version + 64) {
+        m_solids->tidy(); // (a long drag's shapes)
+        m_made_version = m_meshes->made_version();
     }
     if (changed.all) {
         follow_all(scene);

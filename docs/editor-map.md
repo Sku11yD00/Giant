@@ -48,7 +48,7 @@ in a panel 300 points wide (`beside()`, `room_for_numbers()` in `ui/look.h`).
 
 Transform, Shape, Look, Light, Physics, Effect and Hair are built in. A card
 that says what the thing is has an `order` under 100 and comes right under
-Transform, seen without scrolling: building piece 50. The other added
+Transform, seen without scrolling: block 45, building piece 50. The other added
 cards follow the built-in ones by `order`: skin 100, eyes and hair cards 110, mouth and face shading 115, face and body
 shapes 120, animation 130, body 135, jiggle and growth 140, foliage 200,
 grime 300, breaking 500. A road's: road 700, its look 710, wear and

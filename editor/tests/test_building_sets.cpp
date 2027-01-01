@@ -1078,6 +1078,119 @@ GIANT_TEST("building draw cost: a 20,000-piece street shares its meshes and mate
     GIANT_CHECK(frame.materials.size() <= usize{8});
 }
 
+GIANT_TEST("building sets: a whole building is abandoned at once, no other, each piece still its own, and undone in one step") {
+    Fixture f;
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    const std::unique_ptr<rhi::Device> device = rhi::create_device(desc);
+    const std::unique_ptr<render::Renderer> renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr && f.run("make_grey_box_set").ok);
+    if (renderer == nullptr) return;
+    // Two houses of two storeys, a street of 4 m between them.
+    std::vector<world::EntityId> houses[2];
+    for (int h = 0; h < 2; ++h) {
+        const double x = h * 16.0;
+        const ai::CommandResult r = f.run("build_building", {{"set", "grey box"}, {"points", {at(x, 0, 0), at(x + 12, 0, 0), at(x + 12, 0, 8), at(x, 0, 8)}},
+                                                            {"storeys", 2}, {"roof", "flat"}});
+        GIANT_CHECK(r.ok);
+        for (const Json& id : r.value["ids"]) houses[h].push_back(id.get<world::EntityId>());
+    }
+    // (A barrel by the wall is no piece of it.)
+    world::Entity barrel;
+    barrel.transform.position = {6.0, 0.5, -0.6};
+    const world::EntityId beside = f.state.scene.add(barrel);
+    GIANT_CHECK(!f.run("set_building_abandoned", {{"id", 999999}, {"abandoned", 0.5}}).ok);
+    GIANT_CHECK(!f.run("set_building_abandoned", {{"id", houses[0][0]}, {"abandoned", 1.5}}).ok);
+    const usize steps = f.commands.undo_history().size();
+    ai::CommandResult r = f.run("set_building_abandoned", {{"id", houses[0].back()}, {"abandoned", 0.8}});
+    GIANT_CHECK(r.ok && r.value["building"] == houses[0].size() && r.value["changed"].size() == houses[0].size());
+    GIANT_CHECK(f.commands.undo_history().size() == steps + 1);
+    const auto left = [&](world::EntityId id) { return f.state.scene.find(id)->material.grime.abandoned; };
+    for (const world::EntityId id : houses[0]) GIANT_CHECK(left(id) == 0.8f);
+    for (const world::EntityId id : houses[1]) GIANT_CHECK(!left(id));
+    GIANT_CHECK(!left(beside));
+    // Drawn so: the one house's pieces, not the other's of the same kits; a piece put back clean stays clean.
+    GIANT_CHECK(f.run("set_entity", {{"id", houses[0][0]}, {"grime", {{"abandoned", 0}}}}).ok);
+    SceneFrame frame;
+    scene_frame(f.state.scene, *renderer, f.meshes, frame);
+    usize wrong = 0, empty = 0;
+    for (const render::Instance& i : frame.instances) {
+        if (i.mesh == render::k_no_mesh) continue;
+        const float drawn = frame.materials[i.material].grime_abandoned;
+        empty += drawn == 0.8f;
+        wrong += drawn != 0.0f && (drawn != 0.8f || i.position.x > 14.0);
+    }
+    GIANT_CHECK(wrong == 0 && empty >= houses[0].size() - 1);
+    GIANT_CHECK(f.run("undo").ok && f.run("undo").ok);
+    for (const world::EntityId id : houses[0]) GIANT_CHECK(!left(id));
+    // The same again changes nothing and is no step; a thing that is no piece is set alone.
+    r = f.run("set_building_abandoned", {{"id", houses[0][0]}, {"abandoned", nullptr}});
+    GIANT_CHECK(r.ok && r.value["changed"].empty() && f.commands.undo_history().size() == steps);
+    r = f.run("set_building_abandoned", {{"id", beside}, {"abandoned", 1}});
+    GIANT_CHECK(r.ok && r.value["building"] == 1 && left(beside) == 1.0f);
+    // Turned half way between the axes, a street of 4 m still parts two rows (their boxes along the axes overlap over it).
+    const double c = std::sqrt(0.5);
+    const auto turned = [&](double along, double across) { return at(200.0 + (along - across) * c, 0, (along + across) * c); };
+    usize built[2] = {};
+    world::EntityId one = 0;
+    for (int h = 0; h < 2; ++h) {
+        const double z = h * 12.0;
+        const ai::CommandResult house = f.run("build_building", {{"set", "grey box"}, {"points", {turned(0, z), turned(12, z), turned(12, z + 8), turned(0, z + 8)}}, {"roof", "flat"}});
+        GIANT_CHECK(house.ok);
+        built[h] = house.value["ids"].size();
+        if (h == 0 && built[h] > 0) one = house.value["ids"][0].get<world::EntityId>();
+    }
+    r = f.run("set_building_abandoned", {{"id", one}, {"abandoned", 1}});
+    GIANT_CHECK(r.ok && r.value["building"] == built[0] && built[1] > 0 && !r.value.contains("warning"));
+    // A piece whose mesh is not there yet has no box to touch with: told, not passed over in silence.
+    world::BuildingPiece late;
+    late.mesh = "not_here_yet.glb";
+    f.state.scene.building_sets[0].pieces.push_back(late);
+    world::Kit kit;
+    kit.name = f.state.scene.building_sets[0].name + ": wall not_here_yet";
+    kit.pieces.resize(1);
+    kit.pieces[0].shape = world::Shape::mesh;
+    kit.pieces[0].mesh = late.mesh;
+    f.state.scene.kits.push_back(kit);
+    world::Entity waits;
+    waits.name = "wall";
+    waits.shape = world::Shape::kit;
+    waits.kit = kit.name;
+    waits.transform.position = f.state.scene.find(one)->transform.position;
+    const world::EntityId unread = f.state.scene.add(waits);
+    r = f.run("set_building_abandoned", {{"id", one}, {"abandoned", 0.5}});
+    GIANT_CHECK(r.ok && r.value["building"] == built[0] && r.value.contains("warning") && !left(unread));
+}
+
+GIANT_TEST("building sets: things made into a kit, or breakable, hand how abandoned they were to their placement") {
+    Fixture f;
+    const auto wall = [&](double x, std::optional<float> left) {
+        world::Entity e;
+        e.transform.position = {x, 1.0, 0.0};
+        e.transform.scale = {2.0f, 2.0f, 0.2f};
+        e.material.grime.abandoned = left;
+        return f.state.scene.add(e);
+    };
+    const auto left = [&](world::EntityId id) { return f.state.scene.find(id)->material.grime.abandoned; };
+    // All alike: the placement's, which its card and a whole building's command then change.
+    ai::CommandResult r = f.run("create_kit", {{"name", "old"}, {"from_entities", {wall(0.0, 0.7f), wall(2.0, 0.7f)}}, {"replace_entities", true}});
+    GIANT_CHECK(r.ok);
+    const world::Entity& placed = f.state.scene.entities().back();
+    GIANT_CHECK(placed.kit == "old" && placed.material.grime.abandoned == 0.7f);
+    for (const world::KitPiece& p : f.state.scene.find_kit("old")->pieces) GIANT_CHECK(!p.material.grime.abandoned);
+    // Each its own: kept in the pieces.
+    r = f.run("create_kit", {{"name", "mixed"}, {"from_entities", {wall(10.0, 0.7f), wall(12.0, std::nullopt)}}, {"replace_entities", true}});
+    GIANT_CHECK(r.ok && !f.state.scene.entities().back().material.grime.abandoned);
+    GIANT_CHECK(f.state.scene.find_kit("mixed")->pieces[0].material.grime.abandoned == 0.7f);
+    // Made breakable: one kit for walls that differ in this alone, each as it was.
+    const world::EntityId clean = wall(20.0, std::nullopt), empty = wall(30.0, 0.7f);
+    const usize kits = f.state.scene.kits.size();
+    r = f.run("make_breakable", {{"ids", {clean, empty}}});
+    GIANT_CHECK(r.ok && f.state.scene.kits.size() == kits + 1);
+    GIANT_CHECK(f.state.scene.find(clean)->shape == world::Shape::kit && f.state.scene.find(clean)->kit == f.state.scene.find(empty)->kit);
+    GIANT_CHECK(!left(clean) && left(empty) == 0.7f);
+}
+
 GIANT_TEST("wedges: a box with a sloping top by its name alone, as wide, high and deep as it says") {
     Fixture f;
     const MeshLibrary::Wedge wedge{1.0f, 0.0f, 1.5f, 0.2f};
