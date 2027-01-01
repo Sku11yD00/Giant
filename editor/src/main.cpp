@@ -2664,6 +2664,7 @@ int run(const Options& options) {
         fire.update(state, game_delta, weather.wind().velocity, weather.shown() ? editor::WeatherEffects::rain(*weather.shown()) : 0.0f);
         smoke.update(state, game_delta, weather.wind().velocity); // (before what broke is taken)
         break_effects.update(state, game_delta); // dust, chips and sound out of the seams that opened
+        editor::event_splashes(effects, state.camera.position); // what went into water (first: a fall goes on, a splash is once)
         // Waterfalls' mist and spray (their own share of the births).
         water_falls.update(effects, water_meshes.met(), water_meshes.version(), state.camera.position, game_delta,
                            {river_below.running() ? std::string_view(river_below.river()) : std::string_view(),

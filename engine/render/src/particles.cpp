@@ -574,7 +574,8 @@ const ParticleRing::Frame& ParticleRing::update(std::span<const ParticleBurst> b
                 ParticleMotion m = motion(p);
                 m.x0 = {};
                 const float stop = particle_ground_stop(m, static_cast<float>(std::max(b.ground - at.y, -1.0e30)), life);
-                if (stop <= life) p.stop = stop;
+                // (One that dies where it meets something is gone there too: under 0, never -0.)
+                if (stop <= life) p.stop = s.collide == ParticleCollide::die ? -std::max(stop, 1e-6f) : stop;
             }
             expiry = std::max(expiry, m_now_us + static_cast<u64>(std::ceil(static_cast<double>(life) * 1e6)));
             m_born.push_back(p);

@@ -9700,7 +9700,7 @@ cone round a direction, at a speed, stopping on the ground or not. A spawned
 effect runs its rates for its `duration` after its bursts; an entity's
 `EntityEffect` (on, effect name, rate scale) runs it while on, turned with
 the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, bubbles, drips, surf_spray, mist, splash,
-embers, debris_chips, splinters, brick_chips, plaster_chips, glass_shards, break_dust, brick_dust,
+splash_crown, splash_drops, embers, debris_chips, splinters, brick_chips, plaster_chips, glass_shards, break_dust, brick_dust,
 plaster_dust, explosion, blast_smoke, leaves, rain_splash, grit: a look and an effect of each name, made once per
 process) is always there; the scene's own of a name stands in for the
 built-in one (`find_particle_look`, `find_effect`), so a world can retune
@@ -9745,8 +9745,10 @@ turned to the surface (sparks off metal; chips and dust off concrete, brick
 and the rest; chips off glass; splinters off wood; a few leaves off
 foliage; dust and chips off dirt; nothing off flesh), more for a round
 leaving more energy (a rifle round's 3 kJ as built, 0.3 to 2 times); what
-goes into water throws spray by its size and speed (a person jumping in as
-built, up to four times); every new dust puff (`sim::Dust` keeps up to 256
+goes into water throws up a crown of torn water and streaks of drops round
+its rim (`splash_bursts`: the looks `splash_crown` and `splash_drops`, as
+bursts of the waterfalls' share of the births, the nearest first, not as
+spawned effects), as high and wide as its size and speed make it; every new dust puff (`sim::Dust` keeps up to 256
 as `DustEvent`s between takings, with what threw it up, rubble, ground or a
 tree, and where from: the ground under the puff; emits swelling a young
 puff, as a trunk bouncing, are none) throws leaves off

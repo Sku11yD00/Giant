@@ -361,6 +361,15 @@ GIANT_TEST("particles: stick rests where it hits, die is gone there, none goes t
     ring.update({&b, 1}, styles, 0.0, {0.0, 101.0, 5.0}, {}, &room);
     GIANT_CHECK(ring.born_records().size() == 10 && ring.frame().hits == 10);
     for (const gpu::Particle& p : ring.born_records()) GIANT_CHECK(p.stop < 0.0f && -p.stop < 1.0f);
+    // On its burst's flat ground too (water has no surface to cast against), born under it at once.
+    for (const double y : {101.0, 99.0}) {
+        b.ground = 100.5;
+        b.position.y = y;
+        ring.update({&b, 1}, styles, 0.0, {0.0, 101.0, 5.0}, {}, nullptr);
+        for (const gpu::Particle& p : ring.born_records()) GIANT_CHECK(p.stop < 0.0f && -p.stop < (y < 100.0 ? 1e-5f : 1.0f));
+    }
+    b.ground = -1.0e30;
+    b.position.y = 101.0;
     b.style = 2;
     ring.update({&b, 1}, styles, 0.0, {0.0, 101.0, 5.0}, {}, &room);
     GIANT_CHECK(ring.born_records().size() == 10 && ring.frame().traced == 0 && ring.frame().casts == 0);
