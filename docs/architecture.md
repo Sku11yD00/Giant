@@ -723,7 +723,7 @@ an offline cooker can use it without a device.
   cutoff up to 512, exact at 0.5 and close near it above, where the
   measured mip's alpha was scaled to keep 0.5's coverage) and, once the
   texture is drawn, reads both at the material's cutoff (until then:
-  white, solid). `voxel::BrickBuilder` thins cut-outs: each cut-out
+  nothing of it, coverage 0). `voxel::BrickBuilder` thins cut-outs: each cut-out
   triangle adds its coverage times its area inside the brick (clipped to
   it, shared among the voxels it touches there, at most a diagonal slice
   of one) over the voxel's face, and a voxel only cut-outs touch fills
@@ -850,7 +850,12 @@ an offline cooker can use it without a device.
   rebuilding cells, and tells the library which textures drawn materials
   use; one unused for 600 updates (about 10 s) leaves the GPU and comes
   back from the cache when used again. Until ready a material draws its
-  plain values. Closing drops cooks not yet begun. MCP: `maps` on entities
+  plain values, a cut-out (hair, leaves) nothing: a clear texel stands in
+  (`clear_until_ready`), and one whose image fails is drawn whole. A
+  cut-out's colour image is asked for while its plants are still seen from
+  afar (`ScatterShapeMaker`), and its small levels stay on the GPU when
+  unused (`keep`), so a camera flying into a wood does not meet bare trees.
+  Closing drops cooks not yet begun. MCP: `maps` on entities
   and scatter items, `get_textures`, `reload_textures`.
 - **glTF materials (photoreal part 3a-3c-2).** The importer reads the
   materials the shown meshes use (`ImportResult::materials`, most triangles
@@ -6780,9 +6785,8 @@ its place takes it off again, `leave_file_surface`). The solid parts of
 such a file keep their file's surface (`Part::own_surface`), or a bush's
 stem would be cut out with its leaves. Cut-out materials with no map, a
 skinned file's own look (a body) and hair alone in its file still draw
-solid, with a warning. Known
-gaps, the cut-out path's own: a cut-out draws solid until its base
-colour map has come, and a cut-out material coming into use or leaving
+solid, with a warning. A known
+gap, the cut-out path's own: a cut-out material coming into use or leaving
 it draws the sun's shadow pages again (within their budget). The hair is a part of the skinned mesh, so it follows
 the head's joints as the rest of the character does; it is not simulated.
 
@@ -17192,7 +17196,7 @@ window is such a one, as Windows may give it less time than one in front). Where
   frame if larger than the device's 8 MiB per-frame staging. Cooks are
   capped at 4096 a side for cook memory. Textures are
   asked for when a cell is built, so a cell streamed in draws plain values
-  until its textures are ready.
+  (its cut-outs nothing) until its textures are ready.
   World streaming (N3 part 3): unloading cells is one `Scene::remove_many`,
   a pass over the scene's entities (a few milliseconds at tens of
   thousands of entities, once every `unload_every` frames that unloads
