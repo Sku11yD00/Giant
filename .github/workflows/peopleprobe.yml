@@ -1,0 +1,63 @@
+name: people-probe
+on:
+  push:
+    branches: ['claude/people-probe-*']
+jobs:
+  tests:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install the D3D12 validation layer (Graphics Tools)
+        shell: pwsh
+        run: Add-WindowsCapability -Online -Name "Tools.Graphics.DirectX~~~~0.0.1.0"
+      - uses: actions/cache/restore@v4
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
+          restore-keys: downloads-${{ runner.os }}-
+      - run: cmake --preset msvc -DGIANT_OPTIMIZE_DEBUG=ON -DGIANT_REQUIRE_VALIDATION=ON
+      - shell: bash
+        run: |
+          d=$(ls -d build/*/ | head -1)
+          if ! ninja -C $d giant_render_tests > out.txt 2>&1; then grep -E "error|FAILED" out.txt | head -20; exit 1; fi
+          exe=$(find $d -name giant_render_tests.exe | head -1); bad=0
+          for t in "d3d12 an eye" "d3d12 skin" "skin: d3d12" "d3d12 hair cards" "hairstyle's layers" "d3d12 glass"; do
+            code=0; "$exe" "$t" > run.txt 2>&1 || code=$?; echo "RESULT $t exit $code"
+            tail -70 run.txt; [ $code = 0 ] || bad=1
+          done
+          exit $bad
+  package:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/cache/restore@v4
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
+          restore-keys: downloads-${{ runner.os }}-
+      - run: cmake --preset msvc-release -DGIANT_REQUIRE_DOTNET=ON
+      - run: cmake --build --preset msvc-release
+      - shell: bash
+        run: |
+          out=giant-people; mkdir -p $out; b=build/msvc-release/editor
+          cp -r $b/D3D12 $out/; cp $b/d3d10warp.dll $out/; cp -r build/msvc-release/managed $out/; rm -rf $out/managed/tests
+          cp tools/*.py $out/
+          cp $b/giant_editor.exe $out/giant_editor_people.exe
+          # The same without this piece: the head it is built on.
+          git fetch --depth=1 origin ad668a74d09dd9cbe03f80aeb13038a8e418deda
+          git checkout -q FETCH_HEAD -- engine editor
+          cmake --build --preset msvc-release --target giant_editor
+          cp $b/giant_editor.exe $out/giant_editor_before.exe
+          sha256sum $out/*.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: giant-people
+          path: giant-people
