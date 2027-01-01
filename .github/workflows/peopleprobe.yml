@@ -1,0 +1,36 @@
+name: people-probe
+on:
+  push:
+    branches: ['claude/people-probe-*']
+jobs:
+  package:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/cache/restore@v4
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
+          restore-keys: downloads-${{ runner.os }}-
+      - run: cmake --preset msvc-release -DGIANT_REQUIRE_DOTNET=ON
+      - run: cmake --build --preset msvc-release
+      - shell: bash
+        run: |
+          out=giant-people-joined; mkdir -p $out; b=build/msvc-release/editor
+          cp -r $b/D3D12 $out/; cp $b/d3d10warp.dll $out/; cp -r build/msvc-release/managed $out/; rm -rf $out/managed/tests
+          cp tools/*.py $out/
+          cp $b/giant_editor.exe $out/giant_editor_people.exe
+          # The same without this piece: the head it is built on.
+          git fetch --depth=1 origin ad2ebb22b7ed6910108bcedf47229fda98942a8b
+          git checkout -q FETCH_HEAD -- engine editor
+          cmake --build --preset msvc-release --target giant_editor
+          cp $b/giant_editor.exe $out/giant_editor_before.exe
+          sha256sum $out/*.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: giant-people-joined
+          path: giant-people-joined
