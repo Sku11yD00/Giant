@@ -4846,6 +4846,38 @@ GIANT_TEST("render: d3d12 a block mirrored in a rough floor is a soft glow, not 
         }
         GIANT_CHECK(differ > 0);
     }
+    // Where a reflection is faint it isn't traced (RenderSettings::faint_reflections): a pale matt floor
+    // looks as it did with it, and a smooth or a metal one is traced as ever.
+    struct Floor {
+        const char* name;
+        float roughness, metallic;
+        float down; // the camera's look, radians under the horizon
+        bool faint;
+    };
+    for (const Floor& floor : {Floor{"matt, from above", 0.5f, 0.0f, 1.1f, true}, Floor{"matt, along it", 0.5f, 0.0f, 0.26f, true},
+                               Floor{"smooth", 0.25f, 0.0f, 1.1f, false}, Floor{"metal", 0.5f, 1.0f, 1.1f, false}}) {
+        materials[0].base_color = {0.5f, 0.5f, 0.5f};
+        materials[0].roughness = floor.roughness;
+        materials[0].metallic = floor.metallic;
+        frame.view.position = origin + DVec3{0.0, 1.5, -2.5};
+        frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -floor.down);
+        frame.settings.faint_reflections = true;
+        const auto traced = draw(true);
+        frame.settings.faint_reflections = false;
+        const auto left = draw(true);
+        GIANT_CHECK(traced.size() == size && left.size() == size);
+        int most = 0;
+        long long sum = 0;
+        for (usize i = 0; i < std::min(traced.size(), left.size()); ++i) {
+            const int by = std::abs(int{traced[i]} - int{left[i]});
+            most = std::max(most, by);
+            sum += by;
+        }
+        std::printf("faint reflections, a floor %s: left out, %d levels off at most, %.3f on average\n", floor.name, most,
+                    static_cast<double>(sum) / static_cast<double>(size));
+        GIANT_CHECK(floor.faint ? most > 0 && most <= 5 : most == 0);
+    }
+    frame.settings.faint_reflections = false;
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);

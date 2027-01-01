@@ -1475,6 +1475,20 @@ float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough
     return color + emissive;
 }
 
+// How much the voxel cone's reflection shows on a surface, 0 to 1 (k_faint_share): by what it
+// mirrors of the light it gives back in all, whole where it is smooth enough to show an image.
+float cone_shows(Extras e, float n_dot_v, float3 base, float rough, float metal, float f0, float f90) {
+    const float smooth_enough = saturate((k_faint_smooth - rough) / k_faint_fade);
+    if (smooth_enough >= 1.0) {
+        return 1.0;
+    }
+    const float metallic = saturate(metal);
+    const float2 ab = dfg_lookup(e, max(n_dot_v, 1e-4), clamp(rough, 0.045, 1.0));
+    const float mirrored = lerp(f0, luminance(base), metallic) * ab.x + lerp(f90, 1.0, metallic) * ab.y;
+    const float share = mirrored / max(mirrored + luminance(base) * (1.0 - metallic), 1e-4);
+    return max(smooth_enough, smoothstep(k_faint_share.x, k_faint_share.y, share));
+}
+
 // The lamps' light on a surface (lights.slang): the lights listed in the
 // pixel's cluster, each lit like the sun (GGX specular, Lambert diffuse,
 // the same energy compensation), with highlights widened by the source's
@@ -1718,6 +1732,13 @@ static const uint k_view_far_woods = 6; // (lit, the far field tinted by what it
 // colours, dimmed by global illumination, stay); the screen's, sharp as a
 // mirror, fade out sooner.
 static const float k_voxel_reflection_rough = 0.6;
+// The cone is not traced where what it gives is hardly seen: a surface neither smooth (k_faint_smooth,
+// whole again k_faint_fade under it) nor metal, looked at face on, mirrors a few hundredths of the
+// light it gives back. None under the first share of it, all of it from the second. (Skin filling the
+// view paid 4.5 ms at 4K for it on the owner's PC, 2027-01-01, over half of all its shading.)
+static const float2 k_faint_share = float2(0.08, 0.14);
+static const float k_faint_smooth = 0.45;
+static const float k_faint_fade = 0.1;
 static const float k_screen_reflection_rough = 0.4; // mirror sharp only: none past it
 // Blurred by roughness (reflect_on bit 2): whole to 0.3, none from 0.4. (One ray stands for
 // the whole cone, so past that, where the cone is tens of pixels wide, a ray that meets
@@ -3737,6 +3758,11 @@ Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, flo
         // strands; the hemisphere's light does for them.)
         cone_weight = lobes.hair ? 0.0 : saturate((k_voxel_reflection_rough - dry_rough) / k_reflection_fade);
         if (g_glass_pass) cone_weight *= saturate(1.0 - g_glass_matte * k_glass_matte_fade);
+        if (cone_weight > 0.0 && !g_glass_pass && (extras.reflect_on & 32u) == 0u) {
+            const float skin_f0 = k_skin_f0 * lerp(skin_shine, 1.0, saturate(film));
+            cone_weight *= cone_shows(extras, saturate(dot(n, safe_normalize(-from_eye, n))), base, min(rough, dry_rough), metal,
+                                      lobes.on ? skin_f0 : lobes.f0, lobes.on ? lerp(k_skin_f90, 1.0, saturate(film)) : lobes.f90);
+        }
         if (cone_weight > 0.0) {
             const float roughness = clamp(dry_rough, 0.045, 1.0);
             const float3 r = reflect(-safe_normalize(-from_eye, n), n);

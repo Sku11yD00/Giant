@@ -795,6 +795,9 @@ LOD error in pixels, debug view (`lit`, `clusters`, `lod_levels`, `triangles`, `
 - `gi_smooth_cones` (default true: a voxel's light is gathered from coarser voxels eight at a time,
   weighted by distance, so bounce light changes smoothly from voxel to voxel; false:
   the nearest alone, cheaper, with voxel-sized squares of light on shaded ground)
+- `faint_reflections` (default false: surfaces neither smooth nor metal seen face on, skin, cloth, plain paint,
+  mirror a few hundredths of the light and that blurred, so the sky's colours dimmed by the bounce light
+  stand in for the voxel world there; true: traced too, as everything smoother than 0.6 rough is)
 - `smooth_reflections` (default true: voxel reflections take the eight voxels round each sample,
   weighted by distance, so a wall mirrored in a rough road is a soft glow,
   and a rough surface's cone ends where it is tens of metres wide, 48 m at roughness 0.5; false:
