@@ -68,8 +68,12 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
     keys();
     draw_links();
     const bool building = m_state.tool.kind == ViewportTool::Kind::build;
+    // (A popup or a field open the last frame takes Esc: by the time it reads as pressed it is closed.)
+    m_escape_taken = std::exchange(m_popup_before, any_popup() || ImGui::IsAnyItemActive());
+    draw_waiting();
     if (!building) {
         m_build_points.clear();
+        m_build_refused.clear();
         draw_handles();
         const ImVec2 at = ImGui::GetIO().MousePos;
         m_placed.draw_viewport(ImVec2(view_min_x, view_min_y), ImVec2(view_max_x, view_max_y),
@@ -237,7 +241,12 @@ void ViewportTools::draw_build(bool in_view) {
     if (m_state.mouse_tool_active()) return;
     // Keys only with the pointer over the viewport and nothing typed or open (Esc closing a popup is not Esc here).
     const bool keys = in_view && !io.WantTextInput && !ImGui::IsAnyItemActive();
-    if (keys && ImGui::IsKeyPressed(ImGuiKey_Escape)) m_build_points.clear();
+    if (keys && !m_escape_taken && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        // (With no points down: the last that waits for its files is not built.)
+        if (m_build_points.empty()) (void)drop_waiting_build(m_state);
+        m_build_points.clear();
+        m_build_refused.clear();
+    }
     if (keys && ImGui::IsKeyPressed(ImGuiKey_Backspace) && !m_build_points.empty()) m_build_points.pop_back();
     const double step = static_cast<double>(set->width);
     const float width = io.DisplaySize.x;
@@ -344,13 +353,15 @@ void ViewportTools::draw_build(bool in_view) {
                       full ? " (1,024 points: Enter builds)"
                       : closing ? (building_mode ? " (click: build it)" : " (click: close the walls)")
                       : m_build_points.empty() ? " (Shift: 45 degree steps, Ctrl: off the grid)" : " (Enter builds)");
-        if (!m_build_plan.problem.empty()) say(set->name + ": " + m_build_plan.problem, warn);
+        if (!m_build_refused.empty()) say(m_build_refused, warn);
+        else if (!m_build_plan.problem.empty()) say(set->name + ": " + m_build_plan.problem, warn);
         else say(text, m_build_plan.cut > 0 || full ? warn : line);
     }
 
     // A click (not a drag) adds a point; the first point clicked again closes the walls or builds the room;
     // Enter or a double click builds. (ImGui says a double click on the press only.)
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        m_build_refused.clear();
         m_pressed_in_view = in_view;
         m_press_x = mouse.x;
         m_press_y = mouse.y;
@@ -389,10 +400,46 @@ void ViewportTools::draw_build(bool in_view) {
         args["door"] = tool.build_door;
         args["stairs"] = tool.build_stairs;
     }
-    const ai::CommandResult result = m_commands.execute(command, args, {});
-    // (Refused: the points stay, to fix and try again.)
-    if (!result.ok) log_warning("editor", std::string(command) + ": " + result.error);
-    else m_build_points.clear();
+    // (Its files not read yet: it stands once they are. Refused, now or then: the points are there to fix and
+    // try again, unless others are down by then.)
+    std::vector<DVec3> drawn = std::exchange(m_build_points, {});
+    (void)build_when_ready(m_commands, m_state, command, std::move(args), [this, drawn = std::move(drawn), command, building_mode](const ai::CommandResult& result) {
+        if (result.ok || m_state.building_loads == nullptr || m_state.building_loads->dropping) return;
+        log_warning("editor", std::string(command) + ": " + result.error);
+        if (m_state.tool.kind != ViewportTool::Kind::build || (m_state.tool.build_mode == ViewportTool::BuildMode::building) != building_mode) return;
+        m_build_refused = result.error;
+        if (m_build_points.empty()) m_build_points = drawn;
+    });
+}
+
+// What was built before its set's files were read: its outline until it stands.
+void ViewportTools::draw_waiting() {
+    if (m_state.building_loads == nullptr || m_state.building_loads->asks.empty()) return;
+    const ImGuiIO& io = ImGui::GetIO();
+    // (With the Build tool in hand Esc takes its points first: draw_build.)
+    if (m_state.tool.kind != ViewportTool::Kind::build && !m_escape_taken && !io.WantTextInput && over_viewport() && !m_state.mouse_tool_active() && ImGui::IsKeyPressed(ImGuiKey_Escape)) (void)drop_waiting_build(m_state);
+    ImDrawList* const draw = ImGui::GetBackgroundDrawList();
+    const float ui = ImGui::GetFontSize() / 13.0f;
+    const float width = io.DisplaySize.x;
+    const float height = io.DisplaySize.y;
+    const EditorCamera& camera = m_state.camera;
+    const ImU32 later = IM_COL32(110, 170, 240, 200);
+    for (const BuildingLoads::Ask& ask : m_state.building_loads->asks) {
+        if (!ask.args.contains("points")) continue;
+        const ai::Json& points = ask.args["points"];
+        const usize sides = points.size() - (ask.command == "build_walls" && !ask.args.value("closed", false) ? 1 : 0);
+        std::optional<ImVec2> first;
+        for (usize i = 0; i < sides; ++i) {
+            const auto corner = [&](usize k) {
+                const ai::Json& p = points[k % points.size()];
+                return project_to_window(camera, DVec3{p[0].get<double>(), p[1].get<double>(), p[2].get<double>()}, width, height);
+            };
+            const auto a = corner(i), b = corner(i + 1);
+            if (a && !first) first = ImVec2(a->x, a->y);
+            if (a && b) draw->AddLine(ImVec2(a->x, a->y), ImVec2(b->x, b->y), later, 2.0f * ui);
+        }
+        if (first) draw->AddText(ImVec2(first->x + 6.0f * ui, first->y), later, "Loading its pieces (Esc: don't build it)");
+    }
 }
 
 void ViewportTools::keys() {
@@ -414,7 +461,10 @@ void ViewportTools::keys() {
     } else if (viewport_key(ImGuiKey_V)) {
         // A building set's piece: the set's next piece of its role in its place (the command says why not).
         const world::Entity* e = movable_selection(m_state);
-        if (e != nullptr && e->shape == world::Shape::kit && !m_state.scene.building_sets.empty()) run("swap_building_pieces", {{"ids", {e->id}}});
+        if (e != nullptr && e->shape == world::Shape::kit && !m_state.scene.building_sets.empty()) {
+            const ai::CommandResult result = build_when_ready(m_commands, m_state, "swap_building_pieces", {{"ids", {e->id}}});
+            if (!result.ok) log_warning("editor", "swap_building_pieces: " + result.error);
+        }
     }
 }
 

@@ -487,7 +487,8 @@ an offline cooker can use it without a device.
   where the depth there is nearer than the ray by more than a bias
   (growing with distance) and by less than a thickness (0.1 m plus 1% of
   the distance, so things far in front do not shade what is behind
-  them). The shadow fades over the march's last quarter and by the
+  them, and no more than the thing is wide on screen, `drawn_narrow`:
+  a thin post's foot had a dark block beside it). The shadow fades over the march's last quarter and by the
   screen's edges; off screen and sky samples do not shade. The result
   (r32_float, the sun let through) is read by shading where the sun
   still lights the pixel after its shadow pages and cloud shadow. Kept
@@ -1107,10 +1108,10 @@ an offline cooker can use it without a device.
   inside. Each lamp shadow face drawn is measured on the GPU (one group
   a face): the box of all points its taps could call lit (each texel's
   ray out to what it holds there, `* 1.0005`, or the range where it holds
-  nothing, over the texel and a half each way within which `light_shadow`
+  nothing, over the two texels each way within which `light_shadow`
   lets it light a point), read back through a ring like L6's. Once all of a
   lamp's faces are read, drawn from where it is now, it has a lit box
-  (the faces' boxes, each a texel and a half wider at its far end, 5 cm
+  (the faces' boxes, each a texel and a half wider at its far end, 1 cm
   more, and round the lamp to its shadow's near distance; within its
   sphere): no point outside it is lit. Binning then places it by that
   box, tests it for view and hides it by it (`light_hidden_box`, the box
@@ -1258,7 +1259,7 @@ an offline cooker can use it without a device.
   under the sun's soft edges): with four taps alone, shadows on a wall with its lamp right by it had
   saw teeth a hand high. Each tap is held against the surface's own depth
   at its texel where that is nearer the lamp (`LightTexel::slope`), and a point is lit
-  only where a texel within one and a half is as far as the point itself
+  only where a texel within two is as far as the point itself
   (a floor carried on under a wall would let the light through). Known
   limit: within half a texel of a wall's foot the floor may be a fifth
   darker. 4 loads of four texels a lamp, 40 at an
@@ -1653,7 +1654,8 @@ triangles but draws ~245,000; a conifer ~500,000.
   choppable tree's cut meshes (two whole trees and some hundreds of small
   pieces) are prepared on four threads beside the tree itself, so a first
   import takes about one trunk's time, not three. `load_later` does the
-  first half in the background, one file at a time on threads below the
+  first half in the background, up to three light files at once (a tree, or
+  a file over 32 MB, alone) on threads below the
   frame's; `poll` uploads up to 40 meshes or 2 ms a frame, never in play,
   then puts all of them into the library in one frame (the scene is made
   anew once); a slow import's log line says its seconds step by
@@ -14930,6 +14932,25 @@ one-off), kept in 8 m cells so each frame tries only those near it
 found again only when it or the scene changes.
 
 
+**Building sets in the background** (`BuildingLoads`, `build_when_ready`, `building_frame` in
+editor/src/building_commands.h). Three things used to hold the frame when a set was first built with:
+each file's import, its cut to break (`MeshLibrary::cut_later`: the file cut and every piece's mesh made
+on a thread) and its stretched copies. The building commands take `background`: they ask for all they
+need, and while any of it is on its way they answer `{loading: true, meshes}` and change nothing; asked
+again when it is there they do it as ever, so what stands is the same either way. (`set_building_set`
+does not: a new module makes a set's gable anew on the spot, from files that are as a rule in memory.)
+The editor's own asks (the Build tool, V, the Building panel, the piece's card, the Assets panel's
+folder menu) go through `build_when_ready`: in the order asked, one after another, each its own undo
+step. An outline stands in for a house on its way; undo or Esc drops the last one asked for, another
+scene drops all, and one refused after all gets its points back with why. In play nothing is read, so
+what waits goes on waiting until it stops.
+
+With the Build tool in hand its set is read `ahead`: every file that may be laid, then the first 64
+cut, each role's first file before any second. What is read ahead comes after all that somebody waits
+for, goes into the library every two seconds at most (each time the scene's draw lists are made anew),
+and what has not started is let go when the tool is put away or another set taken. A file exported again
+after it was loaded is loaded again before it is cut from.
+
 **Building sets** (`world/building_set.h`, `editor/src/building_commands.cpp`).
 A set names a modular kit's pieces by role (wall, window, door, corner,
 inner_corner, half_wall, floor, ceiling, roof, roof_edge, roof_ridge,
@@ -15156,9 +15177,8 @@ as 37,328 whole-box instances with 3 materials (0.9 ms a frame after the
 first), and undoes in 0.8 s.
 
 *Frame budget.* `make_building_set` (measuring the walls) and the first
-placement of each mesh file import the file on the main thread, as placing
-a model does (a known gap: big art pieces stall the editor for their import
-once; a background import, as `create_kit`'s `background`, is to follow).
+placement of each mesh file import the file: in the background with
+`background`, as the editor itself asks (above), else on the main thread.
 Placing 20,000 grey-box pieces in one command takes ~3 s under the debug
 and sanitizer build, most of it checking the command's arguments.
 
@@ -16168,8 +16188,8 @@ the view, so every mesh casts at the detail its shadow texels need.
   particles, for the other surfaces of a multisampled edge pixel (its own
   surface alone takes the soft edge; they hold a share of the pixel each),
   or with softness 0. Where a texel of the
-  point's own level covers more than two pixels (all of it from three
-  and a half) a sharp edge is read once more (`shadow_edge`, with softness 0
+  point's own level covers more than `shadow_edge_pixels` (2.5; all of
+  it from one more; Medium 3.5, Low 5: close up alone) a sharp edge is read once more (`shadow_edge`, with softness 0
   too): the 3 x 3 filter is narrower than the steps a slanting edge is
   drawn in, and showed them as saw teeth (the owner's PC, 2026-12-31, a
   cube under a slab). `shadow_edge_lit` (common.slang) reads 12 x 12

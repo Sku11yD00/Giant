@@ -458,7 +458,7 @@ void LocalShadows::read_bounds(u64 frame, std::span<const Face> faces, std::span
         const float along = std::max(lo.x * f.forward.x, hi.x * f.forward.x) + std::max(lo.y * f.forward.y, hi.y * f.forward.y) +
                             std::max(lo.z * f.forward.z, hi.z * f.forward.z);
         const float margin =
-            1.6f * 2.0f * f.tan_half * std::max(along, 0.0f) / static_cast<float>(k_local_shadow_small) + 0.05f;
+            1.6f * 2.0f * f.tan_half * std::max(along, 0.0f) / static_cast<float>(k_local_shadow_small) + 0.01f;
         b.lo[f.face] = lo - Vec3{margin, margin, margin};
         b.hi[f.face] = hi + Vec3{margin, margin, margin};
         b.drawn[f.face] = frame;
