@@ -493,6 +493,46 @@ GIANT_TEST("follow: ground that drops away is known from a kerb or a wall; place
     }
 }
 
+GIANT_TEST("follow: shoved back out of the door with others on its end behind the wall, it goes in by its line, not to a place beside them on its own side") {
+    // A wall along x with a door at x 23 to 25; its end right behind the wall, others standing round it.
+    world::Terrain t;
+    for (int cz = -1; cz <= 1; ++cz) {
+        for (int cx = -1; cx <= 1; ++cx) t.set({cx, cz}, world::Terrain::Heights(usize{t.samples()} * t.samples(), 0.0f));
+    }
+    const auto wall = [](double x0, double x1) {
+        Obstacle o;
+        o.center = {(x0 + x1) * 0.5, 1.5, 20.25};
+        o.half = {static_cast<float>((x1 - x0) * 0.5), 1.5f, 0.1f};
+        return o;
+    };
+    const Obstacle walls[] = {wall(0.0, 23.0), wall(25.0, 40.0)};
+    NavMap map;
+    map.set_tile(build_tile({0, 0}, t, walls, map.settings()));
+    const MapGround ground(map);
+    FollowSettings s;
+    for (const int crowd : {1, 3, 7}) {
+        std::vector<Neighbour> standing;
+        const DVec3 end{21.25, 0.0, 21.0};
+        for (int k = 0; k < crowd; ++k) standing.push_back({{end.x + 0.65 * (k % 3), 0.0, end.z + 0.65 * (k / 3)}, {}, 0.3f});
+        for (const double x : {22.5, 22.9, 23.3, 23.7}) {
+            PathFollower f;
+            f.set_path({{24.25, 0.0, 21.0}, end});
+            DVec3 at{x, 0.0, 19.4};
+            Steering st;
+            for (int k = 0; k < 60 * 30 && !st.arrived; ++k) {
+                if (k % 240 == 239 && st.rounding) f.turn_round(); // (as who walks it does, that side leading nowhere)
+                st = f.steer(at, standing, s, &ground);
+                // (Along the wall where it meets it.)
+                for (const DVec3 by : {DVec3{static_cast<double>(st.velocity.x) / 60.0, 0.0, 0.0}, DVec3{0.0, 0.0, static_cast<double>(st.velocity.z) / 60.0}}) {
+                    if (!walled(map, at, at + by)) at = at + by;
+                }
+            }
+            if (!(st.arrived && at.z > 20.4)) std::printf("    %d standing there, from x %.2f: %s at %.2f %.2f\n", crowd, x, st.arrived ? "arrived" : "still going", at.x, at.z);
+            GIANT_CHECK(st.arrived && at.z > 20.4 && std::hypot(at.x - end.x, at.z - end.z) < 2.5);
+        }
+    }
+}
+
 GIANT_TEST("follow: the corner in a doorway is not cut into its jamb") {
     // A wall along x with a door one sample wide at x 20 to 20.5, and the way on inside turning hard aside.
     world::Terrain t;
@@ -513,7 +553,8 @@ GIANT_TEST("follow: the corner in a doorway is not cut into its jamb") {
     PathFollower caught; // (beside its first corner, sent up to that)
     caught.set_path({{5.0, 0.0, 5.0}, {5.0, 0.0, 9.0}}, true);
     GIANT_CHECK(caught.corner() == 0 && caught.steer({4.7, 0.0, 5.0}, {}, {}).velocity.x > 1.0f);
-    GIANT_CHECK(caught.steer({4.9, 0.0, 5.0}, {}, {}).velocity.z > 1.0f && caught.corner() == 1);
+    GIANT_CHECK(caught.steer({4.9, 0.0, 5.0}, {}, {}).velocity.x > 1.0f && caught.corner() == 0); // (caught yet, perhaps)
+    GIANT_CHECK(caught.steer({4.97, 0.0, 5.0}, {}, {}).velocity.z > 1.0f && caught.corner() == 1);
     const MapGround ground(map);
     for (const double aside : {-6.0, -2.0, 2.0, 6.0}) {
         for (const float corner : {0.6f, 1.2f}) {

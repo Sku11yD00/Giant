@@ -1020,6 +1020,15 @@ GIANT_TEST("weather effects: a storm blows leaves and grit past the camera; grit
         grit += wx.stats().grit;
     }
     GIANT_CHECK(leaves >= 38 && grit == 0);
+    // In winter the trees are bare: a tenth of the leaves.
+    wx.set_fallen(1.0f);
+    leaves = 0;
+    for (int i = 0; i < 60; ++i) {
+        frame(wind_of(25.0f, 0.0f), {1.0f, 0.0f}, 1.0 / 60.0);
+        leaves += wx.stats().leaves;
+    }
+    GIANT_CHECK(leaves >= 3 && leaves <= 5);
+    wx.set_fallen(0.0f);
     // In a sandstorm the picture draws what blows: no grit from a quarter dust up, half of it at an eighth.
     for (const auto& [dust, low, high] : {std::tuple{0.8f, 0u, 0u}, std::tuple{0.25f, 0u, 0u}, std::tuple{0.125f, 58u, 61u}}) {
         world::Weather w = rain_of(0.0f);

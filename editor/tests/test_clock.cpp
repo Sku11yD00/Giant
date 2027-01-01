@@ -57,6 +57,7 @@ GIANT_TEST("clock commands: set, get, refused out of range, undoable, saved with
     GIANT_CHECK(!f.run("set_time", {{"seasons", 1.5}}).ok && !f.run("set_time", {{"season_day", 366}}).ok);
     GIANT_CHECK(f.run("set_time", {{"seasons", 0.5}, {"season_day", 345}}).ok);
     GIANT_CHECK(f.run("get_time").value["season"]["withered"] == 0.5f);
+    GIANT_CHECK(f.run("get_time").value["season"]["fallen"] == 0.5f);
     {
         world::Scene back;
         GIANT_CHECK(!world::load_scene(world::save_scene(f.state.scene), back).has_value());
@@ -139,7 +140,7 @@ GIANT_TEST("clock: the light it places and the night sky it gives the renderer")
     ClockLight off = clock_light(lighting, c);
     GIANT_CHECK(!off.daylight && off.lighting.sun_elevation_degrees == lighting.sun_elevation_degrees);
     render::Sky sky;
-    clock_sky(sky, c);
+    clock_sky(sky, c, clock_light(lighting, c));
     GIANT_CHECK(sky.stars == 0.0f && !sky.moon);
     // A full moon at midnight (day 15: about half a month on).
     c.on = true;
@@ -151,7 +152,7 @@ GIANT_TEST("clock: the light it places and the night sky it gives the renderer")
     GIANT_CHECK(night.lighting.sun_elevation_degrees > 20.0f); // the moon, high
     GIANT_CHECK(night.lighting.sun_intensity < lighting.sun_intensity * world::k_moon_light * 1.01f &&
                 night.lighting.sun_intensity > lighting.sun_intensity * world::k_moon_light * 0.9f);
-    clock_sky(sky, c);
+    clock_sky(sky, c, clock_light(lighting, c));
     GIANT_CHECK(sky.moon && sky.moon_lit > 0.95f);
     GIANT_CHECK(sky.stars > 4.0f && sky.stars <= 5.0f); // (brighter under a full moon up)
     GIANT_CHECK(sky.aurora_share > 0.45f && sky.aurora_share < 0.6f); // (the northern lights paler against it)
@@ -197,4 +198,48 @@ GIANT_TEST("clock: the light it places and the night sky it gives the renderer")
         if (last_flat >= 0.0f) GIANT_CHECK(std::fabs(flat.sun_light.y - last_flat) < 0.1f); // (a 15 s step of the ramp)
         last_flat = flat.sun_light.y;
     }
+}
+
+GIANT_TEST("clock: an eclipse dims the sun and the sky, brings the stars, and is no matter by night") {
+    world::Lighting lighting;
+    lighting.eclipse = 1.0f;
+    world::Clock c; // off: the scene's own sun
+    const ClockLight full = clock_light(lighting, c);
+    GIANT_CHECK(full.lighting.sun_intensity < lighting.sun_intensity * 0.01f && full.lighting.sun_intensity > 0.0f);
+    GIANT_CHECK(full.sky_lighting.sun_intensity > full.lighting.sun_intensity * 5.0f);
+    GIANT_CHECK(full.lighting.ambient_intensity < lighting.ambient_intensity * 0.1f);
+    render::Sky sky;
+    clock_sky(sky, c, full);
+    GIANT_CHECK(sky.eclipse == 1.0f && sky.eclipse_dark == 1.0f && sky.stars > 0.3f && !sky.moon);
+    GIANT_CHECK(sky.eclipse_light * lighting.sun_intensity == full.lighting.sun_intensity);
+    // Half way: hardly darker than half, no stars.
+    lighting.eclipse = -0.5f;
+    render::Sky half;
+    clock_sky(half, c, clock_light(lighting, c));
+    GIANT_CHECK(half.eclipse == -0.5f && half.eclipse_dark == 0.0f && half.stars == 0.0f);
+    // The sun under the horizon with no clock: nothing to hide.
+    lighting.sun_elevation_degrees = -20.0f;
+    lighting.eclipse = 1.0f;
+    const ClockLight down = clock_light(lighting, c);
+    GIANT_CHECK(down.lighting == lighting && down.eclipse.dark == 0.0f);
+    lighting.sun_elevation_degrees = 50.0f;
+    // None: everything as it was.
+    lighting.eclipse = 0.0f;
+    const ClockLight none = clock_light(lighting, c);
+    GIANT_CHECK(none.lighting == lighting && none.sky_lighting == lighting);
+    clock_sky(sky, c, none);
+    GIANT_CHECK(sky.eclipse == 0.0f && sky.eclipse_light == 1.0f && sky.eclipse_dark == 0.0f);
+    // By night the moon is the light: nothing changes.
+    c.on = true;
+    c.day = 15;
+    c.hours = 0.0;
+    const ClockLight night = clock_light(lighting, c);
+    lighting.eclipse = 1.0f;
+    const ClockLight still = clock_light(lighting, c);
+    GIANT_CHECK(still.lighting.moon && still.lighting.sun_intensity == night.lighting.sun_intensity &&
+                still.lighting.ambient_intensity == night.lighting.ambient_intensity);
+    render::Sky a, b;
+    clock_sky(a, c, night);
+    clock_sky(b, c, still);
+    GIANT_CHECK(b.moon && b.eclipse == 0.0f && a.stars == b.stars);
 }

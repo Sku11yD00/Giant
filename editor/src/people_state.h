@@ -121,6 +121,7 @@ public:
     static constexpr double k_walk_ahead = 40.0;    // metres of its way a walker is given at a time
     static constexpr double k_walk_renew = 6.0;     // metres from that stretch's end the next is given
     static constexpr double k_walk_arrive = 0.3;    // metres from its trip's end one is there
+    static constexpr double k_walk_level = 0.6;     // metres over or under its trip's end one still walking is not there (on the stairs to it)
     static constexpr double k_walk_astray = 20.0;   // metres from its way one's walking no longer counts
     static constexpr u32 k_walks_begun_a_frame = 16;
 

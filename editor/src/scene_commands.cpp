@@ -750,7 +750,7 @@ Json entity_properties_listed() {
         {"season", {{"enum", {"automatic", "evergreen", "leaves", "grass"}},
                     {"description", "How what is green in it turns with the clock's date (set_time's seasons): automatic (default: "
                                     "leaves and grass turn, but not what its file's name says is a pine, fir, palm and the like), evergreen (never), "
-                                    "leaves (yellow to red, then brown) or grass (to straw). Bark and flowers keep their colours."}}},
+                                    "leaves (yellow to red, then brown, and off the tree till spring) or grass (to straw). Bark and flowers keep their colours."}}},
         {"grime", grime_schema()},
         {"maps", maps_schema()},
         {"skin", skin_schema()},
@@ -1360,7 +1360,8 @@ Json lighting_json(const world::Lighting& l) {
             {"sky_color", vec3_json(l.sky_color)},
             {"ground_color", vec3_json(l.ground_color)},
             {"ambient_intensity", l.ambient_intensity},
-            {"exposure", l.exposure}};
+            {"exposure", l.exposure},
+            {"eclipse", l.eclipse}};
 }
 
 const char* to_string(render::DebugView v) {
@@ -1433,7 +1434,6 @@ Json render_settings_json(const EditorState& state) {
             {"ambient_occlusion", state.render_settings.ambient_occlusion},
             {"ambient_occlusion_radius", state.render_settings.ambient_occlusion_radius},
             {"half_size_bounce", state.render_settings.half_size_bounce},
-            {"edge_pass", state.render_settings.edge_pass},
             {"contact_shadows", state.render_settings.contact_shadows},
             {"contact_shadow_length", state.render_settings.contact_shadow_length},
             {"shadow_softness", state.render_settings.shadow_softness},
@@ -4050,7 +4050,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"sky_color", triple(0, 1, "Linear RGB: the background and light from above.")},
                 {"ground_color", triple(0, 1, "Linear RGB light bounced from below.")},
                 {"ambient_intensity", number(0, 100, "Multiplies sky and ground light.")},
-                {"exposure", number(0.01, 100, "Camera brightness before tone mapping.")}}}},
+                {"exposure", number(0.01, 100, "Camera brightness before tone mapping.")},
+                {"eclipse", number(-1, 1, "How far the moon covers the sun, by day: 0 clear of it, 1 total. "
+                                          "Negative: from the other side (0 to 1, then -1 to 0: it crosses).")}}}},
          false,
          [&state](const Json& args, CommandContext& context) {
              const world::Lighting before = state.scene.lighting;
@@ -4063,6 +4065,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (args.contains("ground_color")) l.ground_color = vec3_from(args["ground_color"]);
              l.ambient_intensity = args.value("ambient_intensity", l.ambient_intensity);
              l.exposure = args.value("exposure", l.exposure);
+             l.eclipse = args.value("eclipse", l.eclipse);
              const world::Lighting after = l;
              context.record(
                  scene_change(state, [&state, before] { state.scene.lighting = before; },
@@ -4684,10 +4687,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "half_size_bounce: the bounce light (gi) worked out in a pass of its own, once for each 2 x 2 pixels, and "
          "taken up by the pixels round it that show the same surface; any other works its own out (default on; "
          "lit views with gi; last_frame.half_size_bounce). "
-         "edge_pass: with multisampling, an edge pixel's other surfaces listed and shaded in a pass of their own, "
-         "every GPU lane busy, then mixed in by shading: the same picture, cheaper where edges crowd, under trees "
-         "(default on; with shadows or wet or snowy ground, and bounce light at half size when gi is on; GPU timing \"edge surfaces\"; "
-         "last_frame.edge_pass, edge_room: the surfaces it has room for, the rest shaded by shading itself). "
+         "(With multisampling an edge pixel's other surfaces are listed and shaded in a pass of their own, GPU timing "
+         "\"edge surfaces\", then mixed in by shading: last_frame.edge_pass, edge_room, the surfaces it has room for; past "
+         "it each pixel's largest other alone.) "
          "contact_shadows: the small shadows the sun's shadow maps are too coarse for (a cup on a table, "
          "the crease under a rock), from this frame's depth marched towards the sun for "
          "contact_shadow_length metres (default 0.3, never past 48 pixels; default on; lit views; "
@@ -4864,7 +4866,6 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"ambient_occlusion", {{"type", "boolean"}}},
                 {"ambient_occlusion_radius", number(0.1, 4, "Metres creases and contact are looked for out to. Default 1.")},
                 {"half_size_bounce", {{"type", "boolean"}}},
-                {"edge_pass", {{"type", "boolean"}}},
                 {"contact_shadows", {{"type", "boolean"}}},
                 {"contact_shadow_length", number(0.05, 2, "Metres contact shadows are looked for towards the sun. Default 0.3.")},
                 {"shadow_softness", number(0, 4, "How soft the sun's shadows get with distance from what casts them. 1: the real sun; 0.5: the default; 0: hard.")},
@@ -5051,7 +5052,6 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.ambient_occlusion = args.value("ambient_occlusion", r.ambient_occlusion);
              r.ambient_occlusion_radius = args.value("ambient_occlusion_radius", r.ambient_occlusion_radius);
              r.half_size_bounce = args.value("half_size_bounce", r.half_size_bounce);
-             r.edge_pass = args.value("edge_pass", r.edge_pass);
              r.contact_shadows = args.value("contact_shadows", r.contact_shadows);
              r.contact_shadow_length = args.value("contact_shadow_length", r.contact_shadow_length);
              r.shadow_softness = args.value("shadow_softness", r.shadow_softness);
