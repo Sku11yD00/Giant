@@ -307,4 +307,30 @@ std::array<gpu::WaterWave, k_water_waves> water_waves(const Vec3& velocity, doub
     return out;
 }
 
+void water_shaft_beams(std::span<const gpu::WaterWave> waves, const Vec3& to_sun, float level, std::span<float> out) {
+    // (As water.slang's sun_shafts: the bent sun's way down, and the two across it that its angle is counted from.)
+    const float bend = 1.0f / 1.33f;
+    const float up = std::clamp(to_sun.y, 0.0f, 1.0f);
+    const float down = std::sqrt(1.0f - bend * bend * (1.0f - up * up));
+    const Vec3 t = normalize_or_zero(Vec3{-to_sun.x * bend, -down, -to_sun.z * bend});
+    const Vec3 a = normalize_or_zero(cross(t, {0.0f, 0.0f, 1.0f}));
+    const Vec3 b = cross(t, a);
+    for (u32 i = 0; i < k_shaft_angles; ++i) {
+        const float turn = 6.2831853f * static_cast<float>(i) / static_cast<float>(k_shaft_angles);
+        const Vec3 out_from = a * std::cos(turn) + b * std::sin(turn);
+        for (u32 w = 0; w < k_shaft_walls.size(); ++w) {
+            // Where the beam that runs down this wall at this angle came through the surface.
+            const Vec3 p = out_from * k_shaft_walls[w];
+            const float back = (level - p.y) / t.y;
+            const float x = p.x + t.x * back, z = p.z + t.z * back;
+            float sum = 0.0f;
+            for (const gpu::WaterWave& wave : waves) {
+                const float seen = std::clamp((6.2831853f / wave.k) / (0.08f * k_shaft_walls[w]) - 1.0f, 0.0f, 1.0f);
+                if (seen > 0.0f) sum += wave.steepness * wave.k * seen * std::sin(wave.k * (wave.dir_x * x + wave.dir_z * z) + wave.phase);
+            }
+            out[i * k_shaft_walls.size() + w] = sum;
+        }
+    }
+}
+
 } // namespace giant::render

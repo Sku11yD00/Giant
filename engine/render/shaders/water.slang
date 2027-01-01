@@ -375,6 +375,7 @@ struct WaterChop {
     float shafts;       // under water: how strong the sun's shafts are, and how many specks drift (RenderSettings)
     float specks;
     float line;         // the waterline across the lens (ps_line): how broad (RenderSettings::water_line)
+    uint shaft_beams;   // where the shafts' beams are, bytes into the water's data (0: none)
 };
 WaterChop load_chop() {
     ByteAddressBuffer b = read_buffer(push.data);
@@ -401,6 +402,8 @@ WaterChop load_chop() {
     c.shafts = asfloat(b.Load(at + 152u));
     c.specks = asfloat(b.Load(at + 156u));
     c.line = asfloat(b.Load(at + 160u));
+    const uint beams = b.Load(at + 164u);
+    c.shaft_beams = beams != 0u ? at + beams : 0u;
     return c;
 }
 float2 chop_uv(WaterChop c, uint k, float2 xz) {
@@ -1969,51 +1972,50 @@ float3 lamp_diffuse(Extras e, Frame f, float2 position, float3 p, float view_z, 
 // (water_source's). All the beams run toward one point, the sun as it is seen from under water, so they are
 // looked up where they are: on round walls about that line through the eye, one at each of k_shaft_walls metres.
 // A beam's strength is the same all down it, so on a wall it is one straight streak, however far or steep, with
-// no steps along the view to show (sampled at set distances instead, the sheets between them showed as ripples).
+// no steps along the view to show (sampled at set distances instead, the sheets between them showed as ripples),
+// and it depends on the angle round that line alone: worked out once a frame (water.cpp's water_shaft_beams).
 static const uint k_shaft_wall_count = 8u;
-static const float k_shaft_walls[8] = {0.35, 0.6, 1.0, 1.6, 2.5, 3.9, 6.0, 9.0}; // metres from the line
-static const float k_shaft_thick = 0.45;    // of its distance: how much of the view each wall stands for
+static const float k_shaft_walls[8] = {0.35, 0.6, 1.0, 1.6, 2.5, 3.9, 6.0, 9.0}; // metres from the line (water.h's)
+static const uint k_shaft_angles = 256u;    // (water.h's)
+static const float k_shaft_thick = 1.35;    // of its distance: how much of the view each wall stands for (and some: the eye picks beams out more than this sees them)
 static const float k_shaft_fade = 14.0;     // metres down the beams have blurred into each other by
-float3 sun_shafts(Look look, float3 source, float3 sigma, float start_depth, float length, float3 v, float3 l, uint shadows_on, Extras e) {
+float3 sun_shafts(Look look, float3 source, float3 sigma, float start_depth, float length, float3 v, float3 l, uint beams, uint shadows_on, Extras e) {
     const float3 t = refract(-l, float3(0.0, 1.0, 0.0), 1.0 / 1.33); // the way the light goes
     const float mu = -dot(v, t);                                      // 1: looking up at the sun
     const float across = sqrt(max(1.0 - mu * mu, 1e-5));
     ByteAddressBuffer b = read_buffer(push.data);
+    // The view's angle round the line, and how the waves bend at the surface on each wall there.
+    const float3 side = normalize(cross(t, float3(0.0, 0.0, 1.0)));
+    const float turns = frac(atan2(dot(v, cross(t, side)), dot(v, side) + 1e-9) / 6.2831853) * float(k_shaft_angles);
+    const uint at_a = beams + (uint(turns) % k_shaft_angles) * 32u, at_b = beams + ((uint(turns) + 1u) % k_shaft_angles) * 32u;
+    const float4 near_bends = lerp(asfloat(b.Load4(at_a)), asfloat(b.Load4(at_b)), frac(turns));
+    const float4 far_bends = lerp(asfloat(b.Load4(at_a + 16u)), asfloat(b.Load4(at_b + 16u)), frac(turns));
     float3 sum = float3(0.0, 0.0, 0.0);
+    float lit = 1.0;
     [loop]
     for (uint i = 0u; i < k_shaft_wall_count; ++i) {
         const float s = k_shaft_walls[i] / across;
         const float3 q = v * s;
         const float depth = start_depth - q.y;
         // (Coming in over a third of its distance before what is seen there, and at the surface.)
-        float there = saturate((length - s) / (0.35 * s)) * saturate(depth / 0.3);
+        const float there = saturate((length - s) / (0.35 * s)) * saturate(depth / 0.3);
         const float3 dimmed = exp(-sigma * (s + max(depth, 0.0)));
-        if (there <= 0.0 || dimmed.y < 0.004) {
-            continue;
+        const float left = max(dimmed.x, max(dimmed.y, dimmed.z));
+        if (there <= 0.0 || left < 0.01) {
+            break; // (the walls after it lie farther, or over the surface too)
         }
-        if (shadows_on != 0u) {
-            there *= sun_in_air(e.shadows, q, max(0.05 * s, 0.1)); // (a point in the water, no surface of its own)
-            if (there <= 0.0) {
-                continue;
-            }
+        // (Every other wall's shade stands for the next one's.)
+        if (shadows_on != 0u && (i & 1u) == 0u) {
+            lit = sun_in_air(e.shadows, q, max(0.05 * s, 0.1)); // (a point in the water, no surface of its own)
         }
-        // Where this beam came through the surface, and how the waves there bend (as `caustic`'s, one way).
-        const float2 at = q.xz + t.xz * (depth / min(t.y, -1e-3));
-        float bend = 0.0;
-        [loop]
-        for (uint k = 0u; k < push.wave_count; ++k) {
-            // (The still water's waves, laid after the wind's: a wind's long ones gather no beams of a size to see.)
-            const uint w_at = push.waves_offset + (push.wave_count + k) * 32u;
-            const float4 w = asfloat(b.Load4(w_at));
-            const float seen = saturate((6.2831853 / w.z) / (0.08 * k_shaft_walls[i]) - 1.0);
-            bend += w.w * w.z * seen * sin(w.z * dot(w.xy, at) + asfloat(b.Load(w_at + 16u)));
-        }
+        const float bend = i < 4u ? near_bends[i] : far_bends[i - 4u];
         const float gathered = min(1.0 / max(abs(1.0 - min(depth, 3.0) * (1.0 - 1.0 / 1.33) * k_caustic_ripples * bend), 0.35), 2.8) - 1.0;
-        sum += dimmed * (gathered * there * exp(-depth / k_shaft_fade) * k_shaft_walls[i] * k_shaft_thick / across);
+        sum += dimmed * (gathered * there * lit * saturate(left / 0.01 - 1.0) * exp(-depth / k_shaft_fade) * k_shaft_walls[i] * k_shaft_thick / across);
     }
     // Water throws the sun's light on ahead far more than back (Henyey-Greenstein, 0.7).
     const float ahead = 0.51 / pow(max(1.49 - 1.4 * mu, 1e-3), 1.5) * 0.25;
-    return source * sigma * sum * ((1.0 + 12.0 * ahead) * saturate(look.waves));
+    // (None right at the sun, where no wall is near enough to be under the water: a disc with a hard edge.)
+    return source * sigma * sum * ((1.0 + 12.0 * ahead) * saturate(look.waves) * saturate(3.0 * across - 0.35));
 }
 
 // What drifts in any water: specks of silt and life, each a point the light catches. They hang in cells of the
@@ -2081,11 +2083,12 @@ float3 under_camera_water(Frame f, float3 color, float3 v, float distance, float
         if (open > 0.0 && e.sky_on != 0u) {
             open = cloud_shadow(load_sky(e.sky_params, e.sky_params_offset), float3(0.0, 0.0, 0.0));
         }
-        if (c.shafts > 0.0 && open > 0.0) {
-            const float3 shafts = sun_shafts(look, look.color * sun * open, sigma, start_depth, distance, v, l, 1u, e) * c.shafts;
-            // (The brightest beam is so many times the haze it stands in; between the beams it is darker, never dark.)
-            const float3 most = through * (2.5 * max(c.shafts, 1.0)) + 1e-6;
-            through += max(select(shafts > 0.0, shafts / (1.0 + max(shafts, 0.0) / most), shafts), -0.6 * through);
+        if (c.shafts > 0.0 && c.shaft_beams != 0u && open > 0.0) {
+            const float3 shafts = sun_shafts(look, look.color * sun * open, sigma, start_depth, distance, v, l, c.shaft_beams, 1u, e) * c.shafts;
+            // (The brightest beam nears so many times the haze it stands in, the darkest gap 0.6 under it, both
+            // gently: cut off there, the gaps were flat patches with hard edges.)
+            const float3 most = through * select(shafts > 0.0, 2.5 * max(c.shafts, 1.0), 0.6) + 1e-6;
+            through += shafts / (1.0 + abs(shafts) / most);
         }
         if (c.specks > 0.0) {
             const float pixel = 2.0 / max(f.p11 * f.height, 1e-6);

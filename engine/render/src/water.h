@@ -16,6 +16,11 @@
 namespace giant::render {
 
 inline constexpr u32 k_water_waves = 8;
+// The sun's shafts under water are looked up on round walls about the line to the sun (water.slang's
+// k_shaft_walls, metres from it), at so many angles round it.
+inline constexpr std::array<float, 8> k_shaft_walls = {0.35f, 0.6f, 1.0f, 1.6f, 2.5f, 3.9f, 6.0f, 9.0f};
+inline constexpr u32 k_shaft_angles = 256;
+inline constexpr usize k_shaft_beams = k_shaft_walls.size() * k_shaft_angles;
 // Running water carries its waves along for this long, from two starts half
 // of it apart, each faded in and out (water.slang: a flow map's two phases).
 inline constexpr float k_water_flow_period = 2.0f;
@@ -138,6 +143,9 @@ bool near_plane_over(const Quat& orientation, float tan_y, float aspect, float n
 // pattern keeps its millimetres and does not jump as the camera moves.
 // Deep water's waves: a wave k radians a metre long moves at sqrt(g k) / k.
 std::array<gpu::WaterWave, k_water_waves> water_waves(const Vec3& velocity, double seconds, const DVec3& camera);
+// How much the waves bend (their curvature, a metre) where the beam down each wall at each angle came through the
+// surface, `level` metres over the eye: k_shaft_beams of them, a wall after another at each angle. `to_sun`: unit, up.
+void water_shaft_beams(std::span<const gpu::WaterWave> waves, const Vec3& to_sun, float level, std::span<float> out);
 // The wind `velocity` cut to a breath of it, which raises waves of 2 m at most (a bad number: a calm).
 Vec3 still_water_wind(const Vec3& velocity);
 

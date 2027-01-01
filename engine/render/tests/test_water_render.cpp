@@ -636,6 +636,45 @@ GIANT_TEST("water render: the little waves of the sun's shafts are the wind's cu
     for (const gpu::WaterWave& w : water_waves(gale, 5.0, {100.0, 0.0, 7.0})) GIANT_CHECK(6.2831853f / w.k < 2.01f && 6.2831853f / w.k > 0.1f);
 }
 
+GIANT_TEST("water render: the sun's shafts, looked up by their angle round the sun, are the waves' own where each beam came in") {
+    // As the shader takes them: a view, the place on a wall it goes through, its beam followed back up to the
+    // surface and the waves bent there, against the angle's two neighbours in the list mixed.
+    const auto waves = water_waves(still_water_wind({3.0f, 0.0f, 1.0f}), 7.3, {512.0, 3.0, -90.0});
+    for (const Vec3 to_sun : {Vec3{0.0f, 1.0f, 0.0f}, Vec3{0.6f, 0.64f, -0.48f}, Vec3{-0.99f, 0.14f, 0.0f}}) {
+        const float level = 2.5f;
+        std::vector<float> beams(k_shaft_beams);
+        water_shaft_beams(waves, to_sun, level, beams);
+        const float down = std::sqrt(1.0f - (1.0f - to_sun.y * to_sun.y) / (1.33f * 1.33f));
+        const Vec3 t{-to_sun.x / 1.33f, -down, -to_sun.z / 1.33f};
+        const Vec3 side = normalize_or_zero(cross(t, {0.0f, 0.0f, 1.0f})), other = cross(t, side);
+        double off = 0.0, size = 0.0;
+        for (u32 i = 0; i < 400; ++i) {
+            const float yaw = 2.399963f * static_cast<float>(i), y = 0.9f - 1.8f * static_cast<float>(i) / 400.0f;
+            const Vec3 v{std::sqrt(1.0f - y * y) * std::cos(yaw), y, std::sqrt(1.0f - y * y) * std::sin(yaw)};
+            const float mu = -dot(v, t), across = std::sqrt(std::max(1.0f - mu * mu, 1e-5f));
+            float turns = std::atan2(dot(v, other), dot(v, side)) / 6.2831853f;
+            turns = (turns - std::floor(turns)) * static_cast<float>(k_shaft_angles);
+            const u32 first = static_cast<u32>(turns);
+            const float mix = turns - static_cast<float>(first);
+            for (u32 w = 0; w < k_shaft_walls.size(); ++w) {
+                const Vec3 q = v * (k_shaft_walls[w] / across);
+                const float back = (level - q.y) / t.y;
+                const float x = q.x + t.x * back, z = q.z + t.z * back;
+                float bend = 0.0f;
+                for (const gpu::WaterWave& wave : waves) {
+                    const float seen = std::clamp((6.2831853f / wave.k) / (0.08f * k_shaft_walls[w]) - 1.0f, 0.0f, 1.0f);
+                    bend += wave.steepness * wave.k * seen * std::sin(wave.k * (wave.dir_x * x + wave.dir_z * z) + wave.phase);
+                }
+                const float a = beams[(first % k_shaft_angles) * 8 + w], b = beams[((first + 1) % k_shaft_angles) * 8 + w];
+                off += std::pow(static_cast<double>(a + (b - a) * mix - bend), 2.0);
+                size += std::pow(static_cast<double>(bend), 2.0);
+            }
+        }
+        std::printf("    the sun at %.2f: off by %.1f %% of what they are\n", to_sun.y, 100.0 * std::sqrt(off / size));
+        GIANT_CHECK(size > 0.0 && std::sqrt(off / size) < 0.15);
+    }
+}
+
 GIANT_TEST("water render: under water where the near plane dips under the camera's water; looks packed in range") {
     // Level: the lower half of the near plane is under a surface at the camera.
     const Quat level{};
@@ -909,7 +948,7 @@ GIANT_TEST("water render: d3d12 under water: far things hidden, near seen, split
     std::printf("    caustics: still %d to %d, waves %d to %d\n", even_low, even_high, low, high);
     GIANT_CHECK(high - low > even_high - even_low + 30);
     // The sun's shafts, level and toward the sun from 5 m under: light and dark across the picture where there was
-    // an even haze, more at 2 than at 1; still water (no waves) gathers none; nor is there any with the sun down.
+    // an even haze, more at 2 than at 1, and than at a third of it (from where the darkest have little left to lose); still water (no waves) gathers none; nor is there any with the sun down.
     frame.underwater.level = 10.0;
     frame.underwater.look.waves = 1.0f;
     frame.view.position = {3.0, 5.0, -7.0};
@@ -926,6 +965,8 @@ GIANT_TEST("water render: d3d12 under water: far things hidden, near seen, split
         return sum / (k_h * (k_w - 8));
     };
     const auto haze = draw();
+    frame.settings.water_shafts = 0.33f;
+    const auto faint = draw();
     frame.settings.water_shafts = 1.0f;
     const auto shafts = draw();
     frame.settings.water_shafts = 2.0f;
@@ -950,9 +991,9 @@ GIANT_TEST("water render: d3d12 under water: far things hidden, near seen, split
     for (u32 y = 0; y < k_h; ++y) {
         for (u32 x = 0; x < k_w; ++x) specked += pixel(specks, x, y, 1) > pixel(haze, x, y, 1) + 1 ? usize{1} : usize{0};
     }
-    std::printf("    shafts: uneven by %.2f, twice as strong %.2f, still water %.2f; %zu pixels with a speck\n", uneven(shafts, haze),
-                uneven(strong, haze), uneven(still, still_haze), specked);
-    GIANT_CHECK(uneven(shafts, haze) > 1.0 && uneven(strong, haze) > 1.2 * uneven(shafts, haze) && uneven(still, still_haze) < 0.1);
+    std::printf("    shafts: uneven by %.2f, a third as strong %.2f, twice as strong %.2f, still water %.2f; %zu pixels with a speck\n", uneven(shafts, haze),
+                uneven(faint, haze), uneven(strong, haze), uneven(still, still_haze), specked);
+    GIANT_CHECK(uneven(shafts, haze) > 1.0 && uneven(shafts, haze) > 1.2 * uneven(faint, haze) && uneven(strong, haze) > uneven(shafts, haze) && uneven(still, still_haze) < 0.1);
     GIANT_CHECK(specked > 3 && specked < k_w * k_h / 4);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
