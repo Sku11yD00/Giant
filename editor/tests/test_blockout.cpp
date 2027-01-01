@@ -460,7 +460,7 @@ GIANT_TEST("blockout: pieces brought back land at their places, hide what they r
 }
 
 GIANT_TEST("models: what one bumps into is the shape as drawn after every one of hundreds of edits to a piece, undone and redone") {
-    u32 wrong = 0, rays = 0, done = 0, refused = 0;
+    u32 wrong = 0, rays = 0, done = 0;
     std::mt19937 rng(20270101);
     const auto pick = [&](u32 n) { return static_cast<u32>(rng() % n); };
     const auto between = [&](float lo, float hi) { return lo + (hi - lo) * static_cast<float>(rng() % 10001) * 1e-4f; };
@@ -506,7 +506,7 @@ GIANT_TEST("models: what one bumps into is the shape as drawn after every one of
             default: edit["op"] = "colour"; edit["colour"] = {between(0.0f, 1.0f), 0.2f, 0.3f}; break;
             }
             if (f.run("edit_model", edit).ok) ++done;
-            else ++refused;
+
             check();
             if (k % 10 == 9) {
                 for (int u = 0; u < 5; ++u) GIANT_CHECK(f.commands.undo());
