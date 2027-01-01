@@ -1151,7 +1151,8 @@ public:
 // Particles born together: `count` from around `position` (within
 // `spread` metres), going `direction` (within `cone_degrees` of it; 180:
 // any way) at speed_min to speed_max metres a second, plus `velocity` (what
-// they came off). Those that fall to `ground` (a height) stop there. The
+// they came off). Those that fall to `ground` (a height) stop there
+// (a style that dies where it meets the world: are gone). The
 // same seed gives the same particles.
 struct ParticleBurst {
     u32 style = 0; // into FrameInput::particle_styles

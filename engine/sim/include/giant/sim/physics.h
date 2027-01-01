@@ -286,6 +286,7 @@ struct WaterEntry {
     float across = 0.0f;
     float mass = 0.0f;
     float size = 0.0f;
+    float round = 0.0f; // metres across, were it round and its level extent the same (a log: between its length and its thickness)
 };
 
 // A body or a character with some of it under water in a fixed step

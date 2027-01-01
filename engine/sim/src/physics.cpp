@@ -2913,7 +2913,13 @@ struct PhysicsWorld::Impl {
                         e.speed = against;
                         e.across = std::hypot(v.GetX(), v.GetZ());
                         e.mass = own_mass(b);
-                        e.size = std::max(box.mMax.GetX() - box.mMin.GetX(), box.mMax.GetZ() - box.mMin.GetZ());
+                        const float bx = box.mMax.GetX() - box.mMin.GetX(), bz = box.mMax.GetZ() - box.mMin.GetZ();
+                        e.size = std::max(bx, bz);
+                        // (A log lying askew fills little of its box: no wider than its own two longest sides.)
+                        const JPH::Vec3 own = b.GetShape()->GetLocalBounds().GetSize();
+                        const float least = std::min({own.GetX(), own.GetY(), own.GetZ()});
+                        const float sides = least > 0.0f ? own.GetX() * own.GetY() * own.GetZ() / least : 0.0f;
+                        e.round = std::sqrt(std::max(std::min(bx * bz, sides), 0.0f));
                     }
                 }
             }
@@ -4879,7 +4885,7 @@ u32 PhysicsWorld::step(double seconds) {
                     e.speed = down - c.surface_fall;
                     e.across = std::isfinite(across) ? across : 0.0f;
                     e.mass = c.desc.mass;
-                    e.size = 2.0f * c.desc.radius;
+                    e.size = e.round = 2.0f * c.desc.radius;
                 }
                 c.was_wet = wet;
             } else {

@@ -189,7 +189,7 @@ void connect_event_effects(EditorState& state) {
             ++state.effects->events.splashes;
             // (A person jumping in, 1 m at 4 m/s, takes the bubbles down as built; a boulder more.)
             const float bursts = std::clamp(std::max(e.size, 0.1f) * e.speed / 4.0f, 0.3f, 4.0f);
-            if (state.effects->went_in.size() < EffectsState::k_max_went_in) state.effects->went_in.push_back({e.point, e.size, e.speed});
+            if (state.effects->went_in.size() < EffectsState::k_max_went_in) state.effects->went_in.push_back({e.point, e.round > 0.0f ? e.round : e.size, e.speed});
             else ++state.effects->events.refused;
             if (eyes_under) spawn(state, "bubbles", e.point, {}, bursts);
         }

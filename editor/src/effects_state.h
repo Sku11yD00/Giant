@@ -82,7 +82,7 @@ public:
     // k_max_went_in (past it: counted as refused).
     struct WentIn {
         DVec3 at{};
-        float size = 0.0f;  // metres across
+        float size = 0.0f;  // metres across, as if it were round
         float speed = 0.0f; // m/s, into the water
     };
     static constexpr usize k_max_went_in = 32;
