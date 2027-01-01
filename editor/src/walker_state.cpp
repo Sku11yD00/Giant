@@ -127,11 +127,27 @@ struct WalkerState::Underfoot final : nav::Ground {
     std::optional<double> under_on(const DVec3& from, double x, double z, double t, double height, double least, bool* steep = nullptr) const {
         const std::optional<double> g = under(from.x + x * t, from.z + z * t, height, steep);
         if (g && *g >= least) return g;
-        bool other = false;
-        const std::optional<double> across = under(from.x + x * (t + k_crack), from.z + z * (t + k_crack), height, &other);
-        if (!across || *across < least) return g;
-        if (steep != nullptr) *steep = other;
-        return across;
+        // (Ground on both sides of it, no farther apart than that: wherever in it this is, one two thirds as wide is
+        // stepped over, and none as wide as a small one is thick.)
+        const double wide = std::min(k_crack, 1.6 * static_cast<double>(girth));
+        const auto at = [&](double by, bool* slants) { return under(from.x + x * (t + by), from.z + z * (t + by), height, slants); };
+        for (const double ahead : {wide / 3.0, 2.0 * wide / 3.0}) {
+            bool other = false;
+            const std::optional<double> across = at(ahead, &other);
+            if (!across || *across < least) continue;
+            const std::optional<double> before = at(ahead - wide, nullptr);
+            if (!before || *before < least) continue;
+            if (steep != nullptr) *steep = other;
+            return across;
+        }
+        // (Under the edge of ground a little over a step up, which is as thin as paper: a wall to it, no drop.)
+        if (!g) {
+            sim::PhysicsWorld::RayFilter solid;
+            solid.accept = [this](sim::BodyId id, u64) { return !world.is_character_body(id); };
+            const std::optional<sim::RayHit> up = world.raycast({from.x + x * t, height + 2.0 * step, from.z + z * t}, {0.0f, -1.0f, 0.0f}, step, solid);
+            if (up && up->distance > 1e-4) return height;
+        }
+        return g;
     }
     bool in_the_way(const DVec3& from, const DVec3& to) const override { return on_map && (nav::walled(map, from, to) || wall_between(from, to) || (level == nullptr && steps_wrong(from, to))); }
     // Whether a wall stands between (up against one the map has no ground under it to say so): as far off at its knees as
@@ -275,7 +291,7 @@ struct WalkerState::Underfoot final : nav::Ground {
         return false;
     }
     static constexpr double k_close = 0.125;
-    static constexpr double k_crack = 0.15;     // metres: half a foot's width, and nobody falls into that
+    static constexpr double k_crack = 0.24;     // metres: as wide as a grown one's foot is long; nobody falls into less
     static constexpr double k_side_step = 0.26; // metres: a stair's own step is lower
     static constexpr double k_hair = 0.01;      // metres more than a step's height is a step still
     static constexpr double k_wary = 0.5;
