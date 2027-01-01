@@ -491,6 +491,10 @@ struct Material {
         float from = 0.0f, to = 1.0f;             // across the image: left edge to right (half: middle to edge)
         float plain_from = 0.0f, plain_to = 0.0f; // its bare surface, all that is drawn where it lies on
                                                   // another road (none: from and to the same)
+        // That surface's mean colour (linear, as base_color_average; black: not evened). Where it is
+        // drawn, the picture's lighter and darker stretches along the road are evened to it, or they
+        // meet the other road's in a step along the crossing's edge.
+        Vec3 plain_color{0.0f, 0.0f, 0.0f};
         bool operator==(const RoadImage&) const = default;
     } road_image{};
     // Skin: an index into FrameInput::skin_looks (k_no_skin_look, or past
