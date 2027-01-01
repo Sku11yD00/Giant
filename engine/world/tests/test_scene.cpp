@@ -1172,6 +1172,9 @@ CellDamage some_damage() {
     u.x = 90.0;
     u.cut = 1.1f;
     u.snapped = true;
+    u.broken = 4.25f;
+    u.butt_position = {90.5, 4.1, 33.1};
+    u.butt_rotation = normalize(Quat{0.1f, 0.0f, 0.70710677f, 0.70710677f});
     d.trees.push_back(u);
     return d;
 }
