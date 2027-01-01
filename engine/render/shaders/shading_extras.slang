@@ -166,7 +166,8 @@ Extras load_extras(uint descriptor, uint offset) {
     o.shadows.x = x.xyz;
     o.shadows.depth_scale = x.w;
     o.shadows.y = y.xyz;
-    o.shadows.soft = y.w;
+    o.shadows.edge_pixels = floor(y.w * 4.0) * 0.25;
+    o.shadows.soft = y.w - o.shadows.edge_pixels;
     o.shadows.z = z.xyz;
     o.shadows.depth_offset = z.w;
     const uint4 g = b.Load4(at + 112);
