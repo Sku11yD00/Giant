@@ -95,6 +95,7 @@ struct NavSettings {
     float agent_radius = 0.35f;      // kept from obstacles
     float wade_depth = 1.2f;         // water this deep over the ground is swum, not walked (the physics swims from 1.3 m)
 };
+inline constexpr float k_flight_steps = 2.25f; // the steps' height a flight of stairs goes up from one sample to the next at most (0.9 m: half of `clearance`, or two floors might be meant)
 inline constexpr float k_swim_cost = 5.0f; // a metre swum counts as this many walked
 inline constexpr u32 k_coarse_block = 16; // samples a side of a block of the coarse map (8 m)
 inline constexpr u32 k_coarse_side = k_nav_side / k_coarse_block; // blocks a tile side
@@ -144,6 +145,7 @@ struct NavTile {
     std::vector<u8> walkable;  // 1: can be stood on; 2: deep water there, swum (NavMap::Sample::deep); 3: stood on, but aside,
                                // with (from bit 2 on, a bit each) the ways one does not go from there: +x, -x, +z, -z
                                // (of a 1 too: the open side of a flight of stairs, a step there as high as where it is taken).
+                               // And 128: a flight of stairs goes on from it (NavMap::Sample::flight).
                                // And 64: only the next tile can tell whether one gets there (a floor or a wall's
                                // top that goes on past the edge): an end is put there last (Sample::unsure)
     // The samples whose middle is too near something, though a spot beside it is not, and which alone join
@@ -249,7 +251,15 @@ public:
         bool aside = false; // passed beside its middle (NavTile::asides)
         bool unsure = false; // perhaps nobody gets there
         u8 shut = 0;        // then the ways one does not go from there, though there is ground (a thin wall, the side of a flight of stairs): bits, +x, -x, +z, -z
+        bool flight = false; // on a flight of stairs so steep that the next sample may be more than a step up or down, tread by tread
+        // What `NavTile::walkable` says of it.
+        static Sample of(u8 walkable, float height) {
+            const u32 w = walkable;
+            return {true, w != 0, height, w == 2, (w & 3u) == 3, (w & 64u) != 0, static_cast<u8>(w >> 2 & 15u), (w & 128u) != 0};
+        }
     };
+    // The most one goes up or down from one sample to the next beside it.
+    static float step_between(const Sample& a, const Sample& b, float step) { return a.flight && b.flight ? k_flight_steps * step : step; }
     Sample sample(i64 gi, i64 gj) const;
     // (Clamped to +-2e9 m: past any world, short of the floors.)
     static i64 sample_of(double metres) {

@@ -19,7 +19,9 @@ namespace {
 constexpr float k_nan = std::numeric_limits<float>::quiet_NaN();
 constexpr usize k_walled_in = 2048; // samples the ground reached from a search's end is looked over for an enclosure (about 22 m x 22 m)
 constexpr u8 k_unsure = 64; // NavTile::walkable
+constexpr u8 k_flight = 128;
 constexpr float k_side_step = 0.26f; // metres: a stair's step is lower
+constexpr float k_high_step = 0.31f; // ... and that of a flight of high ones
 constexpr float k_even = 1e-3f; // metres: two treads of 0.2 are a step of 0.4 however their sum is rounded
 constexpr u32 k_flood_after = 4096; // samples searched without reaching the end before that is looked at
 constexpr u32 k_lookahead = 64; // samples a straight run is looked along when pulling the path straight
@@ -44,7 +46,7 @@ constexpr float k_corridor_weight = 2.0f;
 // move from `s` to `t` or from `t` to `s`; `a` and `b` the corners a diagonal
 // move passes).
 bool steps(const NavMap::Sample& a, const NavMap::Sample& b, float step) {
-    return (a.deep && b.deep) || std::fabs(b.height - a.height) <= step;
+    return (a.deep && b.deep) || std::fabs(b.height - a.height) <= NavMap::step_between(a, b, step);
 }
 constexpr int k_di[8] = {1, -1, 0, 0, 1, 1, -1, -1};
 constexpr int k_dj[8] = {0, 0, 1, -1, 1, -1, 1, -1};
@@ -116,7 +118,7 @@ struct Near {
 // Marks (1) in `out` the samples of `ask` a box stands in the way of, from a step above where one stands
 // (`height`) up to head room.
 void block_by_boxes(const std::vector<Near>& boxes, world::CellCoord cell, const NavSettings& s, const std::vector<u8>& ask,
-                    const std::vector<float>& height, std::vector<u8>& out) {
+                    const std::vector<float>& height, std::vector<u8>& out, const std::vector<std::pair<u32, float>>& flights = {}) {
     for (const Near& o : boxes) {
         for (u32 j = o.j0; j <= o.j1; ++j) {
             for (u32 i = o.i0; i <= o.i1; ++i) {
@@ -125,32 +127,15 @@ void block_by_boxes(const std::vector<Near>& boxes, world::CellCoord cell, const
                 const float g = height[k];
                 if (!(o.top > g + s.step_height) || !(o.bottom < g + s.clearance)) continue;
                 const DVec3 p = NavTile::sample_point(cell, i, j);
-                if (over(*o.o, o.back, p.x, p.z, s.agent_radius)) out[k] = 1;
+                // (On a steep flight its next treads are no farther off than they are high: TileSolids::set_flights.)
+                const float up = o.top - g - s.step_height;
+                const bool flight = !flights.empty() && up < k_flight_rise * s.agent_radius && among(flights, static_cast<u32>(k), g);
+                if (over(*o.o, o.back, p.x, p.z, flight ? up / k_flight_rise : s.agent_radius)) out[k] = 1;
             }
         }
     }
 }
 
-// The samples of `in` reached from those of `from` without a step too high (nor through a thin wall:
-// `walkable`, NavTile's), marked in `reached`.
-void reach(const std::vector<u8>& in, const std::vector<u8>& walkable, const std::vector<float>& height, float step, std::vector<u32>& from, std::vector<u8>& reached) {
-    constexpr u32 n = k_nav_side;
-    while (!from.empty()) {
-        const u32 k = from.back();
-        from.pop_back();
-        const u32 i = k % n, j = k / n;
-        const auto shut = [&](u32 s, u32 way) { return (walkable[s] & 3) == 3 && (u32{walkable[s]} >> (2 + way) & 1u) != 0; };
-        const auto look = [&](u32 q, u32 way) { // (+x, -x, +z, -z)
-            if (in[q] == 0 || reached[q] != 0 || !(std::fabs(height[q] - height[k]) <= step) || shut(k, way) || shut(q, way ^ 1u)) return;
-            reached[q] = 1;
-            from.push_back(q);
-        };
-        if (i > 0) look(k - 1, 1);
-        if (i + 1 < n) look(k + 1, 0);
-        if (j > 0) look(k - n, 3);
-        if (j + 1 < n) look(k + n, 2);
-    }
-}
 // The block of a tile a sample is in: by its place in the tile, and by its place in the world.
 u32 block_of(u32 i, u32 j) { return j / k_coarse_block * k_coarse_side + i / k_coarse_block; }
 u32 block_at(i64 gi, i64 gj) {
@@ -163,9 +148,256 @@ bool at_edge(u32 k) {
     return k % n == 0 || k % n == n - 1 || k / n == 0 || k / n == n - 1;
 }
 
+// The flights of stairs so steep that from one sample to the next is more than a step (0.25 m up every 0.25 m along: two
+// treads and half a metre): looked at tread by tread, whatever stands on whatever. k_flight_steps a sample at most.
+class Flights {
+public:
+    void build(const NavTile& t, const world::Terrain& terrain, const std::vector<Near>& boxes, const TileSolids& solids, const NavSettings& s) {
+        constexpr u32 n = k_nav_side;
+        m_step = s.step_height;
+        if (boxes.empty() && solids.empty()) return;
+        // What is built to stand on over each sample (the ground: `each`).
+        std::vector<std::pair<u32, float>> all;
+        for (const Near& o : boxes) {
+            for (u32 j = o.j0; j <= o.j1; ++j) {
+                for (u32 i = o.i0; i <= o.i1; ++i) {
+                    const DVec3 p = NavTile::sample_point(t.cell, i, j);
+                    if (over(*o.o, o.back, p.x, p.z, 0.0f)) all.push_back({j * n + i, o.top});
+                }
+            }
+        }
+        for (u32 k = 0; k < n * n && !solids.empty(); ++k) {
+            for (const TileSolids::Hit& hit : solids.over(k)) {
+                if (hit.up && hit.flat) all.push_back({k, hit.y});
+            }
+        }
+        std::sort(all.begin(), all.end());
+        all.erase(std::unique(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.first == b.first && b.second - a.second < 0.02f; }), all.end());
+        std::vector<u32> first(usize{n} * n + 1, 0);
+        for (const auto& [k, y] : all) ++first[k + 1];
+        for (usize k = 1; k < first.size(); ++k) first[k] += first[k - 1];
+        constexpr u32 k_parts = 10;
+        // The ways looked along: from a sample to the next along +x or +z, and out over the tile's edge.
+        struct Way {
+            u32 k = 0, way = 0;
+            bool out = false;
+        };
+        std::vector<Way> ways;
+        const float most = k_flight_steps * s.step_height;
+        const auto far_off = [&](float a, float b) { return std::fabs(a - b) > s.step_height && std::fabs(a - b) <= most; };
+        const auto each = [&](u32 k, const auto& fn) { // (what there is over sample k, its ground too)
+            for (u32 a = first[k]; a < first[k + 1]; ++a) fn(all[a].second, false);
+            if (t.walkable[k] != 0 && std::isfinite(t.height[k])) fn(t.height[k], true);
+        };
+        for (u32 k = 0; k < n * n; ++k) {
+            const bool some = first[k + 1] > first[k];
+            for (u32 way = 0; way < 4; way += 2) {
+                if (way == 0 ? k % n + 1 == n : k / n + 1 == n) continue;
+                const u32 q = way == 0 ? k + 1 : k + n;
+                if (!some && first[q + 1] == first[q]) continue;
+                bool ask = false;
+                each(k, [&](float a, bool bare) { each(q, [&](float b, bool bare_too) { ask = ask || (!(bare && bare_too) && far_off(a, b)); }); });
+                if (ask) ways.push_back({k, way, false});
+            }
+            for (u32 way = 0; way < 4 && at_edge(k); ++way) {
+                if ((way == 0 && k % n + 1 == n) || (way == 1 && k % n == 0) || (way == 2 && k / n + 1 == n) || (way == 3 && k / n == 0)) ways.push_back({k, way, true});
+            }
+        }
+        const DVec3 corner{t.cell.x * world::k_cell_size, 0.0, t.cell.z * world::k_cell_size};
+        const auto spot_of = [&](const Way& w, u32 p) { // (p tenths of the way there)
+            const DVec3 a = NavTile::sample_point({0, 0}, w.k % n, w.k / n);
+            const double on = k_nav_spacing * p / k_parts * (w.way % 2 == 0 ? 1.0 : -1.0);
+            return TileSolids::Spot{static_cast<float>(a.x + (w.way < 2 ? on : 0.0)), static_cast<float>(a.z + (w.way < 2 ? 0.0 : on)), {}};
+        };
+        // What the boxes and solids have over them, `each_way` spots a way (`ways` are in the order of their samples; a way
+        // reaches a sample past its own).
+        const auto tops = [&](std::vector<TileSolids::Spot>& spots, usize each_way) {
+            solids.tops(spots);
+            for (const Near& o : boxes) {
+                const u32 i0 = o.i0 > 0 ? o.i0 - 1 : 0, i1 = std::min(o.i1 + 1, n - 1);
+                for (u32 j = o.j0 > 0 ? o.j0 - 1 : 0; j <= std::min(o.j1 + 1, n - 1); ++j) {
+                    auto at = std::lower_bound(ways.begin(), ways.end(), j * n + i0, [](const Way& w, u32 k) { return w.k < k; });
+                    for (; at != ways.end() && at->k <= j * n + i1; ++at) {
+                        const usize w = static_cast<usize>(at - ways.begin());
+                        for (usize p = w * each_way; p < (w + 1) * each_way; ++p) {
+                            if (over(*o.o, o.back, corner.x + static_cast<double>(spots[p].x), corner.z + static_cast<double>(spots[p].z), 0.0f)) spots[p].tops.push_back(o.top);
+                        }
+                    }
+                }
+            }
+        };
+        // First in three places a way: a tread deep enough misses none of them, and without one between there and here no
+        // way goes up (the side of every crate). Out over the edge at its end too: stairs may begin right behind it.
+        std::vector<TileSolids::Spot> spots;
+        constexpr u32 k_first[4] = {2, 5, 8, k_parts};
+        spots.reserve(ways.size() * 4);
+        for (const Way& w : ways) {
+            for (const u32 p : k_first) spots.push_back(spot_of(w, p));
+        }
+        tops(spots, 4);
+        {
+            usize at = 0;
+            std::erase_if(ways, [&](const Way& w) {
+                const TileSolids::Spot* here = &spots[4 * at++];
+                const std::vector<float>& end = here[3].tops;
+                const u32 q = w.out ? w.k : w.way == 0 ? w.k + 1 : w.k + n;
+                const float slope = 0.5f * (t.height[w.k] + t.height[q]); // (the ground's own; not a number: none)
+                bool ask = false;
+                const auto look = [&](float a, float b) {
+                    if (ask || !far_off(a, b)) return;
+                    const float low = std::min(a, b) + 0.1f, high = std::max(a, b) - 0.1f;
+                    const auto between = [&](float y) { return y > low && y < high; };
+                    ask = between(slope);
+                    for (int p = 0; p < 3 && !ask; ++p) ask = std::any_of(here[p].tops.begin(), here[p].tops.end(), between);
+                };
+                each(w.k, [&](float a, bool bare) {
+                    if (!w.out) {
+                        each(q, [&](float b, bool) { look(a, b); });
+                        return;
+                    }
+                    for (const float b : end) look(a, b);
+                    // (Perhaps to the ground there; and what is too high beside a flight is told as well: shut_out.)
+                    ask = ask || (!bare && (end.empty() || std::any_of(end.begin(), end.end(), [&](float b) { return far_off(a, b); })));
+                });
+                return !ask;
+            });
+        }
+        if (ways.empty()) return;
+        // What is stood on along each, every 5 cm.
+        spots.clear();
+        spots.reserve(ways.size() * k_parts);
+        for (const Way& w : ways) {
+            for (u32 p = 1; p <= k_parts; ++p) spots.push_back(spot_of(w, p));
+        }
+        tops(spots, k_parts);
+        for (TileSolids::Spot& spot : spots) {
+            const std::optional<double> ground = terrain.height_at(corner.x + static_cast<double>(spot.x), corner.z + static_cast<double>(spot.z));
+            if (ground && std::isfinite(*ground)) spot.tops.push_back(static_cast<float>(*ground));
+        }
+        // Up along way `w` from `low` to `high`, each time on to the highest within a step: no step twice within 0.15 m
+        // (planks leant on each other are no stairs).
+        const auto up = [&](usize w, bool there, float low, float high) {
+            float on = low;
+            int rose = -k_deep;
+            for (int p = 1; p < static_cast<int>(k_parts); ++p) {
+                const int spot = there ? p : static_cast<int>(k_parts) - p;
+                float next = -std::numeric_limits<float>::infinity();
+                for (const float y : spots[w * k_parts + static_cast<usize>(spot) - 1].tops) {
+                    if (y <= on + s.step_height) next = std::max(next, y);
+                }
+                if (!(next >= on - s.step_height)) continue; // (a gap between two treads)
+                if (next > on + 0.1f) {
+                    if (p - rose < k_deep) return false;
+                    rose = p;
+                }
+                on = next;
+            }
+            return high - on <= s.step_height && on - low > 0.1f && (high - on <= 0.1f || static_cast<int>(k_parts) - rose >= k_deep);
+        };
+        for (usize w = 0; w < ways.size(); ++w) {
+            const Way& way = ways[w];
+            const auto look = [&](float a, float b) {
+                if (!far_off(a, b)) return;
+                const bool ok = a < b ? up(w, true, a, b) : up(w, false, b, a);
+                if (way.out) {
+                    (ok ? m_out : m_shut).push_back({way.k, a, way.way, b});
+                } else if (ok) {
+                    m_legs.push_back({way.k, a, way.way, b});
+                    m_at.push_back({way.way == 0 ? way.k + 1 : way.k + n, b});
+                }
+                if (ok) m_at.push_back({way.k, a});
+            };
+            each(way.k, [&](float a, bool) {
+                if (way.out) {
+                    // (Not on to what lies under something there: the ground under a tread.)
+                    const std::vector<float>& there = spots[(w + 1) * k_parts - 1].tops;
+                    const auto room = [&](float b) { return std::none_of(there.begin(), there.end(), [&](float c) { return c > b + s.step_height && c < b + s.clearance; }); };
+                    if (std::any_of(there.begin(), there.end(), [&](float b) { return std::fabs(a - b) <= s.step_height && room(b); })) return;
+                    for (const float b : there) {
+                        if (room(b)) look(a, b);
+                    }
+                } else {
+                    each(way.way == 0 ? way.k + 1 : way.k + n, [&](float b, bool) { look(a, b); });
+                }
+            });
+        }
+        std::sort(m_at.begin(), m_at.end());
+        m_at.erase(std::unique(m_at.begin(), m_at.end()), m_at.end());
+    }
+    bool empty() const { return m_at.empty(); }
+    float step() const { return m_step; }
+    // Every place one goes on from (sample, height).
+    const std::vector<std::pair<u32, float>>& places() const { return m_at; }
+    bool at(u32 k, float y) const { return among(m_at, k, y); }
+    // Whether one goes from sample k at `y` to the one beside it, q, at `to`.
+    bool climbed(u32 k, u32 q, float y, float to) const {
+        if (m_legs.empty()) return false;
+        if (q < k) return climbed(q, k, to, y);
+        const u32 way = q == k + 1 ? 0u : 2u;
+        return has(m_legs, k, way, y, to);
+    }
+    // ... and out over the tile's edge that way, to anything; or to nothing but what is too high or low.
+    bool out(u32 k, float y) const { return any_way(m_out, k, y) != 0; }
+    // What one goes on to over the tile's edge that way (nothing known: as high as here).
+    float out_to(u32 k, u32 way, float y) const {
+        for (auto it = from(m_out, k); it != m_out.end() && it->k == k; ++it) {
+            if (it->way == way && std::fabs(it->y - y) < 0.02f) return it->to;
+        }
+        return y;
+    }
+    u32 shut_out(u32 k, float y) const { return any_way(m_shut, k, y) & ~any_way(m_out, k, y); }
+
+private:
+    static constexpr int k_deep = 3; // the least a tread is deep, 5 cm each
+    struct Leg {
+        u32 k = 0;
+        float y = 0.0f;
+        u32 way = 0;
+        float to = 0.0f;
+    };
+    static std::vector<Leg>::const_iterator from(const std::vector<Leg>& legs, u32 k) {
+        return std::lower_bound(legs.begin(), legs.end(), k, [](const Leg& a, u32 b) { return a.k < b; });
+    }
+    static bool has(const std::vector<Leg>& legs, u32 k, u32 way, float y, float to) {
+        for (auto it = from(legs, k); it != legs.end() && it->k == k; ++it) {
+            if (it->way == way && std::fabs(it->y - y) < 0.02f && std::fabs(it->to - to) < 0.02f) return true;
+        }
+        return false;
+    }
+    static u32 any_way(const std::vector<Leg>& legs, u32 k, float y) {
+        u32 out = 0;
+        for (auto it = from(legs, k); it != legs.end() && it->k == k; ++it) out |= std::fabs(it->y - y) < 0.02f ? 1u << it->way : 0u;
+        return out;
+    }
+    std::vector<Leg> m_legs, m_out, m_shut; // each in the order of its samples
+    std::vector<std::pair<u32, float>> m_at;
+    float m_step = 0.0f;
+};
+
+// The samples of `in` reached from those of `from` without a step too high (nor through a thin wall:
+// `walkable`, NavTile's), marked in `reached`.
+void reach(const std::vector<u8>& in, const std::vector<u8>& walkable, const std::vector<float>& height, float step, std::vector<u32>& from, std::vector<u8>& reached, const Flights& flights) {
+    constexpr u32 n = k_nav_side;
+    while (!from.empty()) {
+        const u32 k = from.back();
+        from.pop_back();
+        const u32 i = k % n, j = k / n;
+        const auto shut = [&](u32 s, u32 way) { return (walkable[s] & 3) == 3 && (u32{walkable[s]} >> (2 + way) & 1u) != 0; };
+        const auto look = [&](u32 q, u32 way) { // (+x, -x, +z, -z)
+            if (in[q] == 0 || reached[q] != 0 || !(std::fabs(height[q] - height[k]) <= step || flights.climbed(k, q, height[k], height[q])) || shut(k, way) || shut(q, way ^ 1u)) return;
+            reached[q] = 1;
+            from.push_back(q);
+        };
+        if (i > 0) look(k - 1, 1);
+        if (i + 1 < n) look(k + 1, 0);
+        if (j > 0) look(k - n, 3);
+        if (j + 1 < n) look(k + n, 2);
+    }
+}
+
 // A doorway the samples' middles all miss is gone through beside them (NavTile::asides): of those blocked,
 // something too near, the ones that alone join the ground on two sides.
-void pass_beside(NavTile& t, const std::vector<Near>& near, const TileSolids& solids, const NavSettings& s, const std::vector<u8>& deep, std::vector<u8>& blocked) {
+void pass_beside(NavTile& t, const std::vector<Near>& near, const TileSolids& solids, const NavSettings& s, const std::vector<u8>& deep, std::vector<u8>& blocked, const Flights& flights, const OtherFloor& other = {}) {
     constexpr u32 n = k_nav_side;
     std::vector<u8> ask(usize{n} * n, 0), open(usize{n} * n, 0), joins;
     std::vector<u32> spots(usize{n} * n, 0);
@@ -181,14 +413,17 @@ void pass_beside(NavTile& t, const std::vector<Near>& near, const TileSolids& so
                 if (ask[k] == 0 || spots[k] == k_all_spots) continue;
                 if (!(o.top > t.height[k] + s.step_height) || !(o.bottom < t.height[k] + s.clearance)) continue;
                 const DVec3 p = NavTile::sample_point(t.cell, i, j);
+                const float up = o.top - t.height[k] - s.step_height;
+                const bool flight = up < k_flight_rise * s.agent_radius && flights.at(static_cast<u32>(k), t.height[k]);
                 for (int q = 0; q < k_spots * k_spots; ++q) {
-                    if (over(*o.o, o.back, p.x + spot_x(q), p.z + spot_z(q), s.agent_radius)) spots[k] |= 1u << q;
+                    if (over(*o.o, o.back, p.x + spot_x(q), p.z + spot_z(q), flight ? up / k_flight_rise : s.agent_radius)) spots[k] |= 1u << q;
                 }
             }
         }
     }
     for (usize k = 0; k < spots.size(); ++k) spots[k] = ask[k] != 0 ? k_all_spots & ~spots[k] : 0;
-    find_joins(open, t.height, spots, s.step_height, joins);
+    const Climbed climbed = [&](u32 k, u32 q, float y, float to) { return flights.climbed(k, q, y, to); };
+    find_joins(open, t.height, spots, s.step_height, joins, other, flights.empty() ? Climbed{} : climbed);
     for (u32 k = 0; k < n * n; ++k) {
         if (joins[k] == 0) continue;
         // Of its free spots, the one nearest their middle.
@@ -227,7 +462,7 @@ bool ends_at(const LinkEnds& ends, u32 k, float y) {
 // What is stood on over and under a tile's own ground (NavTile::floors).
 // (`lid`: whether the ground hangs over the sample, stood on so high, or too near beside it; `surface`: the water's, under
 // which nothing deeper than wade_depth is stood on; `ends`: the links', got to by those.)
-void add_floors(NavTile& t, const world::Terrain& terrain, const std::vector<Near>& near, const TileSolids& solids, const NavSettings& s, const std::function<bool(u32, float)>& lid, const std::vector<float>& surface, const LinkEnds& ends) {
+void add_floors(NavTile& t, const world::Terrain& terrain, const std::vector<Near>& near, const TileSolids& solids, const NavSettings& s, const std::function<bool(u32, float)>& lid, const std::vector<float>& surface, const LinkEnds& ends, const Flights& flights) {
     constexpr u32 n = k_nav_side;
     constexpr u32 k_none = ~0u;
     if (near.empty() && solids.empty()) return;
@@ -296,10 +531,10 @@ void add_floors(NavTile& t, const world::Terrain& terrain, const std::vector<Nea
         for (usize k = 1; k < first.size(); ++k) first[k] += first[k - 1];
     };
     index();
-    // Of the surface over sample q within a step of `y`: which (k_none: none).
-    const auto beside = [&](u32 q, float y) {
+    // Of the surfaces over sample q which one steps on to from `y` over sample k beside it (k_none: none).
+    const auto beside = [&](u32 k, u32 q, float y) {
         for (u32 a = first[q]; a < first[q + 1]; ++a) {
-            if (std::fabs(places[a].y - y) <= s.step_height) return a;
+            if (std::fabs(places[a].y - y) <= s.step_height || flights.climbed(k, q, y, places[a].y)) return a;
         }
         return k_none;
     };
@@ -369,8 +604,8 @@ void add_floors(NavTile& t, const world::Terrain& terrain, const std::vector<Nea
     std::vector<u32> todo;
     for (u32 a = 0; a < static_cast<u32>(places.size()); ++a) {
         Place& p = places[a];
-        bool from = goes_on[a] != 0 || ends_at(ends, p.k, p.y);
-        each_beside(p.k, [&](u32 q, u32) { from = from || (t.walkable[q] != 0 && std::fabs(t.height[q] - p.y) <= s.step_height); });
+        bool from = goes_on[a] != 0 || flights.out(p.k, p.y) || ends_at(ends, p.k, p.y);
+        each_beside(p.k, [&](u32 q, u32) { from = from || (t.walkable[q] != 0 && (std::fabs(t.height[q] - p.y) <= s.step_height || flights.climbed(p.k, q, p.y, t.height[q]))); });
         if (!from) continue;
         p.reached = true;
         todo.push_back(a);
@@ -380,7 +615,7 @@ void add_floors(NavTile& t, const world::Terrain& terrain, const std::vector<Nea
         const u32 a = todo.back();
         todo.pop_back();
         each_beside(places[a].k, [&](u32 q, u32) {
-            const u32 b = beside(q, places[a].y);
+            const u32 b = beside(places[a].k, q, places[a].y);
             if (b == k_none || places[b].reached) return;
             places[b].reached = true;
             todo.push_back(b);
@@ -398,7 +633,7 @@ void add_floors(NavTile& t, const world::Terrain& terrain, const std::vector<Nea
         for (usize at = 0; at < part.size(); ++at) {
             const Place p = places[part[at]];
             each_beside(p.k, [&](u32 q, u32) {
-                const u32 b = beside(q, p.y);
+                const u32 b = beside(p.k, q, p.y);
                 if (b == k_none || !places[b].reached || places[b].floor != 0 || stamp[q] == parts) return;
                 stamp[q] = parts;
                 part.push_back(b);
@@ -421,6 +656,7 @@ void add_floors(NavTile& t, const world::Terrain& terrain, const std::vector<Nea
     }
     // What stands in the way on each, and the doorways between its rooms.
     const std::vector<u8> dry(usize{n} * n, 0);
+    std::vector<std::vector<u8>> all_blocked;
     for (const std::vector<u32>& on : floors) {
         NavTile& floor = t.floors.emplace_back();
         floor.cell = t.cell;
@@ -432,13 +668,23 @@ void add_floors(NavTile& t, const world::Terrain& terrain, const std::vector<Nea
             floor.height[k] = places[on[k]].y;
             floor.walkable[k] = 1;
         }
-        std::vector<u8> blocked(usize{n} * n, 0);
-        block_by_boxes(near, t.cell, s, floor.walkable, floor.height, blocked);
+        std::vector<u8>& blocked = all_blocked.emplace_back(usize{n} * n, u8{0});
+        block_by_boxes(near, t.cell, s, floor.walkable, floor.height, blocked, flights.places());
         solids.block(floor.walkable, floor.height, blocked);
         for (u32 k = 0; k < n * n; ++k) {
             if (floor.walkable[k] != 0 && ((!solids.empty() && solids.within(k, floor.height[k]) == TileSolids::Within::sure) || lid(k, floor.height[k]))) blocked[k] = 2;
         }
-        pass_beside(floor, near, solids, s, dry, blocked);
+    }
+    for (usize f = 0; f < t.floors.size(); ++f) {
+        NavTile& floor = t.floors[f];
+        std::vector<u8>& blocked = all_blocked[f];
+        pass_beside(floor, near, solids, s, dry, blocked, flights, [&](u32 k, float y, float off) {
+            if (t.walkable[k] != 0 && t.walkable[k] != 2 && std::fabs(t.height[k] - y) <= off) return t.height[k];
+            for (usize g = 0; g < t.floors.size(); ++g) {
+                if (g != f && t.floors[g].walkable[k] != 0 && all_blocked[g][k] == 0 && std::fabs(t.floors[g].height[k] - y) <= off) return t.floors[g].height[k];
+            }
+            return k_nan;
+        });
         for (u32 k = 0; k < n * n; ++k) {
             if (blocked[k] != 0) floor.walkable[k] = 0;
         }
@@ -449,24 +695,23 @@ void add_floors(NavTile& t, const world::Terrain& terrain, const std::vector<Nea
 // stairs: at its open side a step is as high as where it is taken, and from the middle of one sample to the next says
 // little of the way beside (up from the ground the third tread may be within a step there, and the fifth is not).
 // (`raised`: the samples of the tile's own floor stood on something, not the ground. Of two on the ground neither is a tread.)
-void shut_sides(NavTile& t, const std::vector<u8>& raised, const world::Terrain& terrain, const std::vector<Near>& near, const TileSolids& solids, const NavSettings& s) {
+void shut_sides(NavTile& t, const std::vector<u8>& raised, const world::Terrain& terrain, const std::vector<Near>& near, const TileSolids& solids, const NavSettings& s, const Flights& flights) {
     constexpr u32 n = k_nav_side;
     constexpr int k_parts = 5; // a tenth of a metre at a time
-    constexpr u32 k_own = ~0u;
     if (near.empty() && solids.empty()) return;
     const auto tile_of = [&](usize f) -> NavTile& { return f == 0 ? t : t.floors[f - 1]; };
     const usize floors = t.floors.size() + 1;
     struct Side {
         u32 k = 0, q = 0, way = 0;
         usize f = 0, g = 0; // the floors of the two (g none, `floors`: over the tile's edge, where the next one's is not known)
-        u32 of = k_own; // looked at only for the side `of` here: whether its flight is climbed that way by low steps
+        u32 of = 0; // the side this is looked at for (a leg: whether its flight is climbed that way, and by low steps)
         bool sheer = false; // more than a step to the ground there, whatever is between
     };
     std::vector<Side> sides;
     const auto next = [&](usize f, u32 k, u32 q) { // the floor one steps to there (none: `floors`)
         for (usize g = 0; g < floors; ++g) {
             const NavTile& there = tile_of(g);
-            if (there.walkable[q] != 0 && std::fabs(there.height[q] - tile_of(f).height[k]) <= s.step_height) return g;
+            if (there.walkable[q] != 0 && (std::fabs(there.height[q] - tile_of(f).height[k]) <= s.step_height || flights.climbed(k, q, tile_of(f).height[k], there.height[q]))) return g;
         }
         return floors;
     };
@@ -476,20 +721,19 @@ void shut_sides(NavTile& t, const std::vector<u8>& raised, const world::Terrain&
         if (k / n + 1 < n) fn(k + n, 2u);
         if (k / n > 0) fn(k - n, 3u);
     };
-    // Whether one climbs from sample k to those beside it but `but`: 0 no; 1 by steps lower than k_side_step for certain,
-    // a flight of stairs; 2 by more from middle to middle, which is one high step (a doorstep, a flight of such) or two low ones.
+    // Whether one climbs from sample k to those beside it but `but`.
     const auto climbs = [&](usize f, u32 k, u32 but) {
-        int out = 0;
+        bool out = false;
         each_beside(k, [&](u32 q, u32) {
-            if (q == but || out == 1) return;
+            if (q == but || out) return;
             const usize g = next(f, k, q);
             if (f == 0 && g == 0 && raised[k] == 0 && raised[q] == 0) return; // (the bare ground's slope)
             const float up = g != floors ? std::fabs(tile_of(g).height[q] - tile_of(f).height[k]) : 0.0f;
-            if (up > 0.1f) out = up <= k_side_step ? 1 : 2;
+            out = up > 0.1f;
         });
         return out;
     };
-    // (Those of the second kind looked at step by step as the side is.)
+    // (Looked at step by step as the side is: one high step, a doorstep or a flight of such, or two low ones.)
     std::vector<Side> legs;
     const auto look = [&](usize f, u32 k, u32 but, u32 of) {
         each_beside(k, [&](u32 q, u32 way) {
@@ -502,14 +746,12 @@ void shut_sides(NavTile& t, const std::vector<u8>& raised, const world::Terrain&
         for (u32 k = 0; k < n * n; ++k) {
             if (here.walkable[k] == 0 || here.walkable[k] == 2) continue;
             const u32 edges = (k % n + 1 == n ? 1u : 0u) | (k % n == 0 ? 2u : 0u) | (k / n + 1 == n ? 4u : 0u) | (k / n == 0 ? 8u : 0u);
-            const auto side = [&](u32 q, u32 way, usize g, bool sheer, int up) {
-                if (up == 0) return;
+            const auto side = [&](u32 q, u32 way, usize g, bool sheer, bool up) {
+                if (!up) return;
                 const u32 of = static_cast<u32>(sides.size());
-                sides.push_back({k, q, way, f, g, k_own, sheer});
-                if (up == 1) return;
+                sides.push_back({k, q, way, f, g, of, sheer});
                 look(f, k, q, of);
                 if (g != floors) look(g, q, k, of);
-                sides.back().of = of; // (to be told by those)
             };
             for (u32 way = 0; way < 4 && edges != 0; ++way) {
                 if ((edges >> way & 1u) != 0 && !(f == 0 && raised[k] == 0)) side(k, way, floors, false, climbs(f, k, k));
@@ -528,8 +770,7 @@ void shut_sides(NavTile& t, const std::vector<u8>& raised, const world::Terrain&
                 const usize g = next(f, k, q);
                 if (g == floors || tile_of(g).walkable[q] == 2 || !(std::fabs(tile_of(g).height[q] - here.height[k]) > k_side_step)) continue;
                 if (f == 0 && g == 0 && raised[k] == 0 && raised[q] == 0) continue;
-                const int up = climbs(f, k, q), other = up == 1 ? 1 : climbs(g, q, k);
-                side(q, way, g, false, up == 1 ? 1 : other == 1 ? 1 : std::max(up, other));
+                side(q, way, g, false, climbs(f, k, q) || climbs(g, q, k));
             }
         }
     }
@@ -562,17 +803,24 @@ void shut_sides(NavTile& t, const std::vector<u8>& raised, const world::Terrain&
         }
     }
     // (The ground as well: a hillside beside a house goes up as steep, and is walked.)
+    std::vector<u32> treads; // how many of a spot's tops are no ground
+    treads.reserve(spots.size());
     for (TileSolids::Spot& spot : spots) {
+        treads.push_back(static_cast<u32>(spot.tops.size()));
         const std::optional<double> ground = terrain.height_at(corner.x + static_cast<double>(spot.x), corner.z + static_cast<double>(spot.z));
         if (ground && std::isfinite(*ground)) spot.tops.push_back(static_cast<float>(*ground));
     }
-    // The most it goes up or down at once on the way there, and whether it ends that far off.
+    // The most it goes up or down at once on the way there (no more than it ends off, past an edge), and from where to where.
+    struct Jump {
+        float most = 0.0f, low = 0.0f, high = 0.0f;
+    };
     const auto jumps = [&](usize at) {
         const Side& side = sides[at];
         const bool past = side.g == floors;
         const float start = tile_of(side.f).height[side.k], to = past ? start : tile_of(side.g).height[side.q];
         const float lo = std::min(start, to) - (past ? s.step_height : 0.0f), hi = std::max(start, to) + (past ? s.step_height : 0.0f);
-        float before = start, most = 0.0f;
+        float before = start;
+        Jump jump;
         for (int p = 1; p <= k_parts; ++p) {
             float here = p == k_parts && !past ? to : -std::numeric_limits<float>::infinity();
             if (p < k_parts || past) {
@@ -581,22 +829,131 @@ void shut_sides(NavTile& t, const std::vector<u8>& raised, const world::Terrain&
                 }
                 if (!std::isfinite(here)) continue; // (a gap: as before it)
             }
-            most = std::max(most, std::fabs(here - before));
+            if (std::fabs(here - before) > jump.most) jump = {std::fabs(here - before), std::min(here, before), std::max(here, before)};
             before = here;
         }
-        return most > k_side_step && (!past || std::fabs(before - start) > k_side_step);
+        if (past) jump.most = std::min(jump.most, std::fabs(before - start));
+        return jump;
     };
-    std::vector<u8> stairs(own, 0); // the sides beside a flight climbed by low steps
-    for (usize at = 0; at < own; ++at) stairs[at] = sides[at].of == k_own ? 1 : 0;
+    // The sides beside a flight of stairs, and the legs of each.
+    std::vector<u8> stairs(own, 0);
+    std::vector<std::pair<u32, u32>> of; // (side, leg)
     for (usize at = own; at < sides.size(); ++at) {
-        if (stairs[sides[at].of] == 0 && !jumps(at)) stairs[sides[at].of] = 1;
+        of.push_back({sides[at].of, static_cast<u32>(at)});
+        if (stairs[sides[at].of] == 0 && jumps(at).most <= k_high_step) stairs[sides[at].of] = 1;
     }
+    std::sort(of.begin(), of.end());
+    // Up by more than a low step: one high one, or two low ones at once, over the open side. Then the tread between
+    // the two lies beside it.
+    const auto two = [&](usize at, const Jump& jump) {
+        for (auto leg = std::lower_bound(of.begin(), of.end(), std::pair<u32, u32>{static_cast<u32>(at), 0u}); leg != of.end() && leg->first == at; ++leg) {
+            for (usize p = leg->second * static_cast<usize>(k_parts); p < (leg->second + usize{1}) * static_cast<usize>(k_parts); ++p) {
+                for (u32 k = 0; k < treads[p]; ++k) {
+                    if (spots[p].tops[k] > jump.low + 0.08f && spots[p].tops[k] < jump.high - 0.08f) return true;
+                }
+            }
+        }
+        return false;
+    };
     for (usize at = 0; at < own; ++at) {
         const Side& side = sides[at];
-        if (stairs[at] == 0 || (!side.sheer && !jumps(at))) continue;
+        if (stairs[at] == 0) continue;
+        if (!side.sheer) {
+            const Jump jump = jumps(at);
+            if (!(jump.most > k_side_step) || (jump.most <= k_high_step && !two(at, jump))) continue;
+        }
         tile_of(side.f).walkable[side.k] |= static_cast<u8>(1u << (2 + side.way));
         if (side.g != floors) tile_of(side.g).walkable[side.q] |= static_cast<u8>(1u << (3 + side.way));
     }
+}
+
+// The samples a steep flight goes on from (k_flight), and the sides where it does not: between two of them where no tread
+// leads up, and from one of them where something stands across (a low rail, which does not stand in the way beside it there).
+void mark_flights(NavTile& t, const Flights& flights, const std::vector<Near>& boxes, const TileSolids& solids, const NavSettings& s) {
+    constexpr u32 n = k_nav_side;
+    if (flights.empty()) return;
+    const auto tile_of = [&](usize f) -> NavTile& { return f == 0 ? t : t.floors[f - 1]; };
+    const auto on = [](const NavTile& of, u32 k) { return (of.walkable[k] & k_flight) != 0; };
+    u32 last = ~0u;
+    for (const auto& [k, y] : flights.places()) {
+        for (usize f = 0; f <= t.floors.size(); ++f) {
+            NavTile& here = tile_of(f);
+            if ((here.walkable[k] & 1) == 0 || !(std::fabs(here.height[k] - y) < 0.02f)) continue;
+            here.walkable[k] |= static_cast<u8>(k_flight | flights.shut_out(k, y) << 2);
+        }
+    }
+    for (const auto& [k, y] : flights.places()) {
+        if (k == last) continue;
+        last = k;
+        for (usize f = 0; f <= t.floors.size(); ++f) {
+            NavTile& here = tile_of(f);
+            if (!on(here, k)) continue;
+            for (u32 way = 0; way < 4; way += 2) {
+                if (way == 0 ? k % n + 1 == n : k / n + 1 == n) continue;
+                const u32 q = way == 0 ? k + 1 : k + n;
+                bool shut = false;
+                for (usize g = 0; g <= t.floors.size(); ++g) {
+                    NavTile& there = tile_of(g);
+                    if (!on(there, q)) continue;
+                    const float off = std::fabs(there.height[q] - here.height[k]);
+                    if (!(off > flights.step()) || off > k_flight_steps * flights.step() || flights.climbed(k, q, here.height[k], there.height[q])) continue;
+                    there.walkable[q] |= static_cast<u8>(8u << way);
+                    shut = true;
+                }
+                if (shut) here.walkable[k] |= static_cast<u8>(4u << way);
+            }
+        }
+    }
+    // (From each so marked, its other sides too; and back from the one beside.)
+    std::vector<TileSolids::Crossing> ways;
+    last = ~0u;
+    const auto each_side = [&](const auto& fn) { // (sample, its floor, way, sample there, its floor: none past the edge or where there is nothing)
+        for (const auto& [k, y] : flights.places()) {
+            if (k == last) continue;
+            last = k;
+            for (usize f = 0; f <= t.floors.size(); ++f) {
+                const NavTile& here = tile_of(f);
+                if (!on(here, k)) continue;
+                for (u32 way = 0; way < 4; ++way) {
+                    const bool edge = way == 0 ? k % n + 1 == n : way == 1 ? k % n == 0 : way == 2 ? k / n + 1 == n : k / n == 0;
+                    if (edge) {
+                        fn(k, f, way, k, t.floors.size() + 1, flights.out_to(k, way, here.height[k]));
+                        continue;
+                    }
+                    const u32 q = way == 0 ? k + 1 : way == 1 ? k - 1 : way == 2 ? k + n : k - n;
+                    for (usize g = 0; g <= t.floors.size(); ++g) {
+                        const NavTile& there = tile_of(g);
+                        if ((there.walkable[q] & 1) == 0 || !(std::fabs(there.height[q] - here.height[k]) <= k_flight_steps * s.step_height)) continue;
+                        if (!on(there, q) && !(std::fabs(there.height[q] - here.height[k]) <= s.step_height)) continue;
+                        fn(k, f, way, q, g, there.height[q]);
+                    }
+                }
+            }
+        }
+    };
+    each_side([&](u32 k, usize f, u32 way, u32, usize, float to) {
+        ways.push_back({k, way, tile_of(f).height[k], to, false});
+    });
+    solids.find_crossed(ways);
+    for (const Near& o : boxes) {
+        for (u32 j = o.j0; j <= o.j1; ++j) {
+            auto at = std::lower_bound(ways.begin(), ways.end(), j * n + o.i0, [](const TileSolids::Crossing& w, u32 k) { return w.k < k; });
+            for (; at != ways.end() && at->k <= j * n + o.i1; ++at) {
+                constexpr int k_parts = TileSolids::Crossing::k_parts;
+                if (at->crossed || !(o.top > std::min(at->from, at->to) + s.step_height) || !(o.bottom < std::max(at->from, at->to) + s.clearance)) continue;
+                const DVec3 p = NavTile::sample_point(t.cell, at->k % n, at->k / n);
+                const double part = k_nav_spacing / k_parts * (at->way % 2 == 0 ? 1.0 : -1.0);
+                for (int q = 0; q <= k_parts && !at->crossed; ++q) at->crossed = o.top > at->at(q) + s.step_height && o.bottom < at->at(q) + s.clearance && over(*o.o, o.back, p.x + (at->way < 2 ? part * q : 0.0), p.z + (at->way < 2 ? 0.0 : part * q), 0.005f);
+            }
+        }
+    }
+    usize at = 0;
+    last = ~0u;
+    each_side([&](u32 k, usize f, u32 way, u32 q, usize g, float) {
+        if (!ways[at++].crossed) return;
+        tile_of(f).walkable[k] |= static_cast<u8>(4u << way);
+        if (g <= t.floors.size()) tile_of(g).walkable[q] |= static_cast<u8>(4u << (way ^ 1u));
+    });
 }
 
 // The floors' ground kept where one gets there from the tile's own, or may from the next tile or by a link (k_unsure).
@@ -621,7 +978,7 @@ void keep_reached(NavTile& t, const NavSettings& s, const LinkEnds& ends) {
             each_beside(k, [&](u32 q, u32 way) {
                 for (u32 g = 0; g <= t.floors.size(); ++g) {
                     const NavTile& there = tile_of(g);
-                    if (there.walkable[q] == 0 || !(std::fabs(there.height[q] - here.height[k]) <= s.step_height)) continue;
+                    if (there.walkable[q] == 0 || !(std::fabs(there.height[q] - here.height[k]) <= NavMap::step_between(NavMap::Sample::of(here.walkable[k], 0.0f), NavMap::Sample::of(there.walkable[q], 0.0f), s.step_height))) continue;
                     if (reached[g][q] != 0 || shut(here, k, way) || shut(there, q, way ^ 1u)) continue;
                     reached[g][q] = mark;
                     from.push_back({g, q});
@@ -847,6 +1204,9 @@ NavTile build_tile(world::CellCoord cell, const world::Terrain& terrain, std::sp
         }
         a = b;
     }
+    Flights flights;
+    flights.build(t, terrain, near, solids, s);
+    solids.set_flights(flights.places());
     // ...then low things are stood on (their top within a step of where one stands; the solids'
     // after the boxes, then once more each: a step of the one on the other)...
     const std::vector<float> first = solids.empty() ? std::vector<float>{} : t.height;
@@ -878,7 +1238,7 @@ NavTile build_tile(world::CellCoord cell, const world::Terrain& terrain, std::sp
     // ...then what stands in the way, from a step above where one stands up to head room.
     std::vector<u8> blocked(usize{n} * n, 0); // 1: something too near; 2: within a solid
     if (!near.empty() || !solids.empty()) {
-        block_by_boxes(near, cell, s, t.walkable, t.height, blocked);
+        block_by_boxes(near, cell, s, t.walkable, t.height, blocked, flights.places());
         solids.block(t.walkable, t.height, blocked);
         std::vector<u8> perhaps, high; // within a solid with no underside, or under an awning; stood on higher up
         std::vector<float> low;        // where one would have stood then
@@ -925,7 +1285,7 @@ NavTile build_tile(world::CellCoord cell, const world::Terrain& terrain, std::sp
                 }
                 if (!any) break;
                 too_near.assign(usize{n} * n, 0);
-                block_by_boxes(near, cell, s, ask, at, too_near);
+                block_by_boxes(near, cell, s, ask, at, too_near, flights.places());
                 solids.block(ask, at, too_near);
                 for (u32 k = 0; k < n * n; ++k) {
                     // (Too near something there as well: the first such kept, a doorway may go through it.)
@@ -943,7 +1303,7 @@ NavTile build_tile(world::CellCoord cell, const world::Terrain& terrain, std::sp
         for (u32 k = 0; k < n * n; ++k) {
             if (raised[k] != 0 && blocked[k] == 0 && lid(k, t.height[k])) blocked[k] = 2;
         }
-        pass_beside(t, near, solids, s, deep, blocked);
+        pass_beside(t, near, solids, s, deep, blocked, flights);
         for (usize k = 0; k < blocked.size(); ++k) {
             if (blocked[k] != 0) t.walkable[k] = 0;
         }
@@ -959,7 +1319,7 @@ NavTile build_tile(world::CellCoord cell, const world::Terrain& terrain, std::sp
                     reached[k] = 1;
                     from.push_back(k);
                 }
-                reach(in, t.walkable, t.height, s.step_height, from, reached);
+                reach(in, t.walkable, t.height, s.step_height, from, reached, flights);
                 for (u32 k = 0; k < n * n; ++k) {
                     if (reached[k] != 0 && before[k] == 0 && t.walkable[k] != 0) t.walkable[k] |= k_unsure;
                 }
@@ -972,7 +1332,7 @@ NavTile build_tile(world::CellCoord cell, const world::Terrain& terrain, std::sp
             // (Through what is walked only: not over a wall's top that something stands on.)
             std::vector<u8> up(usize{n} * n, 0);
             for (u32 k = 0; k < n * n; ++k) up[k] = high[k] != 0 && t.walkable[k] != 0 ? 1 : 0;
-            reach(up, t.walkable, t.height, s.step_height, from, reached);
+            reach(up, t.walkable, t.height, s.step_height, from, reached, flights);
             from_edge(up);
             for (u32 k = 0; k < n * n; ++k) {
                 if (high[k] == 0 || (t.walkable[k] != 0 && reached[k] != 0)) continue;
@@ -984,7 +1344,7 @@ NavTile build_tile(world::CellCoord cell, const world::Terrain& terrain, std::sp
                 reached[k] = t.walkable[k] != 0 && perhaps[k] == 0 && (t.walkable[k] & k_unsure) == 0 ? 1 : 0;
                 if (reached[k] != 0) from.push_back(k);
             }
-            reach(t.walkable, t.walkable, t.height, s.step_height, from, reached);
+            reach(t.walkable, t.walkable, t.height, s.step_height, from, reached, flights);
             from_edge(t.walkable);
             for (u32 k = 0; k < n * n; ++k) {
                 if (reached[k] == 0) t.walkable[k] = 0;
@@ -1001,8 +1361,9 @@ NavTile build_tile(world::CellCoord cell, const world::Terrain& terrain, std::sp
         t.height[k] = static_cast<float>(ground[usize{k / n + 1} * m + (k % n + 1)]);
     }
     for (const u8 w : t.walkable) t.walkable_count += w != 0 ? 1u : 0u;
-    add_floors(t, terrain, near, solids, s, lid, surface, ends);
-    shut_sides(t, raised, terrain, near, solids, s);
+    add_floors(t, terrain, near, solids, s, lid, surface, ends, flights);
+    shut_sides(t, raised, terrain, near, solids, s, flights);
+    mark_flights(t, flights, near, solids, s);
     keep_reached(t, s, ends);
     build_coarse(t, s.step_height);
     return t;
@@ -1017,7 +1378,7 @@ void build_coarse(NavTile& tile, float step_height) {
     const float step = (std::isfinite(step_height) ? step_height : 0.0f) + k_even;
     const auto sample = [&](u32 i, u32 j) {
         const usize k = usize{j} * n + i;
-        return NavMap::Sample{true, tile.walkable[k] != 0, tile.height[k], tile.walkable[k] == 2, (tile.walkable[k] & 3) == 3, (tile.walkable[k] & k_unsure) != 0, static_cast<u8>(tile.walkable[k] >> 2 & 15u)};
+        return NavMap::Sample::of(tile.walkable[k], tile.height[k]);
     };
     std::vector<std::pair<u32, u32>> todo;
     struct Sum {
@@ -1142,7 +1503,7 @@ NavMap::Sample NavMap::sample(i64 gi, i64 gj) const {
     const i64 i = gi - i64{c.x} * k_nav_side, j = gj - i64{c.z} * k_nav_side;
     if (i < 0 || j < 0 || i >= k_nav_side || j >= k_nav_side) return {}; // past i32's cells
     const usize k = static_cast<usize>(j) * k_nav_side + static_cast<usize>(i);
-    return {true, t->walkable[k] != 0, t->height[k], t->walkable[k] == 2, (t->walkable[k] & 3) == 3, (t->walkable[k] & k_unsure) != 0, static_cast<u8>(t->walkable[k] >> 2 & 15u)};
+    return Sample::of(t->walkable[k], t->height[k]);
 }
 
 usize NavMap::set_links(std::span<const Link> links) {
@@ -1483,7 +1844,7 @@ SearchState PathSearch::advance_as_is(u32 nodes) {
             else s = at_in(i, j);
             // (From deep water to deep water no step is too high: the bed is swum over.)
             const auto steps = [&](const NavMap::Sample& to) {
-                return (hs.deep && to.deep) || std::fabs(to.height - hs.height) <= step;
+                return (hs.deep && to.deep) || std::fabs(to.height - hs.height) <= NavMap::step_between(hs, to, step);
             };
             if (!s.walkable || !steps(s) || (d < 4 && apart(hs, s, d))) continue;
             if (d >= 4) {
@@ -1889,7 +2250,7 @@ bool PathSearch::end_walled_in(u64& looked, u64 budget) {
             if (!from.walkable) continue;
             // The search's move from `from` into `to`, as it checks it.
             const auto steps = [&](const NavMap::Sample& next) {
-                return (from.deep && next.deep) || std::fabs(next.height - from.height) <= step;
+                return (from.deep && next.deep) || std::fabs(next.height - from.height) <= NavMap::step_between(from, next, step);
             };
             if (!steps(to) || (d < 4 && apart(to, from, d))) continue;
             if (d >= 4) {
@@ -1940,7 +2301,7 @@ NavMap::Sample PathSearch::at(i64 i, i64 j) {
     const i64 li = i - i64{c.x} * k_nav_side, lj = j - i64{c.z} * k_nav_side;
     if (li < 0 || lj < 0 || li >= k_nav_side || lj >= k_nav_side) return {};
     const usize k = static_cast<usize>(lj) * k_nav_side + static_cast<usize>(li);
-    return {true, m_tile->walkable[k] != 0, m_tile->height[k], m_tile->walkable[k] == 2, (m_tile->walkable[k] & 3) == 3, (m_tile->walkable[k] & k_unsure) != 0, static_cast<u8>(m_tile->walkable[k] >> 2 & 15u)};
+    return NavMap::Sample::of(m_tile->walkable[k], m_tile->height[k]);
 }
 
 u32 PathSearch::floors_at(i64 i, i64 j) {
@@ -1994,7 +2355,7 @@ bool PathSearch::clear_line(i64 ai, i64 aj, i64 bi, i64 bj) const {
     if (last.aside && (std::llabs(across) > 1 || std::llabs(bj - aj) > 1)) return false;
     const auto ok = [&](i64 ci, i64 cj, const NavMap::Sample& from, int way) { // (`way`: 0 to 3, straight there)
         const NavMap::Sample s = m_map.sample(ci, cj);
-        return s.walkable && !s.aside && s.deep == swum && (swum || std::fabs(s.height - from.height) <= step) && !apart(from, s, way);
+        return s.walkable && !s.aside && s.deep == swum && (swum || std::fabs(s.height - from.height) <= NavMap::step_between(from, s, step)) && !apart(from, s, way);
     };
     const int along_x = si > 0 ? 0 : 1, along_z = sj > 0 ? 2 : 3;
     // From one floor to another as the search goes: straight only.
@@ -2015,7 +2376,7 @@ bool PathSearch::clear_line(i64 ai, i64 aj, i64 bi, i64 bj) const {
             i += si;
             j += sj;
             const NavMap::Sample there = m_map.sample(i, j);
-            if (!there.walkable || there.aside || there.deep != swum || (!swum && !(std::fabs(there.height - last.height) <= step)) || apart(past, there, along_z) || apart(beside, there, along_x)) return false;
+            if (!there.walkable || there.aside || there.deep != swum || (!swum && !(std::fabs(there.height - last.height) <= NavMap::step_between(there, last, step))) || apart(past, there, along_z) || apart(beside, there, along_x)) return false;
             last = there;
             nx += tx;
             nz += tz;

@@ -10990,10 +10990,27 @@ room over the water, or within 3.5 m of one (a stairwell). A search looks at
 the floor nearest its ends' heights, and walkers ask for the ground of the
 floor they stand on (`Underfoot`, walker_state.cpp).
 
-Known limits: a flight with steps over 0.2 m high and treads under 0.5 m
-deep, lying right along the map's samples, is lost 6 times in 10 (two of
-its treads lie between one sample and the next; turned by 5 degrees or
-more, none is lost);
+Stairs so steep that the next sample is more than `step_height` up or down
+(0.25 m up every 0.25 m) are looked at tread by tread: `Flights` (nav.cpp)
+takes the tops every 5 cm between two such samples, and where each is a step
+from the last and at least 0.15 m deep, one goes from the one to the other.
+Both are marked (128 in `NavTile::walkable`, `Sample::flight`): between two
+so marked one goes up to `k_flight_steps` times the step (0.9 m), and a side
+between them where the treads do not lead is shut. Beside a marked sample
+only what is higher than the flight could be there (1.2 m up a metre) stands
+in the way, so between two samples a side is shut where anything stands more
+than a step over the line between them (a low rail along a flight). Steps of 0.16 to 0.3 m on treads of 0.22 to 0.4 m are walked at
+any angle and place, of one piece or many. A flight may lie on the ground's
+layer below and on a floor above: a sample aside joins across the two.
+
+Known limits: a line pulled straight from the ground beside such a flight
+cuts over the corner of its second tread in about 1 of 80 ways, and from a
+deck beside its open side in about 1 of 20 (walkers go round); a rail under
+0.6 m along it may be stepped over; one step of more than 0.31 m in a flight
+of low ones is not found (as high as two low ones); between rails or walls a flight under
+1.3 m wide is lost in some places (1.2 m: 1 of 10, steep or not); on steps
+of 0.3 m and treads of 0.22 m (54 degrees) about 1 walker of 30 gets stuck,
+and of a crowd on high steps a few hop off the open side near the foot;
 doorways under 0.85 m may be lost, and so may a pavement
 narrower than 0.8 m between a wall and a kerb with a 0.3 m doorstep; a cellar
 under the sea's level whose stairs a tile's edge cuts off is lost in about 1
@@ -17165,8 +17182,7 @@ gone back for already, until the way on is free with 0.2 m to spare
 fro for good. A place beside a crowd behind a wall is none, nor is one
 standing by the door a reason to stop there. People who find no room in a
 small room push at its door for about 90 s and fail ("stuck") instead of
-arriving outside. Known limit: in about one house of 600 the map loses the
-stairs between its samples, and its upper floors are not walked to.
+arriving outside.
 
 A walker wedged among people standing slips through them only past one who
 has arrived and stands in its way, with a free spot beyond and the way

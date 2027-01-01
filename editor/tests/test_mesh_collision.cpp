@@ -1287,6 +1287,82 @@ GIANT_TEST("mesh collision: people walk from room to room up and down a building
     GIANT_CHECK(came * 200 >= all * 199);
 }
 
+GIANT_TEST("mesh collision: people walk up and down stairs of every size, set square or not, past each other") {
+    const std::string seed = giant::environment_path("GIANT_STAIRS_SEED").string();
+    std::mt19937 rng(seed.empty() ? 5u : static_cast<u32>(std::atoi(seed.c_str())));
+    const auto any = [&](double lo, double hi) { return lo + (hi - lo) * static_cast<double>(rng()) / 4294967296.0; };
+    int came = 0, all = 0, n = 0;
+#ifdef NDEBUG
+    const std::vector<float> rises = {0.18f, 0.22f, 0.25f, 0.28f, 0.3f}, treads = {0.22f, 0.25f, 0.3f, 0.36f};
+#else
+    const std::vector<float> rises = {0.25f}, treads = {0.25f, 0.3f};
+#endif
+    for (const float rise : rises) {
+        for (const float tread : treads) {
+            int here = 0, of = 0;
+            for (int turned = 0; turned < 2; ++turned, ++n) {
+                Walks f;
+                world::Entity ground;
+                ground.shape = world::Shape::plane;
+                ground.transform.position = {60.0, 0.0, 60.0};
+                ground.transform.scale = {140.0f, 1.0f, 140.0f};
+                f.state.scene.add(ground);
+                // 1.6 m wide, solid under its treads, up along x to a deck.
+                std::vector<Vec3> m;
+                const int steps = static_cast<int>(std::lround(3.0f / rise));
+                for (int k = 0; k < steps; ++k) add_box(m, {tread * static_cast<float>(k), 0.0f, -0.8f}, {tread * static_cast<float>(k + 1), rise * static_cast<float>(k + 1), 0.8f});
+                const float end = tread * static_cast<float>(steps), top = rise * static_cast<float>(steps);
+                add_box(m, {end, top - 0.3f, -2.5f}, {end + 5.0f, top, 2.5f});
+                const std::string path = f.file("stairs.glb");
+                write_file(path, {{k_plain, m}});
+                GIANT_CHECK(f.meshes->load(path).mesh != nullptr);
+                const double x = any(50.0, 70.0), z = any(50.0, 70.0), way = any(0.0, 6.28);
+                const DVec3 at{x, 0.0, z};
+                const Quat turn = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, turned != 0 ? static_cast<float>(way) : degrees_to_radians(static_cast<float>(90 * (n / 2 % 4))));
+                world::Entity e;
+                e.shape = world::Shape::mesh;
+                e.mesh = path;
+                e.transform.position = at;
+                e.transform.rotation = turn;
+                f.state.scene.add(e);
+                const auto spot = [&](bool up, double off, double across) {
+                    const Vec3 p = rotate(turn, Vec3{up ? end + static_cast<float>(off) : -static_cast<float>(off), up ? top : 0.0f, static_cast<float>(across)});
+                    return at + DVec3{static_cast<double>(p.x), static_cast<double>(p.y), static_cast<double>(p.z)};
+                };
+                std::vector<world::EntityId> who;
+                for (int k = 0; k < 4; ++k) who.push_back(f.person(spot(k % 2 != 0, 1.5 + 1.2 * (k / 2), -0.6) + DVec3{0.0, 0.02, 0.0}));
+                GIANT_CHECK(f.commands.execute("simulate", {{"on", true}}).ok);
+                f.physics.flush(f.state.scene);
+                f.walk({}, 1);
+                for (int round = 0; round < 3; ++round) {
+                    std::vector<DVec3> to;
+                    for (usize k = 0; k < who.size(); ++k) {
+                        const double across = any(-1.5, 1.5);
+                        to.push_back(spot((k + static_cast<usize>(round)) % 2 == 0, 1.5 + 1.2 * static_cast<double>(k / 2), across));
+                        (void)f.commands.execute("walk_to", {{"id", who[k]}, {"to", {to[k].x, to[k].y, to[k].z}}});
+                    }
+                    f.walk(who, 60);
+                    for (usize k = 0; k < who.size(); ++k) {
+                        ++of;
+                        const ai::Json w = f.walker(who[k]);
+                        if (!w.is_object()) continue; // (refused before it ever walked: no way there)
+                        const DVec3 feet{w["feet"][0].get<double>(), w["feet"][1].get<double>(), w["feet"][2].get<double>()};
+                        const bool there = w["phase"] == "arrived" && std::fabs(feet.y - to[k].y) < 0.3 && std::hypot(feet.x - to[k].x, feet.z - to[k].z) < 1.5;
+                        here += there ? 1 : 0;
+                        const Vec3 l = rotate(conjugate(turn), Vec3{static_cast<float>(feet.x - at.x), static_cast<float>(feet.y), static_cast<float>(feet.z - at.z)});
+                        if (!there) std::printf("  flight %d one %zu round %d: %s (%s) at %.2f %.2f %.2f, sent to height %.2f\n", n, k, round, w["phase"].get<std::string>().c_str(), w.value("reason", std::string()).c_str(), static_cast<double>(l.x), static_cast<double>(l.y), static_cast<double>(l.z), to[k].y);
+                    }
+                }
+            }
+            if (here != of) std::printf("  steps of %.2f m, %.2f deep: %d of %d came\n", static_cast<double>(rise), static_cast<double>(tread), here, of);
+            came += here;
+            all += of;
+        }
+    }
+    std::printf("  %d of %d came up or down\n", came, all);
+    GIANT_CHECK(came * 100 >= all * 99);
+}
+
 GIANT_TEST("mesh collision: people walk over a bridge and under it at once, and into a cave under the hill others walk on") {
     int came = 0, all = 0;
     for (const float turned : {0.0f, 25.0f, 45.0f, 70.0f}) {

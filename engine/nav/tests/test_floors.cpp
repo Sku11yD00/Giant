@@ -425,8 +425,7 @@ GIANT_TEST("nav floors: stairs of high steps and doorsteps are walked up as thos
             const double x = any(20.0, 44.0), z = any(20.0, 44.0), turned = any(0.0, 360.0); // (one by one: the order of arguments is the compiler's)
             const bool on_grid = n % 5 == 0;
             b.place({x, 0.0, z}, on_grid ? static_cast<float>(90 * (n / 5)) : static_cast<float>(turned));
-            // (Right along the map's samples two such treads lie between one and the next, more than a step: a known limit
-            // of its 0.5 m, 6 of 10 such ways over 160, and fewer up to some 3 degrees off.)
+            // (Right along the map's samples two such treads lie between one and the next, more than a step.)
             const bool two_apart = on_grid && n % 2 == 0 && 2.0f * rise > map_step;
             NavMap map;
             build(map, t, n % 4 >= 2 ? b.pieces() : std::vector<Obstacle>{b.o});
@@ -439,7 +438,7 @@ GIANT_TEST("nav floors: stairs of high steps and doorsteps are walked up as thos
             }
         }
         std::printf("  steps of %.2f m: %d of %d ways lost; right along the samples %d of %d\n", static_cast<double>(rise), lost, ways, along_lost, along);
-        GIANT_CHECK(lost == 0 && along_lost * 4 <= along * 3);
+        GIANT_CHECK(lost == 0 && along_lost == 0);
     }
 }
 
@@ -644,4 +643,237 @@ GIANT_TEST("nav floors: a doorstep on sloping ground is stepped over, up into th
         std::printf("  ground of %.0f degrees: %d of 16 doorsteps not stepped over\n", static_cast<double>(degrees), lost);
         GIANT_CHECK(lost == 0);
     }
+}
+
+GIANT_TEST("nav floors: a flight whose strip between wall and drop misses the samples just where it leaves the ground's floor is climbed") {
+    // (Of 800 houses within 6 degrees of cornerwise to the samples 6 were lost: these, and three from the walking towers.)
+    struct Spot { double x, z; float yaw; };
+    constexpr Spot k_spots[] = {{38.657, 41.828, 39.57f}, {43.769, 18.619, 313.99f}, {46.717, 52.158, 311.58f}, {33.584, 25.516, 310.98f}, {35.670, 12.093, 311.92f}, {35.574, 13.327, 138.94f},
+                                {50.8416, 74.1206, 317.861f}, {56.3084, 57.5498, 140.043f}, {64.3441, 76.8254, 224.920f}};
+    const world::Terrain t = level(0.0f);
+    int lost = 0, ways = 0;
+    for (const Spot& spot : k_spots) {
+        for (int n = 0; n < 6; ++n) { // (a few millimetres off as well; every other one with two storeys over it)
+            const int storeys = 2 + n % 2;
+            Built b = tower(storeys);
+            b.place({spot.x + 0.003 * (n / 2), 0.0, spot.z - 0.002 * (n / 2)}, spot.yaw);
+            NavMap map;
+            build(map, t, std::vector<Obstacle>{b.o});
+            for (int k = 0; k + 1 < storeys; ++k) {
+                for (int way = 0; way < 2; ++way) {
+                    const DVec3 from = at(b.o, {-2.0f, floor_at(k + way), 0.0f}), to = at(b.o, {-2.0f, floor_at(k + 1 - way), 0.0f});
+                    PathSearch s(map, from, to);
+                    ++ways;
+                    if (run(s) == SearchState::found && std::fabs(s.path().back().y - to.y) < 0.3 && std::fabs(s.path().front().y - from.y) < 0.3) continue;
+                    ++lost;
+                    std::printf("  at %.3f %.3f, yaw %.2f, %d storeys, from %d\n", b.o.origin.x, b.o.origin.z, static_cast<double>(spot.yaw), storeys, k + way);
+                }
+            }
+        }
+    }
+    std::printf("  %d of %d ways lost\n", lost, ways); // (80 before)
+    GIANT_CHECK(lost == 0);
+}
+
+namespace {
+// The most `path` goes up or down at once, looked at every 2 cm on whatever is on top there within 0.9 m of where one is.
+double highest_step(const std::vector<DVec3>& path, const Built& b) {
+    const Quat back = conjugate(b.o.rotation);
+    double most = 0.0, on = 0.0;
+    for (usize k = 0; k + 1 < path.size(); ++k) {
+        const DVec3 way = path[k + 1] - path[k];
+        const int parts = std::max(1, static_cast<int>(std::ceil(std::hypot(way.x, way.z) / 0.02)));
+        for (int p = k == 0 ? 0 : 1; p <= parts; ++p) {
+            const DVec3 d = path[k] + way * (static_cast<double>(p) / parts) - b.o.origin;
+            const Vec3 l = rotate(back, Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)});
+            double here = 0.0;
+            for (const Box& x : b.boxes) {
+                const double top = static_cast<double>(x.hi.y);
+                if (l.x >= x.lo.x && l.x <= x.hi.x && l.z >= x.lo.z && l.z <= x.hi.z && (k + static_cast<usize>(p) == 0 ? top < path[0].y + 0.2 : top <= on + 0.9)) here = std::max(here, top);
+            }
+            if (k != 0 || p != 0) most = std::max(most, std::fabs(here - on));
+            on = here;
+        }
+    }
+    return most;
+}
+// A flight 1.2 m wide of `steps` treads up along x from 0, solid under them, to a deck.
+Built flight_of(int steps, float rise, float tread) {
+    Built b;
+    for (int k = 0; k < steps; ++k) b.box({tread * static_cast<float>(k), 0.0f, -0.6f}, {tread * static_cast<float>(k + 1), rise * static_cast<float>(k + 1), 0.6f});
+    const float end = tread * static_cast<float>(steps), top = rise * static_cast<float>(steps);
+    b.box({end, top - 0.3f, -2.0f}, {end + 3.0f, top, 2.0f});
+    return b;
+}
+} // namespace
+
+GIANT_TEST("nav floors: stairs of every size are walked up and down, set square to the samples or not, over a tile's edge, of one piece or many") {
+    std::mt19937 rng(21);
+    const auto any = [&](double lo, double hi) { return lo + (hi - lo) * static_cast<double>(rng()) / 4294967296.0; };
+    const world::Terrain t = level(0.0f);
+    int lost = 0, ways = 0, hops = 0, n = 0;
+    for (const float rise : {0.16f, 0.18f, 0.2f, 0.22f, 0.25f, 0.28f, 0.3f}) {
+        for (const float tread : {0.22f, 0.25f, 0.3f, 0.36f}) {
+            for (int k = 0; k < 4; ++k, ++n) {
+                Built b = flight_of(static_cast<int>(std::lround(2.8f / rise)), rise, tread);
+                const float end = b.boxes.back().lo.x, top = b.boxes.back().hi.y;
+                const double x = any(20.0, 44.0), z = any(20.0, 44.0), over_edge = any(-3.0, 0.0), turned = any(0.0, 360.0);
+                b.place({k == 1 ? 64.0 + over_edge : k == 2 && n % 8 == 2 ? 63.98 - 0.08 * (n / 8 % 4) : x, 0.0, z}, k == 3 ? static_cast<float>(turned) : k == 1 ? 0.0f : static_cast<float>(90 * (n % 4)));
+                NavMap map;
+                build(map, t, n % 3 == 0 ? b.pieces() : std::vector<Obstacle>{b.o});
+                const DVec3 low = at(b.o, {-3.0f, 0.0f, 0.3f}), high = at(b.o, {end + 2.0f, top, -0.3f});
+                for (const bool up : {true, false}) {
+                    PathSearch s(map, up ? low : high, up ? high : low);
+                    ++ways;
+                    if (run(s) != SearchState::found || std::fabs(s.path().back().y - (up ? high.y : low.y)) > 0.3) {
+                        ++lost;
+                        std::printf("  steps of %.2f m, %.2f deep, %s, at %.2f %.2f: no way %s\n", static_cast<double>(rise), static_cast<double>(tread), k == 3 ? "turned" : k == 1 ? "over the edge" : "square", b.o.origin.x, b.o.origin.z, up ? "up" : "down");
+                    } else if (highest_step(s.path(), b) > static_cast<double>(NavSettings{}.step_height) + 0.01) {
+                        ++hops;
+                    }
+                }
+            }
+        }
+    }
+    std::printf("  %d of %d ways lost, %d over a side\n", lost, ways, hops);
+    GIANT_CHECK(lost == 0 && hops * 50 <= ways);
+}
+
+GIANT_TEST("nav floors: what is no stairs is not climbed: steps too high, planks leant on each other, the side of a flight") {
+    std::mt19937 rng(22);
+    const auto any = [&](double lo, double hi) { return lo + (hi - lo) * static_cast<double>(rng()) / 4294967296.0; };
+    const world::Terrain t = level(0.0f);
+    int climbed = 0, sides = 0, lost = 0;
+    constexpr int k_each = 40;
+    for (int n = 0; n < k_each * 3; ++n) {
+        const int kind = n % 3;
+        // (Steps half a metre high and as deep; a heap of planks 0.3 m up every 8 cm; a good flight, asked for from beside it.)
+        // (... or a gentle one, two of whose steps are as high as one of a steep flight.)
+        Built b = kind == 0 ? flight_of(6, 0.5f, 0.5f) : kind == 1 ? flight_of(10, 0.3f, 0.08f) : n % 2 != 0 ? flight_of(11, 0.25f, 0.25f) : flight_of(20, n % 4 == 0 ? 0.14f : 0.15f, 0.3f);
+        const float end = b.boxes.back().lo.x, top = b.boxes.back().hi.y;
+        const double x = any(20.0, 44.0), z = any(20.0, 44.0), turned = any(0.0, 360.0);
+        b.place({x, 0.0, z}, n % 2 == 0 ? static_cast<float>(90 * (n / 6 % 4)) : static_cast<float>(turned));
+        NavMap map;
+        build(map, t, n % 4 >= 2 ? b.pieces() : std::vector<Obstacle>{b.o});
+        const DVec3 high = at(b.o, {end + 1.5f, top, -0.3f});
+        PathSearch s(map, kind == 2 ? at(b.o, {0.5f * end, 0.0f, 1.6f}) : at(b.o, {-3.0f, 0.0f, 0.3f}), high);
+        const bool there = run(s) == SearchState::found && std::fabs(s.path().back().y - high.y) < 0.3;
+        if (kind != 2) climbed += there ? 1 : 0;
+        else if (!there) ++lost;
+        else sides += highest_step(s.path(), b) > static_cast<double>(NavSettings{}.step_height) + 0.01 ? 1 : 0;
+    }
+    std::printf("  %d of %d heaps climbed; of %d flights asked for from beside %d got up over the side, %d not at all\n", climbed, 2 * k_each, k_each, sides, lost);
+    // (Cut cornerwise from the ground to the second tread, now and then: 5 of 400. Walkers go round, as at any corner.)
+    GIANT_CHECK(climbed == 0 && lost == 0 && sides * 10 <= k_each);
+}
+
+GIANT_TEST("nav floors: a low rail along the middle of a flight is not stepped over, in one piece or many, at any angle") {
+    std::mt19937 rng(23);
+    const auto any = [&](double lo, double hi) { return lo + (hi - lo) * static_cast<double>(rng()) / 4294967296.0; };
+    const world::Terrain t = level(0.0f);
+    int over_it = 0, lost = 0, all = 0;
+    for (const float rise : {0.15f, 0.25f}) {
+        for (const float rail : {0.6f, 0.7f, 0.9f}) {
+            for (int n = 0; n < 12; ++n, ++all) {
+                // 2.4 m wide, the rail 5 cm; from one side to the other on the same tread: round by the foot or the top.
+                Built b;
+                const int steps = static_cast<int>(std::lround(2.8f / rise));
+                for (int k = 0; k < steps; ++k) {
+                    b.box({0.3f * static_cast<float>(k), 0.0f, -1.2f}, {0.3f * static_cast<float>(k + 1), rise * static_cast<float>(k + 1), 1.2f});
+                    b.box({0.3f * static_cast<float>(k), 0.0f, -0.025f}, {0.3f * static_cast<float>(k + 1), rise * static_cast<float>(k + 1) + rail, 0.025f});
+                }
+                const float end = 0.3f * static_cast<float>(steps), top = rise * static_cast<float>(steps);
+                b.box({end, top - 0.3f, -2.0f}, {end + 3.0f, top, 2.0f});
+                const double x = any(20.0, 44.0), z = any(20.0, 44.0), turned = any(0.0, 360.0);
+                b.place({x, 0.0, z}, n % 4 == 0 ? static_cast<float>(90 * (n / 4)) : static_cast<float>(turned));
+                NavMap map;
+                build(map, t, n % 2 != 0 ? b.pieces() : std::vector<Obstacle>{b.o});
+                const float on = 0.3f * static_cast<float>(steps / 2) + 0.15f, y = rise * static_cast<float>(steps / 2 + 1);
+                PathSearch s(map, at(b.o, {on, y, -0.6f}), at(b.o, {on, y, 0.6f}));
+                if (run(s) != SearchState::found) ++lost;
+                else over_it += highest_step(s.path(), b) > static_cast<double>(rail) - 0.05 ? 1 : 0;
+            }
+        }
+    }
+    std::printf("  %d of %d over the rail, %d lost\n", over_it, all, lost);
+    GIANT_CHECK(over_it == 0 && lost == 0);
+}
+
+GIANT_TEST("nav floors: a flight of low steps with one higher, its first, one on the way or its last, is walked up and down") {
+    std::mt19937 rng(31);
+    const auto any = [&](double lo, double hi) { return lo + (hi - lo) * static_cast<double>(rng()) / 4294967296.0; };
+    world::Terrain t;
+    for (int cz = -1; cz <= 1; ++cz) {
+        for (int cx = -1; cx <= 1; ++cx) t.set({cx, cz}, world::Terrain::Heights(usize{t.samples()} * t.samples(), 0.0f));
+    }
+    int lost = 0, all = 0;
+    for (const int odd : {0, 4, 15}) {
+        for (const float high : {0.22f, 0.27f, 0.3f}) {
+            for (int n = 0; n < 12; ++n) {
+                Built b;
+                float y = 0.0f;
+                for (int k = 0; k < 16; ++k) {
+                    y += k == odd ? high : 0.17f;
+                    b.box({0.3f * static_cast<float>(k), 0.0f, -0.8f}, {0.3f * static_cast<float>(k + 1), y, 0.8f});
+                }
+                b.box({4.8f, y - 0.3f, -2.0f}, {7.8f, y, 2.0f});
+                const double x = any(28.0, 36.0), turned = any(0.0, 360.0);
+                b.place({x, 0.0, 32.0}, n % 2 == 0 ? static_cast<float>(90 * (n / 2)) : static_cast<float>(turned));
+                NavMap map;
+                build(map, t, n % 3 == 0 ? b.pieces() : std::vector<Obstacle>{b.o});
+                const DVec3 foot = at(b.o, {-2.0f, 0.0f, 0.0f}), top = at(b.o, {6.3f, y, 0.0f});
+                for (const bool up : {true, false}) {
+                    ++all;
+                    const DVec3& end = up ? top : foot;
+                    PathSearch s(map, up ? foot : top, end);
+                    if (run(s) == SearchState::found && std::fabs(s.path().back().y - end.y) < 0.3) continue;
+                    ++lost;
+                    std::printf("  step %d of %.2f m, n %d, %s: no way\n", odd + 1, static_cast<double>(high), n, up ? "up" : "down");
+                }
+            }
+        }
+    }
+    std::printf("  %d of %d ways lost\n", lost, all);
+    GIANT_CHECK(lost == 0);
+}
+
+GIANT_TEST("nav floors: a flight of high steps is walked up from ground that slopes along or across it") {
+    std::mt19937 rng(24);
+    const auto any = [&](double lo, double hi) { return lo + (hi - lo) * static_cast<double>(rng()) / 4294967296.0; };
+    int lost = 0, all = 0;
+    for (const double slope : {0.15, 0.3}) {
+        // The ground up along +z.
+        world::Terrain t;
+        for (int cz = -1; cz <= 1; ++cz) {
+            for (int cx = -1; cx <= 1; ++cx) {
+                world::Terrain::Heights h(usize{t.samples()} * t.samples());
+                for (usize k = 0; k < h.size(); ++k) h[k] = static_cast<float>(slope * (world::k_cell_size * cz + static_cast<double>(k / t.samples()) * t.spacing() - 32.0));
+                t.set({cx, cz}, h);
+            }
+        }
+        for (const float rise : {0.16f, 0.25f, 0.27f, 0.3f}) {
+            for (int n = 0; n < 24; ++n, ++all) {
+                // Its treads go on down under the ground: it begins wherever that is.
+                Built b;
+                const float tread = n % 2 != 0 ? 0.25f : 0.3f;
+                const int steps = static_cast<int>(std::lround(3.0f / rise));
+                for (int k = -12; k < steps; ++k) b.box({tread * static_cast<float>(k), rise * static_cast<float>(k + 1) - 2.0f, -0.8f}, {tread * static_cast<float>(k + 1), rise * static_cast<float>(k + 1), 0.8f});
+                const float end = tread * static_cast<float>(steps), top = rise * static_cast<float>(steps);
+                b.box({end, top - 0.3f, -2.0f}, {end + 3.0f, top, 2.0f});
+                const double x = any(28.0, 36.0), turned = any(0.0, 360.0);
+                b.place({x, 0.0, 32.0}, n % 4 == 0 ? static_cast<float>(90 * (n / 4)) : static_cast<float>(turned));
+                NavMap map;
+                build(map, t, n % 3 == 0 ? b.pieces() : std::vector<Obstacle>{b.o});
+                DVec3 foot = at(b.o, {-5.0f, 0.0f, 0.2f});
+                foot.y = slope * (foot.z - 32.0);
+                const DVec3 high = at(b.o, {end + 1.5f, top, 0.0f});
+                PathSearch s(map, foot, high);
+                if (run(s) == SearchState::found && std::fabs(s.path().back().y - high.y) < 0.3) continue;
+                ++lost;
+                std::printf("  slope %.2f, steps of %.2f m, %.2f deep, n %d: no way\n", slope, static_cast<double>(rise), static_cast<double>(tread), n);
+            }
+        }
+    }
+    std::printf("  %d of %d flights lost\n", lost, all);
+    GIANT_CHECK(lost * 50 <= all);
 }

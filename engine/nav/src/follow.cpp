@@ -54,6 +54,7 @@ bool drops_away(const NavMap& map, const DVec3& from, const DVec3& to, bool* int
     const double most = static_cast<double>(map.settings().step_height);
     double height = from.y;
     bool wet = false, stood = false;
+    NavMap::Sample last;
     i64 li = 0, lj = 0;
     for (double k = 0.0; k <= steps; k += 1.0) {
         const double t = steps > 0.0 ? k / steps : 0.0;
@@ -68,10 +69,11 @@ bool drops_away(const NavMap& map, const DVec3& from, const DVec3& to, bool* int
         }
         if (stood) {
             if (into_water != nullptr) *into_water = s.deep && !wet;
-            if (!std::isfinite(s.height) || static_cast<double>(s.height) < height - most || (s.deep && !wet)) return true;
+            if (!std::isfinite(s.height) || static_cast<double>(s.height) < height - (static_cast<double>(NavMap::step_between(last, s, static_cast<float>(most)))) || (s.deep && !wet)) return true;
         }
         // (Something too high to step on is a wall there: the ground before it still counts.)
-        if (std::isfinite(s.height) && (!stood || static_cast<double>(s.height) <= height + most)) {
+        if (std::isfinite(s.height) && (!stood || static_cast<double>(s.height) <= height + (static_cast<double>(NavMap::step_between(last, s, static_cast<float>(most)))))) {
+            last = s;
             height = static_cast<double>(s.height);
             wet = s.deep;
             stood = true;
@@ -95,7 +97,7 @@ bool walled(const NavMap& map, const DVec3& from, const DVec3& to) {
     const i64 ei = NavMap::sample_of(to.x), ej = NavMap::sample_of(to.z);
     const float step = map.settings().step_height + 1e-3f;
     float height = 0.0f;
-    u32 shut = 0;       // the sample's before
+    NavMap::Sample last; // the sample before
     bool stood = false; // (off the edge of what is walked, it is on its way out first)
     i64 li = 0, lj = 0;
     for (double k = 0.0; k <= steps; k += 1.0) {
@@ -113,12 +115,12 @@ bool walled(const NavMap& map, const DVec3& from, const DVec3& to) {
             continue;
         }
         // (Up or down: a corner is not cut over a stair's open side by hopping off it either.)
-        if (stood && std::fabs(s.height - height) > step) return true;
+        if (stood && std::fabs(s.height - height) > NavMap::step_between(last, s, step)) return true;
         // (Over the open side of a flight of stairs; both ways at once at a corner.)
         const u32 ways = (di > 0 ? 1u : di < 0 ? 2u : 0u) | (dj > 0 ? 4u : dj < 0 ? 8u : 0u);
         const u32 back = (di > 0 ? 2u : di < 0 ? 1u : 0u) | (dj > 0 ? 8u : dj < 0 ? 4u : 0u);
-        if (stood && k > 0.0 && ((shut & ways) != 0 || (u32{s.shut} & back) != 0)) return true;
-        shut = s.shut;
+        if (stood && k > 0.0 && ((u32{last.shut} & ways) != 0 || (u32{s.shut} & back) != 0)) return true;
+        last = s;
         height = s.height;
         stood = true;
     }
