@@ -28,6 +28,7 @@
 #include <Jolt/Physics/Collision/CollidePointResult.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/ManifoldBetweenTwoFaces.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
@@ -2415,6 +2416,7 @@ struct PhysicsWorld::Impl {
         // Plain types, not Jolt's SIMD ones (no alignment padding).
         Vec3 velocity{}; // how it moved in the last step (Jolt keeps the speed asked for)
         float vertical = 0.0f; // the speed up it was given in the last step
+        float ground_rise = 0.0f; // the speed up of what it stood on, as its last step began
         DVec3 previous{}; // where it was before the last step
         bool held = false;
         // Climbing (CharacterInput::climb): on the wall with this normal (flat, unit).
@@ -2535,6 +2537,90 @@ struct PhysicsWorld::Impl {
         }
     }
     bool is_character_body(JPH::BodyID b) const { return character_bodies.contains(b.GetIndexAndSequenceNumber()); }
+    // Who stands on something that moves (a boat's deck, a lift) takes its step as if that stood still and all else went
+    // past it, and is carried along with it once all have stepped (`carried_along`). Stepped as the world sees it, what
+    // it meets would be where it was a step ago and itself ahead of that by the deck's way, and how far it got be judged
+    // with that way in it: no step is climbed on a deck faster than one walks.
+    struct Deck final : JPH::CharacterContactListener {
+        const Impl* impl = nullptr;
+        JPH::RVec3 centre = JPH::RVec3::sZero(); // of what is stood on, and how it moves
+        JPH::Vec3 linear = JPH::Vec3::sZero();
+        JPH::Vec3 angular = JPH::Vec3::sZero();
+        void OnAdjustBodyVelocity(const JPH::CharacterVirtual*, const JPH::Body& body, JPH::Vec3& v, JPH::Vec3& w) override {
+            // (Others' own bodies are put where they are, with no speed: theirs is what carries them.)
+            if (const auto it = impl->character_bodies.find(body.GetID().GetIndexAndSequenceNumber()); it != impl->character_bodies.end()) {
+                v = it->second->body->GetGroundVelocity();
+            }
+            v -= linear + angular.Cross(JPH::Vec3(body.GetCenterOfMassPosition() - centre));
+            w -= angular;
+        }
+    };
+    Deck deck;
+    struct Ride {
+        Character* who = nullptr;
+        JPH::BodyID on;
+        Vec3 speed{};
+    };
+    std::vector<Ride> carried_along; // in this step
+    // What may be in the way of one carried along: all that does not go with it (the deck itself, others aboard,
+    // what is loaded on it).
+    struct PassedBy final : JPH::BodyFilter {
+        const Impl& impl;
+        JPH::BodyID deck;
+        JPH::Vec3 speed;
+        const NotItsOwn& others;
+        PassedBy(const Impl& i, JPH::BodyID on, JPH::Vec3Arg v, const NotItsOwn& o) : impl(i), deck(on), speed(v), others(o) {}
+        bool ShouldCollide(const JPH::BodyID& id) const override { return id != deck && !impl.is_character_body(id) && others.ShouldCollide(id); }
+        bool ShouldCollideLocked(const JPH::Body& b) const override {
+            return !b.IsSensor() && (b.IsStatic() || (b.GetLinearVelocity() - speed).LengthSq() > k_passing * k_passing);
+        }
+    };
+    static constexpr float k_passing = 3.0f; // m/s; slower past each other, they meet in their own steps
+    // Whether it stands on what moves at `ground` (then `deck` is that).
+    bool on_deck(const JPH::CharacterVirtual& cv, const JPH::Vec3& ground) {
+        if (!(ground.LengthSq() > 1e-6f)) return false;
+        const JPH::BodyLockRead lock(system.GetBodyLockInterface(), cv.GetGroundBodyID());
+        if (!lock.Succeeded() || lock.GetBody().IsStatic()) return false;
+        deck.impl = this;
+        deck.centre = lock.GetBody().GetCenterOfMassPosition();
+        deck.linear = lock.GetBody().GetLinearVelocity();
+        deck.angular = lock.GetBody().GetAngularVelocity();
+        return true;
+    }
+    void carry_along(float dt) {
+        const auto broad = system.GetDefaultBroadPhaseLayerFilter(layers::moving);
+        const auto layer = system.GetDefaultLayerFilter(layers::moving);
+        for (const Ride& r : carried_along) {
+            Character& c = *r.who;
+            JPH::CharacterVirtual& cv = *c.body;
+            const JPH::Vec3 speed = to_jolt(r.speed), by = speed * dt;
+            const NotItsOwn others(*this, c.desc.user, &c);
+            const PassedBy passed(*this, r.on, speed, others);
+            struct Any final : JPH::CastShapeCollector {
+                bool met = false;
+                void AddHit(const JPH::ShapeCastResult&) override {
+                    met = true;
+                    ForceEarlyOut();
+                }
+            } way;
+            const JPH::RShapeCast cast = JPH::RShapeCast::sFromWorldTransform(cv.GetShape(), JPH::Vec3::sOne(), cv.GetCenterOfMassTransform(), by);
+            system.GetNarrowPhaseQuery().CastShape(cast, {}, cv.GetPosition(), way, broad, layer, passed);
+            if (way.met) { // (a quay's wall, a tunnel's mouth: along it, or left behind by what it stood on)
+                const JPH::RVec3 from = cv.GetPosition();
+                const JPH::Vec3 asked = cv.GetLinearVelocity();
+                cv.SetLinearVelocity(speed);
+                cv.Update(dt, JPH::Vec3::sZero(), broad, layer, passed, {}, temp);
+                const JPH::Vec3 went(cv.GetPosition() - from);
+                c.velocity = from_jolt(to_jolt(c.velocity) - speed + went / dt);
+                cv.SetLinearVelocity(asked);
+                cv.RefreshContacts(broad, layer, others, {}, temp);
+            } else {
+                cv.SetPosition(cv.GetPosition() + by);
+            }
+            cv.UpdateGroundVelocity(); // (as the world sees it again)
+        }
+        carried_along.clear();
+    }
     void index_character(const Character& c) { character_bodies.insert_or_assign(c.body->GetInnerBodyID().GetIndexAndSequenceNumber(), &c); }
     CharacterId next_character = 1;
 
@@ -3774,7 +3860,10 @@ struct PhysicsWorld::Impl {
         }
         // Not on its way up off the ground (a jump), by the speed it was
         // given: walking up a slope rises without leaving it.
-        const bool towards_ground = c.vertical - ground.GetY() < 0.1f;
+        // (What it stands on may start down all at once, a lift: it goes down with that as down a step.)
+        const bool sinks = ground.GetY() < c.ground_rise && (c.ground_rise - ground.GetY()) * dt < c.desc.step_height;
+        const bool towards_ground = c.vertical - (sinks ? c.ground_rise : ground.GetY()) < 0.1f;
+        c.ground_rise = ground.GetY();
         JPH::Vec3 out;
         // On ground it can walk, gravity presses it into the ground and no more: none of it along a
         // slope, down which it would creep (a giant's instep) while standing still.
@@ -3825,18 +3914,29 @@ struct PhysicsWorld::Impl {
         // A fall's speed has an end (air): no endless speed-up into a world still empty.
         out.SetY(std::clamp(out.GetY(), -k_max_character_speed, k_max_character_speed));
         c.vertical = out.GetY();
-        cv.SetLinearVelocity(out);
+        const JPH::BodyID on = cv.GetGroundBodyID();
+        const bool rides = on_deck(cv, ground);
+        const JPH::Vec3 along = rides ? ground : JPH::Vec3::sZero();
+        const JPH::Vec3 over_deck = out - along;
+        if (rides) cv.SetListener(&deck);
+        cv.SetLinearVelocity(over_deck);
         JPH::CharacterVirtual::ExtendedUpdateSettings update;
         update.mStickToFloorStepDown = JPH::Vec3(0.0f, -std::max(c.desc.step_height, 0.05f), 0.0f);
         update.mWalkStairsStepUp = JPH::Vec3(0.0f, c.desc.step_height, 0.0f);
         const JPH::RVec3 from = cv.GetPosition();
         cv.ExtendedUpdate(dt, gravity, update, system.GetDefaultBroadPhaseLayerFilter(layers::moving),
                           system.GetDefaultLayerFilter(layers::moving), NotItsOwn(*this, c.desc.user, &c), {}, temp);
-        const bool over = towards_ground && !calm && over_corner(c, from, out, want, gravity, dt);
+        const bool over = towards_ground && !calm && over_corner(c, from, over_deck, want, gravity, dt);
         c.velocity = from_jolt(JPH::Vec3(cv.GetPosition() - from) / dt);
         if (over) { // (put down on the edge's rim it may be pushed off it: no speed of its own, which would build up step by step)
-            const float fast = std::hypot(c.velocity.x, c.velocity.z), most = std::hypot(out.GetX(), out.GetZ());
+            const float fast = std::hypot(c.velocity.x, c.velocity.z), most = std::hypot(over_deck.GetX(), over_deck.GetZ());
             if (fast > most) c.velocity = {c.velocity.x * most / fast, c.velocity.y, c.velocity.z * most / fast};
+        }
+        if (rides) {
+            cv.SetListener(nullptr);
+            cv.SetLinearVelocity(out);
+            c.velocity = from_jolt(to_jolt(c.velocity) + along);
+            carried_along.push_back({&c, on, from_jolt(along)});
         }
         if (calm) { // (pushed out of what it grew into: no run into it)
             c.against.clear();
@@ -5060,6 +5160,7 @@ u32 PhysicsWorld::step(double seconds) {
                 c.jump_wait = std::max(0.0f, c.jump_wait - static_cast<float>(k_step_seconds));
             }
         }
+        m_impl->carry_along(static_cast<float>(k_step_seconds));
         m_impl->steady(static_cast<float>(k_step_seconds));
         m_impl->keep_middles();
         m_impl->let_ride();
