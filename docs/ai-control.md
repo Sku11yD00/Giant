@@ -156,7 +156,7 @@ request, Claude's service retries it on the model it recommends instead
 | `set_entity` | yes, undoable | Changes any fields of one entity: each is listed under [What `set_entity` takes](#what-set_entity-takes). |
 | `delete_entities` | yes, undoable | Removes entities by id |
 | `get_entity`, `list_entities` | no | Reads entities (outliner order); `get_entity` adds `simulated` (position, rotation) while simulating has moved one |
-| `get_lighting`, `set_lighting` | `set` is undoable | Sun height and direction, sun, sky and ground light, exposure |
+| `get_lighting`, `set_lighting` | `set` is undoable | Sun height and direction, sun, sky and ground light, exposure; `eclipse` (-1 to 1): how far the moon covers the sun by day, 0 clear of it, 1 or -1 total (0 to 1, then -1 to 0: it crosses). The land dims only near the full; then the corona, stars, street lamps lit by night, and a dusk all round the horizon |
 | `get_clear_color`, `set_clear_color` | `set` is undoable | The sky colour, which is also the background |
 | `new_scene`, `load_scene` | yes, undoable | Empties the scene, or loads a `.scene.json` file |
 | `save_scene` | writes a file | Saves the scene as JSON text (meshes by path) |
@@ -186,7 +186,7 @@ request, Claude's service retries it on the model it recommends instead
 | `add_scatter_biome` | yes, undoable | A ready-made set of layers: `preset` `forest`, `meadow`, `riverbank` (by water: `create_water`), `rocky_slope` or `trailside` (along the ground recipe's paths: stones and roots at their edges, sticks and pebbles on the verge, none on the surface; followed live as a path moves), from `items` by role (`trees`, `bushes`, `rocks`, `grass`, `reeds`, `flowers`, `roots`, `sticks`, `pebbles`, those of the preset; while simulating, scatter other than trees under a deep dent is crushed and the rest sinks with the ground, back on a stop; each a list of items as `add_scatter_layer`'s; a role left out has no layer, and nodes keeping clear of it go with it; a role the preset has not is refused). Layers named `<prefix>_<role>` (`prefix` default the preset), `seed`. `area` {from, to} and `outline` (3 or more [x, z] points) hold its graph layers (an area or outline node after each graph's first points). Grass and flowers are dense layers, held by the same `area` and `outline` (their own, through their mask) and kept out of water (`keep_out_of_water`: lakes, rivers and the sea alike); a biome whose dense items would take the scene's dense layers past 16 items is refused. Reeds and riverbank stones are `along` the water's lines (lakes' shores and rivers' banks, not the sea's): reeds in rows 0.3 and 0.9 m either side of a lake's edge and out from a river's. The rest are graphs whose shared rules are library graphs (`biome/gentle_ground`, `biome/steep_ground`, `biome/thin_by_noise`, `biome/dry_land`, `biome/near_water`) added when missing, kept when there (edit one with `set_scatter_subgraph` and every layer running it follows). One undo takes it all back. Returns `layers` and `graphs_added` |
 | `get_scatter` | read-only | The layers (every field, `points` each) and `cells`, `points`, `instances` (what they draw), `building` (0 when all are placed), `cells_cut_short`, `cells_placed` (ever), `cells_unchanged` (of them, placed again just as they were drawn: another layer was edited, so nothing in them is drawn again), `results_discarded` (placements that came back after a newer one was started, ever: a slider dragged), and `far` (the scatter past where placements are drawn: what `set_far_scatter` returns) |
 | `set_far_scatter` | view only, not saved | Far scatter: past where placements are drawn one by one (2 km), each cell's are one block of data (how high they stand, how much ground they cover and their colour, by 8 m squares; nothing kept of each), made on a worker thread and shown by the voxel far field (`voxel_far_field`, which is held to begin where the tiles do; with it or `voxel_world` off nothing is made), so forests reach the horizon for no instance. Nearer cells the scatter's instance budget leaves out (counted in `get_scatter` `cells_cut_short`) are tiles too, and the far field then begins just before the nearest of them, so a forest too dense to draw to 2 km is drawn near and stood for past that (every small still thing past that distance is then voxels, not its mesh). `on` (default true), `radius` (metres, 0 to 16384; default 8192). Returns `on`, `radius`, `tiles` (cells held), `points` (placements they stand for), `groups`, `building` (0 when all are made), `made`, `left_out` and `far_field_from` (metres the far field is held to begin within: just before the nearest tile, counting how far below the camera the tiles are; null: no tile held) and `budget_edge` (metres, level, to the nearest cell the scatter's budget left to the tiles; null: none) |
-| `set_time` | yes, undoable | The scene's clock: `on` (it places the light instead of set_lighting's sun angles; colour and intensity stay), `hours` (local solar time, 0 to 24, 24 is 0), `day` (1 to 365; 80 the spring equinox, 172 midsummer in the north), `latitude` (-90 to 90), `north_degrees` (the compass heading the world's -Z points to), `speed` (game seconds a real second in play or simulating with `clock`, 0 still; default 60), `seasons` (0 to 1, default 1: how far leaves and grass turn with the date; none within 15 degrees of the equator) and `season_day` (holds them at a day of the northern year, 290 high autumn, with the clock off too; 0 the date's). Starts from the time shown now (as play left it). At night the moon is the light (lit by its phase), the sky's light falls to what the moon and stars give, and the stars turn overhead (with a weather's sky; clouds hide them) |
+| `set_time` | yes, undoable | The scene's clock: `on` (it places the light instead of set_lighting's sun angles; colour and intensity stay), `hours` (local solar time, 0 to 24, 24 is 0), `day` (1 to 365; 80 the spring equinox, 172 midsummer in the north), `latitude` (-90 to 90), `north_degrees` (the compass heading the world's -Z points to), `speed` (game seconds a real second in play or simulating with `clock`, 0 still; default 60), `seasons` (0 to 1, default 1: how far leaves and grass turn with the date, and leaves fall; none within 15 degrees of the equator) and `season_day` (holds them at a day of the northern year, 290 high autumn, with the clock off too; 0 the date's). Starts from the time shown now (as play left it). At night the moon is the light (lit by its phase), the sky's light falls to what the moon and stars give, and the stars turn overhead (with a weather's sky; clouds hide them) |
 | `set_weather` | yes, undoable | The scene's weather: an atmosphere the sun shines through, clouds that drift on the wind and shade the ground, height fog. From `preset` (`clear`, `fair`, `cloudy`, `overcast`, `rain`, `storm`, `thunderheads`, `snow`, `blizzard`, `arctic` (a hard frost by a sea of floes), `fog`, `sandstorm`) if given, else the weather now, then the fields given: `cloud_cover`, `cloud_density` (0 to 1), `high_clouds` (0 to 1: thin wisps of ice cloud far above the rest; 0.3 by default), `rainbow` (0 to 1: how plain the rainbow is where rain falls in sunlight, opposite a sun lower than 42 degrees; 1 by default, 0 for none), `aurora` (0 to 1: the northern lights in the night sky, faint and low towards the pole to overhead at 1; 0 by default), `cloud_base` and `cloud_thickness` (metres), `cloud_scale` (1: about 3 km clouds), `wind_direction_degrees` (where it blows to, 0 north, 90 east), `wind_speed` (m/s), `fog_density` (0.6, the fog preset: about 85 m mostly hidden; 1, dense: about 15 m), `fog_height` (metres it thins by half), `haze` (default 1), `dust` (0 to 1: sand or dust blown through the air; 0.2 hides things about 2.9 km away, 0.5 about 460 m, 1 about 115 m; the sun dims and reddens, and it streams over dry ground in a wind), `dust_color` ([r, g, b] linear, the land's: a preset leaves it; sand by default), `precipitation` (how hard it rains or snows), `temperature` (degrees C: snow at -1 and below, rain at 2 and above, sleet between; warm melts snow), `storms` (0 to 1: thunderstorms with anvils, rain shafts and lightning round the horizon, the 12 nearest out to 120 km at most), `changes` (0 to 1: the weather wanders on its own from these values in 2 h spells that turn all through (clear to overcast takes about an hour), clearer and wetter and back, small swings low; at 1 four steps wetter (fair to storm) or two drier; snow when cold), `weather_seconds` (puts the weather's clock there to jump ahead; given alone it changes nothing else and is no undo step; game saves keep the clock), `extreme_cold` (0 off, 1 on: a deep freeze over whatever weather it is, -35 degrees or below: snow, never rain; sea smoke off open water; ponds over in under a minute, the sea in about three; a preset leaves it as it is), `wetness`, `snow_cover`, `ice` and `sea_ice` (0 to 1, ice: still water frozen over, out from the shallows; it freezes below 0 degrees and thaws above; sea_ice: the sea's floes, scattered at 0.1, closed at 1, from -1.8 degrees and a third as fast, never whole under wind, and the waves die down under it; the one given puts the ground there now, the other stays as it is, or from no weather starts at the weather's start value; they are also how a new scene starts, so a preset's alone leave the ground as it is; it then wets, dries, snows over and thaws as time passes). `over_seconds` blends the view over that long from what shows (from no weather: at once; the scene saves the end) |
 | `simulate` | view only, not undoable | `on`: starts or stops simulating physics, like a play button. Dynamic entities fall, collide and rest on what else collides (fixed entities, kits, the ground), drawn where they move to while the scene keeps where they were put (undo and saving are not touched; `get_entity`'s `simulated` gives where one is now); edits meanwhile are followed; stopping draws them where the scene has them again. `clock` (with `on` true, default false): the scene's clock moves on while simulating, as in play, so the people's day passes under the editor's camera; asked for each time (stopping forgets it, a game save does not keep it); the clock moves by each frame's real time, bodies and people by the simulation's steps, so under 15 frames a second the day runs ahead of them |
 | `step_physics` | view only, not undoable | While simulating, `seconds` of time now (fixed 1/60 s steps, up to 60 s), whatever the frame rate; returns `get_physics` and `stepped`. A minute can take up to about a second in a big world |
@@ -281,8 +281,10 @@ request, Claude's service retries it on the model it recommends instead
 | `remove_weather_zone` | yes, undoable | Takes a weather zone away by `name`, or all with `all` true. Returns `get_weather_zones` |
 | `use_weather_zones` | yes, undoable | Weather zones, or the same weather everywhere: `on` true (as a scene starts) has the zones there; false has the scene's own weather everywhere, the zones kept and their ground going on but none shown. `over_seconds` brings the change in. Saved with the scene or world and kept by a game save (a game can offer it as a setting). Returns `get_weather_zones` |
 | `get_weather_zones` | no | `zones` in the order made (each as set, its `ground` now, `view_in` 0 to 1: how much it has the view); `name` for one; `count`, `most`, `view_in` (how many have the view), `scene_has_weather`, `on` (false: the same weather everywhere) |
+| `set_weather_lens` | yes, undoable | How much of the weather gets on the camera's lens: `amount` 0 (none, as a scene starts) to 1. Rain leaves drops that sit, run down and dry, more the more the camera looks up into it, none under a roof; coming up out of water it streams; below -3 degrees frost grows in from the picture's edges over a minute or two (further in a blizzard) and melts indoors. The view's alone. Saved with the scene or world |
+| `set_icicles` | yes, undoable | Icicles under roofs, balconies, decks and whatever else overhangs near the camera: they grow by themselves while snow lies and it is below freezing, and melt with it. `amount` 0 (none) to 1 (full length, as a scene starts). Saved with the scene or world. `get_weather`'s `icicles` says it and how many hang now |
 | `get_time` | read-only | The scene's `clock`, the clock `shown` now (play moves its time on, and simulating started with `clock`), `sun` and `moon` (`elevation_degrees`, `azimuth_degrees`, `direction`; the moon's `age` 0 new, 0.5 full, and `lit`), which is the `light` (`sun`, `moon`, `none`: clock off), `daylight` (the sky's light against the day's) and `stars` (how bright they are drawn, 0 to 1) |
-| `get_weather` | read-only | The scene's `weather` (null: none), what is `shown` now, blend `progress` (1: done), `cloud_offset`, `falling` (`rain`, `snow`), `ground` now (`wetness`, `snow_cover`, `ice`, `sea_ice`), `air_temperature` (with `extreme_cold` in it), `sea_smoke` (0 to 1), `wind` near the ground (`velocity`, `speed`, `gustiness`: what swaying materials move in), `storms` nearest the camera (`x`, `z`, `distance`, `radius`, `base`, `top`, `anvil`, `strength`, and their lightning as the weather asks for it, before the safety limit: `flash` in the cloud and `ground_flash` of a strike come down, 0 to 1), `bolt` (the lightning bolt the last frame drew: `top` and `foot` in the world, `light` 0 to 1; null: none), `storm_rain` (how hard a storm over the camera rains: `shown`'s precipitation is at least this), `changing` (`seconds` on the weather's clock, `level` now and `home_level` on the ladder 0 clear to 5 storm, `spell_seconds`), `presets`, and `sky` (`on`, `clouds`, `cloud_shadows`, `lightning`: a bolt to the ground lit, `falling`, `wet_surfaces`, `weather_cover` last frame) |
+| `get_weather` | read-only | The scene's `weather` (null: none), what is `shown` now, blend `progress` (1: done), `cloud_offset`, `falling` (`rain`, `snow`), `ground` now (`wetness`, `snow_cover`, `ice`, `sea_ice`), `air_temperature` (with `extreme_cold` in it), `sea_smoke` (0 to 1), `wind` near the ground (`velocity`, `speed`, `gustiness`: what swaying materials move in), `storms` nearest the camera (`x`, `z`, `distance`, `radius`, `base`, `top`, `anvil`, `strength`, and their lightning as the weather asks for it, before the safety limit: `flash` in the cloud and `ground_flash` of a strike come down, 0 to 1), `bolt` (the lightning bolt the last frame drew: `top` and `foot` in the world, `light` 0 to 1; null: none), `storm_rain` (how hard a storm over the camera rains: `shown`'s precipitation is at least this), `changing` (`seconds` on the weather's clock, `level` now and `home_level` on the ladder 0 clear to 5 storm, `spell_seconds`), `presets`, and `sky` (`on`, `clouds`, `cloud_shadows`, `lightning`: a bolt to the ground lit, `falling`, `wet_surfaces`, `weather_cover` last frame) and `on_lens` (`amount` as `set_weather_lens` set it, how `wet` and frosted (`frost`) the lens is now, 0 to 1, and whether the last frame `drawn` it) |
 | `place_giant_wave` | yes, undoable | A giant wave on the sea, over and over: it stands up and breaks at `position` and runs on as white water, carrying off what floats and lies in its way (`yaw`: to the nearest shore by default; `height` 12, `length`, `width` 300, `run` 400, `every` 60 s, `visible`). At most 4. Returns also how long one `takes`. |
 | `set_giant_wave` | yes, undoable | Changes one by `name`. A game calls for one by showing it (`visible`): it sets out at once. |
 | `remove_giant_wave` | yes, undoable | Takes one away by `name`. |
@@ -543,7 +545,7 @@ Changes any fields of one entity.
 - `season` (how what is green in it turns with the clock's date: `automatic`, `evergreen`,
   `leaves`, `grass`);
 - `grime` {`copy_tone`, `noise`, `noise_size`, `ground`, `ground_height`,
-  `seam`} (grime laid over the material where drawn, under decals,
+  `seam`, `streaks`, `algae`} (grime laid over the material where drawn, under decals,
   AUTOMATIC by its `surface` until a value is given, also on scatter items: `copy_tone` 0 to 1,
   each placed copy, an entity, a kit piece or a scattered item, keeps a brightness of its own,
   its colour times 1 - v/2 to 1 + v/2, so repeated walls and rocks do not look cloned;
@@ -572,20 +574,30 @@ Changes any fields of one entity.
   the foot of what stands on it browner, darker and rougher,
   fading out `ground_height` 0.05 to 10 metres up with an edge ragged by splashes of its own,
   on sides and not tops or undersides, not on what can move,
-  roads or grown grass (a ground floor's inside walls take it too: 0 on those keeps them clean),
+  roads or grown grass (none under a roof, as far as the weather's cover map tells:
+  with `weather_cover` or the voxel world off, there too),
   within 128 m of the camera, automatic brick, concrete and stone 0.5 to 0.8 m,
   plaster 0.4 to 0.8 m, wood 0.4 and standard 0.3 to 0.6 m, metal 0.25 to 0.4 m, dirt, foliage,
   drywall and flesh 0; `seam` 0 to 0.5 metres: the terrain's own look, its layers,
   reaches that far up the foot of what stands on it as dirt does on a real wall,
-  not as a band (the terrain's own look as soil lying against it,
+  not as a band (where snow lies under an open sky, a drift banked against the foot instead,
+  in long swells, a few centimetres under a dusting to half a metre in deep snow,
+  three times the value and at most 0.75 m; the terrain's own look as soil lying against it,
   a crumbled crust centimetres high whatever the value;
   specks of earth splashed higher and a film under them, gone by that height:
   the value is where the specks end, so it no longer buries a gap that high),
   so nothing meets the ground in a hard line, a rock's shoulders too but not flat tops nor what
   stands on a road, and at most a fifth of its bounding radius;
-  0 on inside walls whose floor lies flush with the terrain keeps them clean; automatic dirt 0.25,
+  none under a roof; automatic dirt 0.25,
   brick, concrete, stone and plaster 0.22, wood and standard 0.18, metal 0.12, foliage,
-  drywall and flesh 0), also on scatter items
+  drywall and flesh 0; `streaks` 0 to 1: rain streaks, dark runs that rainwater leaves down
+  outside walls, strongest under their tops, automatic concrete and plaster 0.5,
+  brick and stone 0.35, metal 0.3, wood 0.2, the rest, standard too, 0;
+  `algae` 0 to 1: green patches at an outside wall's damp foot, up to 0.7 m,
+  more on sides turned north (-z), automatic stone 0.5, brick and concrete 0.35,
+  plaster and wood 0.3, the rest 0; both only where the weather's cover map shows the side
+  stands outdoors, none indoors, under a roof, on what can move or past 120 m),
+  also on scatter items
 - `skin` (characters: `scatter` metres the light spreads under it at its widest, 0.0005 to 0.1,
   default 0.012, red furthest; `strength` 0 to 1 of the diffuse light spread;
   `lobe_roughness` [two numbers 0.1 to 4, default 0.75 and 1.3 times the roughness] and `lobe_mix`
@@ -784,14 +796,6 @@ LOD error in pixels, debug view (`lit`, `clusters`, `lod_levels`, `triangles`, `
   and the pixels between take it from those on their own triangle or close by facing the same way,
   looking it up themselves where none fits; nothing blended over frames; false:
   every pixel looks its own up inside shading; `last_frame.half_size_bounce`: the pass ran)
-- `edge_pass` (default true: with multisampling,
-  an edge pixel's other surfaces are listed and shaded in a pass of their own,
-  "edge surfaces" in the GPU's timings, every lane busy, then mixed in by shading;
-  the same picture, cheaper where edges crowd, under trees; with `shadows` (or wet or snowy ground),
-  and bounce light at half size when `gi` is on; not in the shadow views; false:
-  shading shades them in turn after the pixel's own; `last_frame.edge_pass`: it ran, `edge_room`:
-  the surfaces it has room to list, a surface for every two pixels,
-  the rest shaded by shading itself)
 - `gi_smooth_cones` (default true: a voxel's light is gathered from coarser voxels eight at a time,
   weighted by distance, so bounce light changes smoothly from voxel to voxel; false:
   the nearest alone, cheaper, with voxel-sized squares of light on shaded ground)
@@ -826,6 +830,8 @@ LOD error in pixels, debug view (`lit`, `clusters`, `lod_levels`, `triangles`, `
 - `shadow_softness` (the sun's shadows get softer edges the further what casts them is:
   sharp at a post's foot, soft at its top's; 1 the real sun; 0.5 the default;
   0 hard edges everywhere, the cheapest; up to 4 a hazier sun; no frames are blended)
+- `shadow_edge_pixels` (a sun shadow's slanted edge is drawn as a straight line where its
+  texels cover more pixels than this, default 2.5, 1 to 60; more is cheaper)
 - `foliage` (dense scatter layers grown by the GPU round the camera, default on:
   the lit view with GPU culling; `last_frame.foliage`: `kinds` grown this frame,
   instances `grown` and `wanted`, from the GPU a frame or two late, and `thin`:
@@ -898,7 +904,7 @@ LOD error in pixels, debug view (`lit`, `clusters`, `lod_levels`, `triangles`, `
 - `bloom` (light spread round bright things, default on)
 - `bloom_strength` (default 0.04)
 - `grime` (default on: materials' grime, copies' brightness, blotches,
-  dirt from the ground and the ground's creep up their feet, as each asks;
+  dirt from the ground, the ground's creep up their feet, rain streaks and algae, as each asks;
   off to compare or measure its cost)
 - `tone_mapper` (`pbr_neutral`, default, `agx`, `agx_punchy`, `agx_golden`, `aces`, `aces_fast`,
   `filmic`, `gran_turismo`, `lottes`, `reinhard`, `reinhard_luminance`, `unreal_classic`,
@@ -986,6 +992,10 @@ LOD error in pixels, debug view (`lit`, `clusters`, `lod_levels`, `triangles`, `
   are shaded, the ones with the most samples first;
   more smooths pixels that hold three or four things, the inside of a far forest,
   at as many shadings each)
+  With multisampling an edge pixel's other surfaces are listed and shaded in a pass of their own
+  ("edge surfaces" in the GPU's timings), then mixed in by shading; `last_frame.edge_pass`: it ran,
+  `edge_room`: the surfaces it has room for (one a pixel up to 4.2 million, half the pixels above). Past nine tenths of it each
+  pixel's largest other alone, until the frame's fit again.
 - `multisampling_hair_layers` (default on: a hairstyle's cut-out cards near each other in depth are
   one surface, and a pixel of hair shades one other surface at most,
   so hair filling the screen is not shaded two or three times over;

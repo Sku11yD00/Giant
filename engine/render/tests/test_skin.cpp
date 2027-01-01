@@ -198,10 +198,9 @@ GIANT_TEST("skin: a pose is put on the GPU once, after the mesh loads, and again
     for (int i = 0; i < 8 && !r.mesh_ready(id); ++i) st = s.draw(frame);
     GIANT_CHECK(r.mesh_ready(id));
     GIANT_CHECK(st.posed == 1 && st.skinned_meshes == 1); // the bind pose, once loaded
-    const u32 dispatches = s.device->last_frame_stats().dispatches;
     st = s.draw(frame);
     GIANT_CHECK(st.posed == 0);
-    GIANT_CHECK(s.device->last_frame_stats().dispatches + 1 == dispatches);
+    const u32 dispatches = s.device->last_frame_stats().dispatches + 1; // (with one to pose it)
     GIANT_CHECK(r.set_pose(id, bent(), k_bent_bounds));
     st = s.draw(frame);
     GIANT_CHECK(st.posed == 1 && s.device->last_frame_stats().dispatches == dispatches);

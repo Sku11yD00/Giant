@@ -160,6 +160,10 @@ giant_shaders(render
     shaders/ao.slang:cs_gtao:compute:ao_gtao_cs
     shaders/ao.slang:cs_denoise:compute:ao_denoise_cs
     shaders/ao.slang:cs_contact:compute:ao_contact_cs
+    shaders/near_light.slang:cs_gather:compute:near_gather_cs
+    shaders/near_light.slang:cs_denoise:compute:near_denoise_cs
+    shaders/near_light.slang:vs_main:vertex:near_vs
+    shaders/near_light.slang:ps_add:pixel:near_add_ps
     shaders/occluders.slang:cs_occlusion:compute:occlusion_cs
     shaders/terrain.slang:cs_terrain:compute:terrain_cs
     shaders/foliage.slang:cs_grow:compute:foliage_grow_cs
@@ -188,6 +192,18 @@ foreach(kind wispy streaky round)
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/assets/cirrus_${kind}.bc4 ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
     VERBATIM)
   target_sources(giant_render PRIVATE ${cirrus_cpp})
+endforeach()
+
+# What grime lays on walls (tools/make_wear_textures.py makes them from pictures): assets::wear_snow() and so on.
+foreach(kind snow streaks algae)
+  set(wear_cpp ${CMAKE_CURRENT_BINARY_DIR}/wear_${kind}.cpp)
+  add_custom_command(
+    OUTPUT ${wear_cpp}
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/assets/wear_${kind}.bc4 -DOUTPUT=${wear_cpp}
+            -DNAME=wear_${kind} -DNAMESPACE=render::assets -P ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/assets/wear_${kind}.bc4 ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+    VERBATIM)
+  target_sources(giant_render PRIVATE ${wear_cpp})
 endforeach()
 
 giant_module_tests(render

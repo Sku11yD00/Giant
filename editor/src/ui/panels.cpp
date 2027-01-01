@@ -1,5 +1,6 @@
 #include "panels.h"
 
+#include "../building_commands.h"
 #include "../mesh_library.h"
 #include "../path_draw_tool.h"
 #include "../road_edit.h"
@@ -762,7 +763,7 @@ void EditorPanels::draw_menu_bar() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Edit")) {
-        if (ImGui::MenuItem("Undo", "Ctrl+Z", false, m_commands.can_undo())) {
+        if (ImGui::MenuItem("Undo", "Ctrl+Z", false, m_commands.can_undo() || undo_can_drop(m_state))) {
             run("undo");
         }
         item_help("Takes back the last change.");
@@ -1395,7 +1396,7 @@ void EditorPanels::draw_toolbar() {
         }
 
         ImGui::SameLine(places.right);
-        ImGui::BeginDisabled(!m_commands.can_undo());
+        ImGui::BeginDisabled(!m_commands.can_undo() && !undo_can_drop(m_state));
         if (bar_button(icons::undo_2, nullptr, "undo", false, "Undo", "Take back the last change.", "Ctrl+Z")) run("undo");
         ImGui::EndDisabled();
         ImGui::SameLine(0.0f, tight);
@@ -1577,8 +1578,10 @@ void EditorPanels::draw_status_bar() {
             if (m_state.meshes != nullptr) {
                 if (const auto on_its_way = m_state.meshes->loading(); !on_its_way.empty()) {
                     const auto& [path, far] = on_its_way.front();
-                    const usize slash = path.rfind('/');
-                    std::string text = "Importing " + (slash == std::string::npos ? path : path.substr(slash + 1));
+                    // (A cut's name goes on after its file's: MeshLibrary::cut_path.)
+                    const usize cut = path.find(MeshLibrary::k_cut_marker);
+                    const usize slash = path.rfind('/', cut);
+                    std::string text = cut != std::string::npos ? "Cutting " + path.substr(slash == std::string::npos ? 0 : slash + 1, cut - (slash == std::string::npos ? 0 : slash + 1)) : "Importing " + (slash == std::string::npos ? path : path.substr(slash + 1));
                     if (far.meshes > 0) text += ": " + std::to_string(far.meshes_made) + " of " + std::to_string(far.meshes) + " meshes";
                     text += ", " + std::to_string(static_cast<int>(far.seconds)) + " s";
                     if (on_its_way.size() > 1) text += " (and " + std::to_string(on_its_way.size() - 1) + " more)";
@@ -3151,6 +3154,16 @@ void EditorPanels::draw_lighting() {
     if (ImGui::SliderFloat("Exposure", &exposure, 0.05f, 8.0f, "%.2f",
                            ImGuiSliderFlags_Logarithmic)) {
         set("exposure", std::clamp(exposure, 0.01f, 100.0f));
+    }
+    float eclipse = l.eclipse;
+    if (ImGui::SliderFloat("Solar eclipse", &eclipse, -1.0f, 1.0f, "%.3f")) {
+        set("eclipse", std::clamp(eclipse, -1.0f, 1.0f));
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("The moon before the sun, by day: 0 clear of it, 1 or -1 total.\n"
+                          "From 0 to 1, then from -1 back to 0, it crosses the sun.\n"
+                          "The land darkens only near the full; then the corona, stars\n"
+                          "and a dusk all round the horizon show.");
     }
 }
 

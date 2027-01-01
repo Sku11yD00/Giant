@@ -67,7 +67,7 @@ def shading(editor):
     passes = editor.gpu_passes(30)
     ms = passes.get("shading")
     if ms is not None:
-        ms += passes.get("bounce light", 0.0) + passes.get("sun shadows", 0.0) + passes.get("edge surfaces", 0.0)
+        ms += passes.get("bounce light", 0.0) + passes.get("sun shadows", 0.0) + passes.get("edge list", 0.0) + passes.get("edge surfaces", 0.0)
         ms += passes.get("far field", 0.0)
     return ms, passes
 
@@ -166,8 +166,6 @@ def main() -> int:
             changes = CHANGES
             if "half_size_bounce" in base:
                 changes = changes + (("bounce pass off", {"half_size_bounce": False}),)
-            if "edge_pass" in base:
-                changes = changes + (("edge pass off", {"edge_pass": False}),)
             for label, change in (() if QUICK else changes):
                 on, _ = shading(editor)
                 undo = {key: base.get(key) for key in change}
@@ -191,7 +189,7 @@ def main() -> int:
                     tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_nobounce_lit"})
                 if label == "multisampling off":
                     tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_nomsaa"})
-                if label in ("multisampling off", "gi off", "edge pass off"):
+                if label in ("multisampling off", "gi off"):
                     # (Black specks that come and go with a setting point at that setting's path.)
                     shot = tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_black_check"})
                     print(f"woods_probe: {name}: {label}: black pixels {black_pixels(shot)}")

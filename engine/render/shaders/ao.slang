@@ -18,6 +18,7 @@
 //
 // Layout: AoPush in src/gpu_layout.h.
 #include "common.slang"
+#include "view_depth.slang"
 
 struct AoPush {
     uint frame;
@@ -43,79 +44,6 @@ static const float k_ao_pi = 3.14159265;
 static const uint k_ao_slices = 2;
 static const uint k_ao_steps = 6;
 static const float k_ao_max_pixels = 96.0; // full-size pixels: the march's longest reach on screen
-
-// The view-space point of a full-size pixel (z negative ahead), and
-// whether anything is drawn there.
-// Off the screen counts as nothing drawn.
-float3 point_at(Frame f, float d, float2 pos) {
-    const float z = f.near_plane / d;
-    const float2 uv = (pos + 0.5) / float2(f.width, f.height);
-    const float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    return float3(ndc.x * z / f.p00, ndc.y * z / f.p11, -z);
-}
-
-float3 view_point(Frame f, Texture2D<float> depth, int2 px, out bool drawn) {
-    drawn = false;
-    if (any(px < int2(0, 0)) || px.x >= int(f.width) || px.y >= int(f.height)) {
-        return float3(0.0, 0.0, -1.0e6);
-    }
-    const float d = depth.Load(int3(px, 0));
-    drawn = d > 0.0;
-    return drawn ? point_at(f, d, float2(px)) : float3(0.0, 0.0, -1.0e6);
-}
-
-// The view-space point at a fractional pixel position: reverse-Z depth is
-// linear across the screen on a plane, so it is interpolated between the
-// four pixels round it (where all four are drawn; else the nearest), and
-// samples lie on the slice exactly (rounding them would lift the horizon
-// of open ground half the time).
-float3 view_point_between(Frame f, Texture2D<float> depth, float2 pos, out bool drawn) {
-    drawn = false;
-    if (any(pos < float2(0.0, 0.0)) || pos.x > f.width - 1.0 || pos.y > f.height - 1.0) {
-        return float3(0.0, 0.0, -1.0e6);
-    }
-    const int2 base = min(int2(floor(pos)), int2(int(f.width) - 2, int(f.height) - 2));
-    const float2 t = saturate(pos - float2(base));
-    const float d00 = depth.Load(int3(base, 0));
-    const float d10 = depth.Load(int3(base + int2(1, 0), 0));
-    const float d01 = depth.Load(int3(base + int2(0, 1), 0));
-    const float d11 = depth.Load(int3(base + int2(1, 1), 0));
-    float d;
-    if (d00 > 0.0 && d10 > 0.0 && d01 > 0.0 && d11 > 0.0) {
-        d = lerp(lerp(d00, d10, t.x), lerp(d01, d11, t.x), t.y);
-    } else {
-        const int2 nearest = base + int2(round(t));
-        d = depth.Load(int3(nearest, 0));
-    }
-    drawn = d > 0.0;
-    return drawn ? point_at(f, d, pos) : float3(0.0, 0.0, -1.0e6);
-}
-
-float2 encode_octahedral(float3 n) {
-    n /= max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6);
-    if (n.z < 0.0) {
-        n.xy = (1.0 - abs(n.yx)) * float2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
-    }
-    return n.xy;
-}
-
-float3 decode_octahedral(float2 q) {
-    float3 n = float3(q, 1.0 - abs(q.x) - abs(q.y));
-    if (n.z < 0.0) {
-        n.xy = (1.0 - abs(n.yx)) * float2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
-    }
-    return safe_normalize(n, float3(0.0, 0.0, 1.0));
-}
-
-// The flatter of two differences (so edges do not bend the normal).
-float3 flatter(float3 here, float3 a, float3 b, bool a_drawn, bool b_drawn) {
-    const float3 da = here - a;
-    const float3 db = b - here;
-    if (!a_drawn && !b_drawn) return float3(0.0, 0.0, 0.0); // (the normal falls back to the view)
-    if (!a_drawn) return db;
-    if (!b_drawn) return da;
-    return abs(da.z) < abs(db.z) ? da : db;
-}
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -266,7 +194,7 @@ void cs_denoise(uint3 id : SV_DispatchThreadID) {
 // push.radius metres and at most k_contact_pixels on screen, starting at
 // a fixed offset of a 4x4 pattern (no history). A step behind the drawn
 // depth by more than a bias (growing with distance) and less than an
-// object's assumed thickness is in shadow. Writes how much of the sun gets
+// object's assumed thickness (no more than it is wide: drawn_narrow) is in shadow. Writes how much of the sun gets
 // through (r32_float, 0 to 1; 1 where nothing is drawn or the surface
 // faces away from the sun, which shading leaves dark anyway), softened
 // over the ray's last quarter and by the screen's edges.
@@ -285,6 +213,21 @@ bool drawn_laid(int2 pixel) {
     }
     const uint instance = read_buffer(push.visible).Load(push.visible_offset + (entry - 1u) * 8u);
     return (read_buffer(push.instances).Load(push.instance_offset + instance * k_instance_bytes + 52u) & 0x40000000u) != 0u;
+}
+
+// Whether what is drawn at a pixel, `z` metres off, is narrower than `behind` metres across or up the
+// screen: nothing is taken to be deeper than it is wide. (All was taken for `thickness` deep: beside a
+// thin post's foot stood a dark block with ragged sides, the owner's PC, 2026-12-31.) `z` + half of
+// `behind` tells it from what stands behind it: the step lies in front of that.
+bool drawn_narrow(Texture2D<float> depth, int2 pixel, float z, float behind, Frame f) {
+    const int off = max(int(ceil(0.25 * behind * f.p11 * f.height / z)), 1);
+    const int2 last = int2(int(f.width) - 1, int(f.height) - 1);
+    const float far = f.near_plane / (z + 0.5 * behind); // (depth grows towards the eye)
+    const float4 at = float4(depth.Load(int3(max(pixel - int2(off, 0), int2(0, 0)), 0)),
+                             depth.Load(int3(min(pixel + int2(off, 0), last), 0)),
+                             depth.Load(int3(max(pixel - int2(0, off), int2(0, 0)), 0)),
+                             depth.Load(int3(min(pixel + int2(0, off), last), 0)));
+    return (at.x < far && at.y < far) || (at.z < far && at.w < far);
 }
 
 [shader("compute")]
@@ -351,7 +294,8 @@ void cs_contact(uint3 id : SV_DispatchThreadID) {
         const float scene_z = f.near_plane / sd;
         const float behind = -q.z - scene_z; // how far the step is behind what is drawn there
         const float bias = 0.02 + 0.002 * scene_z;
-        if (behind > bias && behind < thickness && !drawn_laid(met)) { // (asked of the few that would shade)
+        if (behind > bias && behind < thickness && !drawn_laid(met) && // (asked of the few that would shade)
+            !drawn_narrow(depth, met, scene_z, behind, f)) {
             const float2 edge = min(uv, 1.0 - uv);
             const float fade = saturate(min(edge.x, edge.y) * 20.0) * saturate(4.0 * (1.0 - t / len));
             lit = min(lit, 1.0 - fade);

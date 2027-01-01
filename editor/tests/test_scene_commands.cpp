@@ -212,6 +212,9 @@ GIANT_TEST("editor: render settings are view state") {
     GIANT_CHECK(f.run("set_render_settings", {{"shadow_softness", 0.0}}).ok && f.state.render_settings.shadow_softness == 0.0f);
     GIANT_CHECK(!f.run("set_render_settings", {{"shadow_softness", 4.5}}).ok && !f.run("set_render_settings", {{"shadow_softness", -1.0}}).ok);
     GIANT_CHECK(f.run("set_render_settings", {{"shadow_softness", 2.0}}).value["shadow_softness"] == 2.0);
+    GIANT_CHECK(f.run("get_render_settings").value["shadow_edge_pixels"] == 2.5);
+    GIANT_CHECK(f.run("set_render_settings", {{"shadow_edge_pixels", 4.0}}).ok && f.state.render_settings.shadow_edge_pixels == 4.0f);
+    GIANT_CHECK(!f.run("set_render_settings", {{"shadow_edge_pixels", 0.5}}).ok);
     // The far field's shadows: 0 (none) to 1.
     GIANT_CHECK(f.run("get_render_settings").value["far_field_shadows"].get<float>() == 0.7f);
     GIANT_CHECK(f.run("set_render_settings", {{"far_field_shadows", 0.0}}).ok && f.state.render_settings.far_field_shadows == 0.0f);

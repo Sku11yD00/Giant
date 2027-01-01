@@ -1484,10 +1484,8 @@ ObstacleField obstacle_one(float4 o0, float4 o1, float2 xz, bool foamed) {
     const float side = k_obstacle_reach * r;
     const float2 d = xz - o0.xy;
     if (u0 <= 1e-6) {
-        // Still water: no parting; a ring of froth where waves lap at it.
-        if (foamed && stands) {
-            out.foam = 0.35 * exp(-max(length(d) - r, 0.0) / 0.08);
-        }
+        // Still water: no parting, and no froth of its own. (A ring of it round the circle each thing is taken as
+        // was a pale sliver against a crate's flat side, PC water_place15; the shore's foam is a rock's.)
         return out;
     }
     const float2 e = current / u0;
@@ -2587,12 +2585,16 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // How the bed's depth (straight down) changes from pixel to pixel, for
     // the surf (worked out before any pixel leaves: neighbours' differences).
     float bed_change;
+    float bed_up; // how level what is under the water is (0: a wall)
     {
         const float here = length(i.world);
         const float view_z = max(-dot(f.view_rows[2].xyz, i.world), 1e-6);
         const float scene_z = scene_d > 0.0 ? min(f.near_plane / scene_d, 1.0e6) : 1.0e6;
         const float bed_here = min(max(scene_z - view_z, 0.0) * (here / view_z) * max(-i.world.y / max(here, 1e-6), 0.0), 1.0e4);
         bed_change = length(float2(ddx(bed_here), ddy(bed_here)));
+        const float3 bed_place = i.world * (scene_z / view_z);
+        const float3 bed_faces = cross(ddx(bed_place), ddy(bed_place));
+        bed_up = abs(bed_faces.y) / max(length(bed_faces), 1e-12);
     }
     // Behind what shading drew here: not seen.
     if (scene_d > (by_depth() ? i.position.z / k_by_depth : i.position.z)) {
@@ -3134,6 +3136,10 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     float shore_foam = look.waves > 0.0 && !sheet // (the rock behind a fall's sheet is no shore of it)
                                  ? saturate(shore * 1.25 - 0.45 + (lumps - 0.5) * 1.2) * shore * saturate(look.waves)
                                  : 0.0;
+    // (Still water laps at a wall, a pier or a crate without a shore's foam: down its side the depth runs through
+    // all of the foam's in a hand's width, a pale stripe round whatever stands in a lake, PC water_place14.)
+    const float shelves = !coursed && push.sea_on == 0u ? smoothstep(0.25, 0.65, bed_up) : 1.0;
+    shore_foam *= shelves;
     // (The froth's share sets how much: a fall is mostly white, broken by streaks of clear water running down
     // it, never one solid sheet; at 1.5 the lumps' spread saturated it everywhere in rapids.)
     const float white = drop.z > 0.0 ? drop.x * saturate(max(rapids * 1.4, (speed - 2.0) / 4.0)) * sheet_white :
@@ -3175,7 +3181,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float theta = 6.2831853 * (bed_depth / k_surf_spacing + push.surf_clock / k_surf_period);
         const float band = pow(saturate(0.5 + 0.5 * sin(theta)), 6.0);
         const float breaking = saturate(1.2 - bed_depth / k_break_depth);
-        surf_foam = saturate(band * breaking * push.surf * look.surf * saturate(look.waves) * (0.6 + crest)) * shelving;
+        surf_foam = saturate(band * breaking * push.surf * look.surf * saturate(look.waves) * (0.6 + crest)) * shelving * shelves;
     }
     // Where the sea's corners carry the breakers the foam is theirs: none on a wave's glassy face before
     // it breaks; a white cap along the crest as its lip starts out; then the bore, white from its foot up
@@ -3638,7 +3644,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         w.levels_offset = e.voxel_levels_offset;
         w.level_count = e.voxel_level_count;
         w.bricks_per_axis = e.voxel_bricks_per_axis;
-        w.stand_ins = k_no_water; // everything reflects but the water's own voxels (a river's upstream)
+        w.stand_ins = k_no_water | fallen_leaves(f.bare.x); // everything reflects but the water's own voxels (a river's upstream)
         w.lamps = e.gi_lamps;
         w.lamps_on = e.gi_lamps_on;
         const float4 cone = trace_reflection(w, write_buffer(e.gi_light), f, p, float3(0.0, 1.0, 0.0), r_up, k_water_cone,

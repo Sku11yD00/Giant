@@ -69,8 +69,10 @@ struct FrameConstants {
     // to brown (FrameInput::season_turned, season_withered; 0, 0: nothing turns); then the camera's
     // place (x, z) wrapped at 4096 m, for far leaves' tones.
     float season[4];
+    // How many of the leaves that turn have fallen (FrameInput::season_fallen; y to w unused).
+    float bare[4];
 };
-static_assert(sizeof(FrameConstants) == 576);
+static_assert(sizeof(FrameConstants) == 592);
 inline constexpr float k_no_sea = -1.0e30f;
 
 // 64 bytes, kept on the GPU from frame to frame (InstanceStore). The
@@ -133,6 +135,8 @@ inline constexpr float k_seam_most = 0.5f;
 // Material::flags: what is green in it turns with the year (render::Material::season), as leaves or as grass.
 inline constexpr u32 k_material_season_leaves = 1u << 27;
 inline constexpr u32 k_material_season_grass = 1u << 28;
+// Material::flags: reflections a wide soft glow, never sharp ones (render::Material::soft_reflections).
+inline constexpr u32 k_material_soft_reflections = 1u << 29;
 // RasterPush::kinds: the pass draws a shadow (its materials with k_material_no_shadow left out).
 inline constexpr u32 k_kinds_shadow = 1u << 8;
 inline constexpr u32 k_kinds_small = 1u << 9; // raster.slang: instances under 0.6 m in radius alone (glass's last surfaces)
@@ -186,7 +190,7 @@ struct MaterialGrime {
     // Glass's own wear (render::Material::glass_smudges and on), 8 bits each from the lowest:
     // smudges, prints, dust, spots (0 to 255 for 0 to 1). Read by ps_glass alone.
     u32 glass_wear;
-    float pad;
+    u32 wear; // rain streaks and algae (render::Material::grime_streaks, grime_algae), 8 bits each from the lowest
 };
 // A road's section by material (render::Material::road_repeat and the rest): resolve.slang's
 // road_shape. Repeat 0: not a road's mesh (a slab thrown off one keeps its `dry`).
@@ -720,7 +724,7 @@ struct ResolveExtras {
     u32 shadow_requests; // write descriptor: a bit per page slot, level after level
     float shadow_texel;  // level 0's texel, metres
     float shadow_x[4];   // the light's axes (camera-relative dot products); x.w: 1 / depth range
-    float shadow_y[4];
+    float shadow_y[4];   // y.w: shadow_edge_pixels in quarters + the sun's width (under a quarter)
     float shadow_z[4];   // z.w: the depth offset (depths from the CPU's anchor, ShadowPages::depth_offset)
     // What uses the voxel fields at the top (either sets them).
     u32 far_on;   // bit 0: the far field marches; bits 8 to 15: how dark its stand-ins' shadows are, of 255 (0: none)
@@ -759,7 +763,8 @@ struct ResolveExtras {
     u32 lights;
     u32 light_count;
     // Terrain layers (terrain.slang): the ground's colour and roughness
-    // and its shading normal, full size rgba16_float (terrain_on 0: off).
+    // and its shading normal, full size rgba16_float (terrain_on 0: off; 2: plain
+    // ground without that pass, its colour and roughness in these two, 16 bits each from the lowest).
     u32 terrain_surface;
     u32 terrain_normal;
     u32 terrain_on;
@@ -860,14 +865,14 @@ struct ResolveExtras {
     float grass_strength;
     u32 grass_side;
     float grass_reach; // metres from the camera past which it shades nothing
-    // Edge pixels' other surfaces shaded in a pass of their own (RenderSettings::edge_pass):
+    // Edge pixels' other surfaces shaded in a pass of their own (RenderStats::edge_pass):
     // resolve.slang's cs_sun lists them (list_edges), cs_edges shades them with every lane busy, and
     // shading mixes in what they came to. One buffer (k_edge_*): its header, each pixel's first
-    // in the list (k_edge_none: none listed, shaded in shading itself), the list, their light.
+    // in the list (k_edge_none: no room for it, its own surface alone), the list, their light.
     u32 edges;       // read descriptor
     u32 edges_write; // write descriptor (cs_sun's list_edges, cs_edges)
     u32 edge_on;     // 1: listed and shaded this frame
-    u32 edge_room;   // the list's room (more are shaded in shading itself)
+    u32 edge_room;   // the list's room
     u32 edge_width;  // the frame's pixels across and down, as the list keeps them
     u32 edge_height;
     // The shore map (render::WaterShoreInput): the water's level near each place, r32_float, a
@@ -908,19 +913,31 @@ struct ResolveExtras {
     u32 road_count;
     // The far field's light from its own pass (resolve.slang's cs_far), the frame's size (far_on 0: none).
     u32 far_light;
+    // The pictures grime lays on walls (assets/wear_*.bc4: clinging snow, rain streaks, algae; wear_on 0: none is read).
+    u32 wear_snow;
+    u32 wear_streaks;
+    u32 wear_algae;
+    u32 wear_on;
     // Frost's feathers on glass (frost_map.h): r8_unorm, wrapped, with its levels.
     u32 frost_map;
+    // The near light (near_light.slang): write descriptor of the full-size rgba8 target shading
+    // writes each pixel's diffuse colour left for ambient light into (near_on 0: none written).
+    u32 near_albedo;
+    u32 near_on;
 };
-static_assert(sizeof(ResolveExtras) == 716);
-static_assert(offsetof(ResolveExtras, frost_map) == 712); // (shading_extras.slang's load)
+static_assert(sizeof(ResolveExtras) == 740);
+static_assert(offsetof(ResolveExtras, near_albedo) == 732); // (shading_extras.slang's load)
+static_assert(offsetof(ResolveExtras, wear_snow) == 712); // (shading_extras.slang's load)
+static_assert(offsetof(ResolveExtras, frost_map) == 728); // (shading_extras.slang's load)
 static_assert(offsetof(ResolveExtras, roads) == 696); // (shading_extras.slang's load; far_light its fourth)
 static_assert(offsetof(ResolveExtras, glow) == 680); // (shading_extras.slang's load)
 static_assert(offsetof(ResolveExtras, grime_ground) == 632); // (resolve.slang's k_grime_ground_at)
 static_assert(offsetof(ResolveExtras, shore_on) == 568);
-// The edge pass's buffer (ResolveExtras::edges): a header (the count asked for, the count listed),
+// The edge pass's buffer (ResolveExtras::edges): a header (the count asked for, the count listed,
+// how many a pixel may list this frame and how many all asked for where that is not 3, the same as shading reads it),
 // then a word a pixel, then the list (a word a surface: pixel x, y and which other), then each
 // surface's light (two words: rgb as halves, then radiance's a as 0 or 1).
-inline constexpr u32 k_edge_header = 16;
+inline constexpr u32 k_edge_header = 32;
 inline constexpr u32 k_edge_none = 0xFFFFFFFFu;
 inline constexpr u64 edge_buffer_bytes(u32 width, u32 height, u32 room) {
     return k_edge_header + u64{width} * height * 4 + u64{room} * 4 + u64{room} * 8; // (a light: 4 halves)
@@ -1191,7 +1208,8 @@ struct SkyParams {
     u32 sky_ambient;    // read descriptor: the sky's light from all round (atmosphere bit 2)
     // The night sky: rows taking a world direction into the stars' frame,
     // their brightness, whether the disc is the moon (1) and from where
-    // the sun lights it.
+    // the sun lights it. An eclipse of the sun: moon -1 to -2 (by how dark the day is), moon_lit the
+    // share of the sun's light left, moon_sun towards the moon before it.
     float celestial_x[3];
     float stars;
     float celestial_y[3];
@@ -1360,7 +1378,7 @@ struct PostPush {
     u32 target; // write descriptor: the level made, or the histogram's bins
     u32 width;  // of what is made (the histogram: the image)
     u32 height;
-    u32 flags;  // (depth of field's pass: a read descriptor, the light its taps gather) bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read); bits 6-7: a colour-blind filter's kind, bits 8-15 its strength in 255ths
+    u32 flags;  // (depth of field's pass: a read descriptor, the light its taps gather) bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read); bits 6-7: a colour-blind filter's kind, bits 8-15 its strength in 255ths; bit 16: weather on the lens
     float strength;
     float levels;
     float grain;       // the image, with flags bit 4: film grain's strength
@@ -1373,8 +1391,12 @@ struct PostPush {
     float grain_cell;  // frame pixels a grain (supersampling's scale)
     float gain[3];
     float aspect;      // width over height
+    float lens_wet;    // the image, with flags bit 16 (FrameInput's lens_*)
+    float lens_frost;
+    float lens_clock;
+    float lens_run;
 };
-static_assert(sizeof(PostPush) == 112);
+static_assert(sizeof(PostPush) == 128);
 static_assert(offsetof(PostPush, balance) == 48 && offsetof(PostPush, lift) == 64 && offsetof(PostPush, inverse_gamma) == 80 &&
               offsetof(PostPush, gain) == 96); // (each three a register's start, as post.slang's float3s)
 
@@ -1421,6 +1443,23 @@ struct AoPush {
     u32 pad[3];
 };
 static_assert(sizeof(AoPush) == 64);
+
+// near_light.slang's NearPush.
+struct NearPush {
+    u32 frame;
+    u32 frame_offset;
+    u32 depth;
+    u32 radiance; // cs_gather
+    u32 source;   // cs_denoise's input, ps_add's light
+    u32 target;
+    u32 width; // half size
+    u32 height;
+    u32 albedo; // ps_add
+    float radius;
+    float strength;
+    u32 pad;
+};
+static_assert(sizeof(NearPush) == 48);
 
 // terrain.slang's TerrainPush.
 struct TerrainPush {

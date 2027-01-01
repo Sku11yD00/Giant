@@ -1,5 +1,6 @@
 #include "command_form.h"
 
+#include "../building_commands.h"
 #include "../key_binds.h"
 #include "../trigger_state.h"
 #include "../viewport_pick.h"
@@ -899,8 +900,8 @@ void CommandsPanel::draw() {
 
 void CommandsPanel::draw_history() {
     ImGui::SeparatorText("History");
-    ImGui::BeginDisabled(!m_commands.can_undo());
-    if (ImGui::Button("Undo")) (void)m_commands.execute("undo");
+    ImGui::BeginDisabled(!m_commands.can_undo() && !undo_can_drop(m_state));
+    if (ImGui::Button("Undo")) (void)m_state.ground_wait.run(m_state, m_commands, "undo", ai::Json::object());
     ImGui::EndDisabled();
     item_help("Undo", "Takes the last change back.", "Ctrl+Z");
     ImGui::SameLine();

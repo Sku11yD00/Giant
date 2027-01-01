@@ -582,12 +582,21 @@ struct Grime {
     // The ground reaches up the foot of what stands on it, metres (0 to 0.5: where its specks end, not its
     // soil), so nothing meets the terrain in a hard line. Where `ground` shows,
     // and on a rock's shoulders; not on flat tops, on a small thing at most a tenth of its size, on what
-    // stands on a road none. Inside walls whose floor lies flush with the terrain take it too: 0 on those.
+    // stands on a road none. None under a roof (as the ground's dirt).
     // From the terrain's own heights: relief under 0.1 m or so. Automatic by surface: dirt 0.25, brick, concrete,
     // stone and plaster 0.22, wood and standard 0.18, metal 0.12, foliage and flesh 0. Not a band: the terrain's own
     // look as soil against it (a crust centimetres high), specks of earth splashed higher and a film under them, none
     // from this height up (seam_cover).
     std::optional<float> seam;
+    // Rain streaks (0 to 1): dark runs of dirt that rainwater leaves down outside walls, strongest under the wall's
+    // top, fainter all the way down. Only on sides that stand outdoors (never inside a building or under a roof), on what
+    // stays put, within 120 m of the camera. Automatic by surface: concrete and plaster 0.5, brick and stone 0.35,
+    // metal 0.3, wood 0.2, the rest 0 (standard too: what it is made of is not known, a car as likely as a wall).
+    std::optional<float> streaks;
+    // Algae (0 to 1): a green film in patches at an outside wall's damp foot, up to 0.7 m, more on the sides turned
+    // north (-z). Where streaks show. Automatic by surface: stone 0.5, brick and concrete 0.35, plaster and wood 0.3, the
+    // rest 0.
+    std::optional<float> algae;
     // Glass's own wear (0 to 1 each; only on glass, Material::glass: the values above leave it clean),
     // laid in its own space so it rides with it, each copy of one thing its own:
     // `smudges`: greasy wipes and smears, hazing its reflections and a little of what shows through;
@@ -623,6 +632,8 @@ struct GrimeValues {
     float ground = 0.0f;
     float ground_height = 0.6f;
     float seam = 0.0f;
+    float streaks = 0.0f;
+    float algae = 0.0f;
     float smudges = 0.0f; // glass's (Grime::smudges and on)
     float prints = 0.0f;
     float dust = 0.0f;
@@ -645,6 +656,9 @@ struct Material {
     // tinted by the base colour) to the side away from it.
     bool two_sided = false;
     float translucency = 0.0f;
+    // Reflections a wide soft glow, never sharp (render::Material::soft_reflections). For what the engine
+    // draws in its thousands (icicles): not an entity's setting, and not saved.
+    bool soft_reflections = false;
     // The colour of that light through it (linear, 0 to 4; times maps.through), in the base
     // colour's place: a leaf's light through it is yellower than its face (a file's
     // KHR_materials_diffuse_transmission, Unreal's subsurface colour). None: its base colour.
@@ -1260,6 +1274,9 @@ struct Lighting {
     Vec3 ground_color{0.22f, 0.2f, 0.18f};  // light bounced from below
     float ambient_intensity = 0.6f;         // multiplies sky and ground light
     float exposure = 1.0f;                  // camera brightness, before tone mapping
+    // How far the moon stands before the sun, by day (clock.h's eclipse_light): 0 clear of it, 1 a total
+    // eclipse. Negative: the same from the sun's other side, so 0 to 1 and then -1 to 0 has it cross.
+    float eclipse = 0.0f;
     // The light is the moon's (clock.h's lighting at night; never saved): its colour is
     // taken as it is above the air (weather.h's sun_above_air).
     bool moon = false;
@@ -2054,6 +2071,11 @@ public:
     std::vector<WeatherZone> weather_zones;
     // The scene's weather is the same everywhere: its zones are kept but none is there.
     bool weather_everywhere = false;
+    // How much of the weather gets on the camera's lens (0 none to 1): drops of rain and spray that run down
+    // and dry, frost from the edges in in the cold. The view's alone.
+    float weather_on_lens = 0.0f;
+    // Icicles under what overhangs while snow lies and it freezes, by themselves: how much of their length, 0 none to 1.
+    float icicles = 1.0f;
 
     // Damage kept (damage.h), by cell: copied, saved and loaded with the
     // scene, not undone by itself (commands record it). Setting a cell's
@@ -2223,6 +2245,8 @@ struct WorldIndex {
     std::vector<BuildingSet> building_sets;
     std::vector<WeatherZone> weather_zones;
     bool weather_everywhere = false; // as Scene::weather_everywhere
+    float weather_on_lens = 0.0f;    // as Scene::weather_on_lens
+    float icicles = 1.0f;            // as Scene::icicles
     std::vector<std::string> meshes; // imported when the world opens
     std::vector<CellCoord> cells;    // cells that have a file
     // The ground: one sample spacing and material for every tile, and the

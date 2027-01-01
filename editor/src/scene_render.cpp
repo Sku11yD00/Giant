@@ -43,10 +43,10 @@ constexpr usize k_eye_key_words = 12 + k_eye_more_words;
 // Skin's transmission map's ref (then the grime's words, k_grime_word).
 constexpr usize k_skin_through_word = k_eye_more_word + k_eye_more_words;
 // The material's grime (world::Grime: its copy tone, noise and its size, dirt from the ground and its height, its seam,
-// glass's smudges, prints, dust and spots), from here to the key's end.
+// glass's smudges, prints, dust and spots, rain streaks and algae), from here to the key's end.
 constexpr usize k_skin_masks_word = k_skin_through_word + 1; // skin's masks' ref
 constexpr usize k_grime_word = k_skin_masks_word + 1;
-constexpr usize k_grime_words = 10;
+constexpr usize k_grime_words = 12;
 // Its glow and light-through maps' refs, 1 if it has a through_color, and that colour.
 constexpr usize k_glow_word = k_grime_word + k_grime_words;
 constexpr usize k_glow_words = 6;
@@ -255,7 +255,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     const TextureLibrary::MaterialRefs refs = texture_refs(m, textured, out);
     std::copy(refs.begin(), refs.begin() + 4, key.bits + 10);
     key.bits[14] = (terrain ? 1u : 0u) | (ground ? 8u : 0u);
-    key.bits[15] = (w.two_sided ? 1u : 0u) | (w.casts_shadow ? 0u : 2u);
+    key.bits[15] = (w.two_sided ? 1u : 0u) | (w.casts_shadow ? 0u : 2u) | (m.soft_reflections ? 4u : 0u);
     std::memcpy(&key.bits[16], &w.translucency, 4);
     std::memcpy(&key.bits[17], &w.alpha_cutoff, 4);
     std::memcpy(&key.bits[18], &w.canopy, 4);
@@ -276,6 +276,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     std::memcpy(&key.bits[k_grime_word + 7], &grime.prints, 4);
     std::memcpy(&key.bits[k_grime_word + 8], &grime.dust, 4);
     std::memcpy(&key.bits[k_grime_word + 9], &grime.spots, 4);
+    std::memcpy(&key.bits[k_grime_word + 10], &grime.streaks, 4);
+    std::memcpy(&key.bits[k_grime_word + 11], &grime.algae, 4);
     // Its glow map and its own colour of the light through it (none on the ground: its layers').
     const bool through_tinted = m.through_color.has_value() && !terrain;
     const Vec3 through_color = through_tinted ? *m.through_color : Vec3{1.0f, 1.0f, 1.0f};
@@ -411,6 +413,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.two_sided = w.two_sided;
         r.casts_shadow = w.casts_shadow;
         r.translucency = w.translucency;
+        r.soft_reflections = m.soft_reflections;
         r.through_tinted = through_tinted;
         r.through_color = through_color;
         r.alpha_cutoff = w.alpha_cutoff;
@@ -424,6 +427,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.grime_ground = grime.ground;
         r.grime_ground_height = grime.ground_height;
         r.grime_seam = grime.seam;
+        r.grime_streaks = grime.streaks;
+        r.grime_algae = grime.algae;
         r.glass_smudges = grime.smudges;
         r.glass_prints = grime.prints;
         r.glass_dust = grime.dust;
@@ -615,7 +620,9 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
 // Returns whether their textures changed (so the textures in use are told again).
 // Whether the ground is shaded in the terrain pass: with layers, or with dense grass grown on it (the
 // pass gives the ground past the grass its colour from afar: RenderSettings::far_grass), as one layer
-// of the plain look then.
+// of the plain look then. A plain ground with neither is drawn as anything else is: the pass would cost
+// the whole view half a millisecond at 4K for what creeps up the foot of things, which takes the plain look
+// from FrameInput::plain_ground instead.
 bool ground_layered(const world::Scene& scene) {
     if (!scene.terrain.material.layers.empty()) return true;
     return std::any_of(scene.scatter.begin(), scene.scatter.end(),
@@ -633,6 +640,12 @@ bool terrain_layers(const world::Scene& scene, SceneFrame& out) {
     const std::vector<std::array<u32, 4>> before = std::move(out.terrain_layer_textures);
     out.terrain_layers.clear();
     out.terrain_layer_textures.clear();
+    out.plain_ground.reset();
+    if (!ground_layered(scene) && !scene.terrain.empty()) {
+        render::TerrainLayer& g = out.plain_ground.emplace();
+        g.base_color = scene.terrain.material.base_color;
+        g.roughness = scene.terrain.material.roughness;
+    }
     std::vector<world::TerrainLayer> plain;
     if (scene.terrain.material.layers.empty() && ground_layered(scene)) {
         world::TerrainLayer l;
@@ -1387,6 +1400,8 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
     m.grime.noise = 0.0f;
     m.grime.ground = 0.0f;
     m.grime.seam = 0.0f;
+    m.grime.streaks = 0.0f;
+    m.grime.algae = 0.0f;
     const auto put = [&](render::MeshId mesh, double x, double z) {
         render::Instance i;
         i.position = {x, 0.0, z};
@@ -2378,12 +2393,35 @@ bool follow_figures(const FigureDraws* draws, const render::Renderer& renderer, 
     static const world::DecalSettings no_decal;
     const auto drawn = [](const FigureDraw& f) {
         // (One whose first part came to nothing is not drawn: emit would draw its file, unposed.)
-        return f.look != nullptr && f.meshes != nullptr && !f.meshes->empty() && f.meshes->front() != render::k_no_mesh;
+        return (f.look != nullptr || f.material != nullptr) && f.meshes != nullptr && !f.meshes->empty() && f.meshes->front() != render::k_no_mesh;
+    };
+    // The table's material for a tinted figure's first part (the look's own in its person's colour):
+    // looked up once a call for each, and counted like the looks' own instances (taken off below).
+    const auto tinted = [&](const FigureDraw& f, bool textured) {
+        const auto [it, added] = out.figure_tints.try_emplace(f.material, 0u);
+        if (added) {
+            render::Instance counted = k_hole;
+            counted.material = it->second =
+                material_index(*f.material, out, textured, false, nullptr, nullptr, k_no_face, true);
+            out.figure_made.instances.push_back(counted);
+        }
+        return it->second;
     };
     // What a look's figure draws in a pose: made once, each part with its look.
     const auto made = [&](const FigureDraw& f) {
         const auto it = out.figure_looks.find(f.meshes);
         if (it != out.figure_looks.end()) return it->second;
+        if (f.look == nullptr) { // (a mesh by itself)
+            render::Instance one;
+            one.mesh = f.meshes->front();
+            one.material = tinted(f, false);
+            one.moves = true;
+            ++out.users[one.material];
+            const SceneFrame::FigureLook look{static_cast<u32>(out.figure_made.instances.size()), 1, false};
+            out.figure_made.instances.push_back(one);
+            out.figure_looks.emplace(f.meshes, look);
+            return look;
+        }
         out.figure_rest.assign(f.meshes->begin() + 1, f.meshes->end());
         const u32 first = static_cast<u32>(out.figure_made.instances.size());
         // (A pose with a mesh for each part of the file as it is now: with another number emit would
@@ -2398,18 +2436,6 @@ bool follow_figures(const FigureDraws* draws, const render::Renderer& renderer, 
                                           fits && file->has_uvs};
         out.figure_looks.emplace(f.meshes, look);
         return look;
-    };
-    // The table's material for a tinted figure's first part (the look's own in its person's colour):
-    // looked up once a call for each, and counted like the looks' own instances (taken off below).
-    const auto tinted = [&](const FigureDraw& f, bool textured) {
-        const auto [it, added] = out.figure_tints.try_emplace(f.material, 0u);
-        if (added) {
-            render::Instance counted = k_hole;
-            counted.material = it->second =
-                material_index(*f.material, out, textured, false, nullptr, nullptr, k_no_face, true);
-            out.figure_made.instances.push_back(counted);
-        }
-        return it->second;
     };
     for (usize c = 0; c < chunks; ++c) {
         if (out.figure_versions[c] == d.versions[c]) continue;
