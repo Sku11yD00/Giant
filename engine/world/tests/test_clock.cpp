@@ -209,14 +209,18 @@ GIANT_TEST("clock: the season is green from spring to autumn, turns, withers and
     for (const i32 day : {75, 80, 172, 254}) GIANT_CHECK(on(day) == Season{});
     GIANT_CHECK(on(280).turned > 0.4f && on(280).withered == 0.0f);
     GIANT_CHECK(on(300).turned == 1.0f && on(320).withered > 0.4f && on(340).withered == 1.0f);
-    GIANT_CHECK(on(10) == (Season{1.0f, 1.0f}));
+    GIANT_CHECK(on(10) == (Season{1.0f, 1.0f, 1.0f}));
+    // Leaves come down as they brown, after the colours, and grow back green: few on the trees while they are not.
+    GIANT_CHECK(on(299).fallen == 0.0f && on(318).fallen > 0.4f && on(335).fallen == 1.0f && on(62).fallen > 0.1f && on(62).fallen < 0.9f);
+    for (i32 day = 1; day < 75; ++day) GIANT_CHECK(on(day).turned < 0.12f || on(day).fallen > 0.95f);
     // Round the whole year by the hour, both hemispheres: no step over a hundredth, the year's end included.
     for (const float latitude : {45.0f, -45.0f, 25.0f}) {
         Season before = on(365, 23.0, latitude);
         for (i32 day = 1; day <= 365; ++day) {
             for (int hour = 0; hour < 24; ++hour) {
                 const Season now = on(day, hour, latitude);
-                GIANT_CHECK(std::fabs(now.turned - before.turned) < 0.01f && std::fabs(now.withered - before.withered) < 0.01f);
+                GIANT_CHECK(std::fabs(now.turned - before.turned) < 0.01f && std::fabs(now.withered - before.withered) < 0.01f &&
+                            std::fabs(now.fallen - before.fallen) < 0.01f);
                 GIANT_CHECK(now.withered <= now.turned && now.turned >= 0.0f && now.turned <= 1.0f);
                 before = now;
             }
@@ -231,9 +235,9 @@ GIANT_TEST("clock: the season is green from spring to autumn, turns, withers and
     GIANT_CHECK(season_of(c) == Season{});
     c.season_day = 345;
     c.latitude = 0.0f;
-    GIANT_CHECK(season_of(c) == (Season{1.0f, 1.0f}));
+    GIANT_CHECK(season_of(c) == (Season{1.0f, 1.0f, 1.0f}));
     c.seasons = 0.5f;
-    GIANT_CHECK(season_of(c) == (Season{0.5f, 0.5f}));
+    GIANT_CHECK(season_of(c) == (Season{0.5f, 0.5f, 0.5f}));
     c.seasons = 0.0f;
     GIANT_CHECK(season_of(c) == Season{});
     // What cannot be used is refused, and turns nothing.
@@ -284,4 +288,32 @@ GIANT_TEST("clock: what turns with the year is leaves and grass, unless a name o
     }
     m.glass = true;
     GIANT_CHECK(turns_as(m, "") == SeasonTurn::evergreen && !season_turn_from_string("spring"));
+}
+
+GIANT_TEST("clock: an eclipse hides the sun's disc by the two circles, dims late, and is total near the end") {
+    const EclipseLight none = eclipse_light(0.0f), full = eclipse_light(1.0f);
+    GIANT_CHECK(none.seen == 1.0f && none.sun == 1.0f && none.sky == 1.0f && none.dark == 0.0f);
+    GIANT_CHECK(full.seen == 0.0f && std::fabs(full.sun - k_corona_light) < 1e-6f && std::fabs(full.sky - k_eclipse_sky) < 1e-6f && full.dark == 1.0f);
+    float last = 1.0f;
+    for (int i = 0; i <= 1000; ++i) {
+        const float e = static_cast<float>(i) / 1000.0f;
+        const EclipseLight at = eclipse_light(e), other = eclipse_light(-e);
+        GIANT_CHECK(at.seen <= last + 1e-6f && last - at.seen < 0.004f); // (never up, no jump)
+        GIANT_CHECK(at.seen == other.seen && at.sun >= at.seen && at.sky >= at.sun && at.sky <= 1.0f);
+        GIANT_CHECK((at.seen == 0.0f) == (e >= k_eclipse_total));
+        last = at.seen;
+    }
+    GIANT_CHECK(eclipse_light(0.5f).seen > 0.5f && eclipse_light(0.5f).dark == 0.0f); // half way over it, over half still shines
+    for (const float bad : {std::nanf(""), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()}) {
+        GIANT_CHECK(eclipse_light(bad).seen == 1.0f);
+    }
+    // Going down with the sun: none of it left where the moon takes over the light, and no jump on the way.
+    float before = eclipse_light(1.0f, 1.0f).sky;
+    GIANT_CHECK(before == full.sky && eclipse_light(1.0f, -6.0f).sky == 1.0f && eclipse_light(1.0f, -20.0f).dark == 0.0f);
+    for (float up = 1.0f; up > -8.0f; up -= 0.05f) {
+        const float now = eclipse_light(1.0f, up).sky;
+        GIANT_CHECK(now >= before && now - before < 0.02f);
+        before = now;
+    }
+    GIANT_CHECK(eclipse_light(7.0f).seen == 0.0f && eclipse_light(-7.0f).seen == 0.0f);
 }

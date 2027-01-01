@@ -354,7 +354,8 @@ bool ParticleRing::trace(usize index, const ParticleStyle& style, const Particle
         // which is kept only where it meets nothing, beyond what the world holds.)
         ParticleMotion m = motion(leg);
         m.stop = 1.0e30f;
-        const float end = leg.life;
+        // (But one that dies lands on that ground first: what lies under it, a river's bed, it never reaches.)
+        const float end = leg.stop < 0.0f ? std::min(leg.life, -leg.stop) : leg.life;
         const auto drawn = [&](float age) { return particle_position(m, age) + particle_wobble(seed, age, style.wobble); };
         // A later leg that meets nothing stops on the burst's flat ground, as the first does.
         const auto meets_nothing = [&] {
@@ -574,7 +575,8 @@ const ParticleRing::Frame& ParticleRing::update(std::span<const ParticleBurst> b
                 ParticleMotion m = motion(p);
                 m.x0 = {};
                 const float stop = particle_ground_stop(m, static_cast<float>(std::max(b.ground - at.y, -1.0e30)), life);
-                if (stop <= life) p.stop = stop;
+                // (One that dies where it meets something is gone there too: under 0, never -0.)
+                if (stop <= life) p.stop = s.collide == ParticleCollide::die ? -std::max(stop, 1e-6f) : stop;
             }
             expiry = std::max(expiry, m_now_us + static_cast<u64>(std::ceil(static_cast<double>(life) * 1e6)));
             m_born.push_back(p);

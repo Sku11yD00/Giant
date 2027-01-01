@@ -255,7 +255,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     const TextureLibrary::MaterialRefs refs = texture_refs(m, textured, out);
     std::copy(refs.begin(), refs.begin() + 4, key.bits + 10);
     key.bits[14] = (terrain ? 1u : 0u) | (ground ? 8u : 0u);
-    key.bits[15] = (w.two_sided ? 1u : 0u) | (w.casts_shadow ? 0u : 2u);
+    key.bits[15] = (w.two_sided ? 1u : 0u) | (w.casts_shadow ? 0u : 2u) | (m.soft_reflections ? 4u : 0u);
     std::memcpy(&key.bits[16], &w.translucency, 4);
     std::memcpy(&key.bits[17], &w.alpha_cutoff, 4);
     std::memcpy(&key.bits[18], &w.canopy, 4);
@@ -413,6 +413,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.two_sided = w.two_sided;
         r.casts_shadow = w.casts_shadow;
         r.translucency = w.translucency;
+        r.soft_reflections = m.soft_reflections;
         r.through_tinted = through_tinted;
         r.through_color = through_color;
         r.alpha_cutoff = w.alpha_cutoff;
@@ -2392,12 +2393,35 @@ bool follow_figures(const FigureDraws* draws, const render::Renderer& renderer, 
     static const world::DecalSettings no_decal;
     const auto drawn = [](const FigureDraw& f) {
         // (One whose first part came to nothing is not drawn: emit would draw its file, unposed.)
-        return f.look != nullptr && f.meshes != nullptr && !f.meshes->empty() && f.meshes->front() != render::k_no_mesh;
+        return (f.look != nullptr || f.material != nullptr) && f.meshes != nullptr && !f.meshes->empty() && f.meshes->front() != render::k_no_mesh;
+    };
+    // The table's material for a tinted figure's first part (the look's own in its person's colour):
+    // looked up once a call for each, and counted like the looks' own instances (taken off below).
+    const auto tinted = [&](const FigureDraw& f, bool textured) {
+        const auto [it, added] = out.figure_tints.try_emplace(f.material, 0u);
+        if (added) {
+            render::Instance counted = k_hole;
+            counted.material = it->second =
+                material_index(*f.material, out, textured, false, nullptr, nullptr, k_no_face, true);
+            out.figure_made.instances.push_back(counted);
+        }
+        return it->second;
     };
     // What a look's figure draws in a pose: made once, each part with its look.
     const auto made = [&](const FigureDraw& f) {
         const auto it = out.figure_looks.find(f.meshes);
         if (it != out.figure_looks.end()) return it->second;
+        if (f.look == nullptr) { // (a mesh by itself)
+            render::Instance one;
+            one.mesh = f.meshes->front();
+            one.material = tinted(f, false);
+            one.moves = true;
+            ++out.users[one.material];
+            const SceneFrame::FigureLook look{static_cast<u32>(out.figure_made.instances.size()), 1, false};
+            out.figure_made.instances.push_back(one);
+            out.figure_looks.emplace(f.meshes, look);
+            return look;
+        }
         out.figure_rest.assign(f.meshes->begin() + 1, f.meshes->end());
         const u32 first = static_cast<u32>(out.figure_made.instances.size());
         // (A pose with a mesh for each part of the file as it is now: with another number emit would
@@ -2412,18 +2436,6 @@ bool follow_figures(const FigureDraws* draws, const render::Renderer& renderer, 
                                           fits && file->has_uvs};
         out.figure_looks.emplace(f.meshes, look);
         return look;
-    };
-    // The table's material for a tinted figure's first part (the look's own in its person's colour):
-    // looked up once a call for each, and counted like the looks' own instances (taken off below).
-    const auto tinted = [&](const FigureDraw& f, bool textured) {
-        const auto [it, added] = out.figure_tints.try_emplace(f.material, 0u);
-        if (added) {
-            render::Instance counted = k_hole;
-            counted.material = it->second =
-                material_index(*f.material, out, textured, false, nullptr, nullptr, k_no_face, true);
-            out.figure_made.instances.push_back(counted);
-        }
-        return it->second;
     };
     for (usize c = 0; c < chunks; ++c) {
         if (out.figure_versions[c] == d.versions[c]) continue;

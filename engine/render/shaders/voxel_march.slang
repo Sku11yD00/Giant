@@ -22,6 +22,8 @@ static const uint k_max_levels = 16;
 // Where the voxel world is, for one shader.
 static const uint k_no_water = 2u; // VoxelWorld::stand_ins: water voxels let through
 static const uint k_no_leaves = 4u; // trees, cut-outs and far woods let through (the march)
+// VoxelWorld::stand_ins' top byte: how many of the leaves that turn have fallen (their voxels let through).
+uint fallen_leaves(float fallen) { return uint(saturate(fallen) * 255.0 + 0.5) << 24u; }
 
 struct VoxelWorld {
     uint pool;            // read descriptor of the bricks
@@ -32,7 +34,7 @@ struct VoxelWorld {
     uint bricks_per_axis;
     uint stand_ins;       // bit 0: only voxels with the stand-in bit (the far field), else every voxel;
                           // bit 1 (k_no_water): reflections skip water voxels (the water's own);
-                          // bit 2 (k_no_leaves): the march passes through trees
+                          // bit 2 (k_no_leaves): the march passes through trees; its top byte: fallen_leaves
     uint lamps;           // write descriptor of the lamp words beside the light pool (voxel_gi.slang)
     uint lamps_on;        // 0: no lamp light in the voxel world
 };
@@ -106,6 +108,7 @@ bool cut_voxel(uint v) { return ((v >> 16) & 255u) == 0u && (v >> 24) != 0u; }
 bool leaf_voxel(uint v) { return cut_voxel(v) || (v & 32u) != 0u; }
 // How a tree's voxel turns with the year (voxel::Turn), by what is left of its colour's blue (a cut
 // voxel's green) over threes: 0 as leaves, 1 not at all, 2 as grass. A wall's: not at all.
+static const uint k_turn_leaves = 0u;
 static const uint k_turn_stays = 1u;
 static const uint k_turn_grass = 2u;
 uint voxel_turn(uint v) { return !leaf_voxel(v) ? k_turn_stays : (cut_voxel(v) ? (v >> 5) & 63u : v & 31u) % 3u; }
@@ -130,6 +133,12 @@ float cut_keep(uint v) {
 float voxel_fill(uint v) { return cut_voxel(v) ? cut_top(v) - cut_bottom(v) : 1.0; }
 // How much it hides, for cones that take voxels as fog: its fill, a thin wood's by its crowns kept.
 float voxel_opacity(uint v) { return voxel_fill(v) * cut_keep(v); }
+// The same with the leaves fallen (`stand_ins`: VoxelWorld's, fallen_leaves): thinned evenly, as a cone is wider
+// than the voxels a ray finds bare one by one (march_voxels).
+float voxel_opacity_now(uint stand_ins, uint v) {
+    const uint fallen = stand_ins >> 24u;
+    return voxel_opacity(v) * (fallen != 0u && voxel_turn(v) == k_turn_leaves && !cut_voxel(v) ? 1.0 - 0.97 * float(fallen) / 255.0 : 1.0);
+}
 
 // A far wood's crowns over a cut voxel's slab: how high the canopy stands at world (x, z),
 // 1 on a crown's top, 0 between crowns. Crowns `size` metres apart, one a square of that size,
@@ -528,7 +537,11 @@ bool march_voxels_carved(VoxelWorld w, float3 origin, float3 dir, uint first_lev
             const bool under_thin = cut_voxel(found) && crowns && voxel < k_thin_voxel && cut_keep(found) < 1.0 &&
                                     dir.y <= 0.0 && (v.y < 7 || cut_top(found) < 1.0) &&
                                     p.y < cell_min.y + cut_top(found) * voxel - min(k_crown_dip, voxel);
-            if (under_thin || ((w.stand_ins & k_no_leaves) != 0u && leaf_voxel(found))) {
+            const uint fallen = w.stand_ins >> 24u;
+            // (Not a far wood's cut voxels: they stand for whole trees, twigs and all.)
+            const bool bare = fallen != 0u && leaf_voxel(found) && !cut_voxel(found) && voxel_turn(found) == k_turn_leaves &&
+                              fallen_leaf(sample_brick * 8 + v, 0u, 0.97 * float(fallen) / 255.0);
+            if (under_thin || bare || ((w.stand_ins & k_no_leaves) != 0u && leaf_voxel(found))) {
                 into = -1.0;
             } else if (cut_voxel(found)) {
                 // The woods' top: in this voxel (its slab ends under its top), at its top (nothing
