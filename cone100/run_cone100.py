@@ -6,15 +6,16 @@ SLANGC = os.path.join(ROOT, "face5", "ci_slang", "bin", "slangc.exe"); assert os
 SPECS = [("resolve.slang", e, s, n) for e, s, n in (("ps_main", "pixel", "resolve_ps"), ("ps_direct", "pixel", "resolve_direct_ps"), ("ps_glass", "pixel", "resolve_glass_ps"),
     ("cs_bounce", "compute", "resolve_bounce_cs"), ("cs_sun", "compute", "resolve_sun_cs"), ("cs_sun_view", "compute", "resolve_sun_view_cs"), ("cs_far", "compute", "resolve_far_cs"),
     ("ps_spread", "pixel", "resolve_spread_ps"), ("ps_direct_spread", "pixel", "resolve_direct_spread_ps"), ("ps_mirror", "pixel", "resolve_mirror_ps"))] + [("fog_light.slang", "cs_fog_light", "compute", "fog_light_cs"), ("lamp_bounds.slang", "cs_faces", "compute", "lamp_bounds_faces_cs"), ("ao.slang", "cs_contact", "compute", "ao_contact_cs")]
-END = time.time() + 840; OUT = os.path.join(NEW, "out100"); os.makedirs(OUT, exist_ok=True)
+END = time.time() + 1030; OUT = os.path.join(NEW, "out100"); os.makedirs(OUT, exist_ok=True)
 for f in os.listdir(HERE):
     if f.endswith("_probe.py"): shutil.copy(os.path.join(HERE, f), NEW)
 def build(job):
     v, (f, e, st, n) = job; src = os.path.join(HERE, "src_" + v, "engine"); out = os.path.join(HERE, "shaders_" + v); os.makedirs(out, exist_ok=True)
     r = subprocess.run([SLANGC, os.path.join(src, "render", "shaders", f), "-target", "dxil", "-profile", "sm_6_6", "-entry", e, "-stage", st, "-O3", "-I", os.path.join(src, "rhi", "shaders"), "-o", os.path.join(out, n + ".bin")], capture_output=True, text=True)
     return v, n, r.returncode, (r.stdout + r.stderr)[-400:]
+LIGHT = ("voxel_light.slang", "cs_light", "compute", "light_voxels_cs")
 def compile_L():
-    with ThreadPoolExecutor(8) as pool: done = list(pool.map(build, [("L", s) for s in SPECS if s[3].startswith("resolve")]))
+    with ThreadPoolExecutor(8) as pool: done = list(pool.map(build, [(v, s) for v in "LW" for s in SPECS if s[3].startswith("resolve")] + [("W", LIGHT)]))
     bad = [d for d in done if d[2]]
     for d in bad: print("FAIL", d, flush=True)
     print("compiled", time.strftime("%H:%M:%S"), flush=True); return not bad
@@ -37,6 +38,8 @@ if compile_L():
     for v in ("N", "L", "N", "L"):
         go("corner", v, [], 60)
         d = os.path.join(OUT, "corner_" + v); k = len(glob.glob(os.path.join(d, "times*.txt"))); shutil.copy(os.path.join(d, "run.txt"), os.path.join(d, "times%d.txt" % k))
+    MAPLE = os.path.join(os.path.dirname(NEW), "chop39", "pkg", "maple6", "SM_GV_Maple_Vol_3_Tree_A_low.assembly")
+    for v in ("N", "W"): go("blotch", v, [MAPLE, v], 90)
 for f in glob.glob(os.path.join(OUT, "*", "run_*.txt")) + glob.glob(os.path.join(OUT, "*", "times*.txt")):
     print("==", os.path.basename(os.path.dirname(f)), os.path.basename(f)); print(open(f, errors="replace").read()[-3000:], flush=True)
 print("ALLDONE", time.strftime("%H:%M:%S"), flush=True)
