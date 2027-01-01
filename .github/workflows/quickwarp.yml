@@ -20,14 +20,14 @@ jobs:
       - shell: bash
         run: |
           d=build/msvc-release; mkdir -p shots
-          for v in asis eight four_end eight_80 80 eight_85; do
+          for v in asis 8 85 9; do
             git checkout -q engine/render/shaders; python tools/quick_variant.py $v
             if ninja -C $d giant_render_tests > out.txt 2>&1; then
               exe=$(find $d -name giant_render_tests.exe | head -1)
               code=0; "$exe" "mirrored in a rough floor" > run.txt 2>&1 || code=$?; echo "RESULT $v exit $code"
               grep -a -E "quick refl|FAILED|tests," run.txt | sed "s/^/  $v: /" || true
               for f in floor_*.ppm; do mv $f shots/${v}_$f; done
-            else echo "RESULT $v BUILD FAILED"; (grep -E "error" out.txt | head -5) || true; fi
+            else echo "RESULT $v BUILD FAILED"; (grep -E "error|warning" out.txt | head -5) || true; fi
           done
       - uses: actions/upload-artifact@v4
         if: always()

@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstdio>
+#include <fstream>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -4956,12 +4957,10 @@ GIANT_TEST("render: d3d12 a block mirrored in a rough floor is a soft glow, not 
         for (const bool is_quick : {false, true}) {
             char name[64];
             std::snprintf(name, sizeof(name), "floor_%.2f_%s.ppm", static_cast<double>(roughness), is_quick ? "quick" : "whole");
-            if (std::FILE* out = std::fopen(name, "wb")) {
-                std::fprintf(out, "P6\n%u %u\n255\n", k_w, k_h);
-                const auto& p = is_quick ? quick : whole;
-                for (usize i = 0; i < size; i += 4) std::fwrite(&p[i], 1, 3, out);
-                std::fclose(out);
-            }
+            std::ofstream out(name, std::ios::binary);
+            out << "P6\n" << k_w << " " << k_h << "\n255\n";
+            const auto& shot = is_quick ? quick : whole;
+            for (usize i = 0; i < size; i += 4) out.write(reinterpret_cast<const char*>(&shot[i]), 3);
         }
         const int most = apart(whole, quick, sum);
         std::printf("quick reflections, a floor %.2f rough: %d levels off at most, %.3f on average, new steps of %d\n",
