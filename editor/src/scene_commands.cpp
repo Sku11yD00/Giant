@@ -1435,6 +1435,7 @@ Json render_settings_json(const EditorState& state) {
             {"contact_shadows", state.render_settings.contact_shadows},
             {"contact_shadow_length", state.render_settings.contact_shadow_length},
             {"shadow_softness", state.render_settings.shadow_softness},
+            {"shadow_edge_pixels", state.render_settings.shadow_edge_pixels},
             {"foliage", state.render_settings.foliage},
             {"foliage_distance", state.render_settings.foliage_distance},
             {"assemblies", state.render_settings.assemblies},
@@ -4676,6 +4677,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "shadow_softness: the sun's shadows have edges that widen with the distance to what casts them "
          "(sharp at a post's foot, soft at its top's; 1: the real sun; 0.5: the default; 0: hard edges "
          "everywhere, the cheapest; up to 4: a hazier sun; nothing is blended over frames). "
+         "shadow_edge_pixels: a sun shadow's slanted edge is drawn as a straight line where its texels cover "
+         "more pixels than this (default 2.5; more is cheaper). "
          "subsurface_scattering: skin (set_entity's skin) spreads its light under the surface in a pass of "
          "its own after shading, red furthest (default on; lit views; last_frame.subsurface_scattering: it "
          "ran); off, skin takes its light where it lands (its two-lobe highlight and light through thin "
@@ -4846,6 +4849,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"contact_shadows", {{"type", "boolean"}}},
                 {"contact_shadow_length", number(0.05, 2, "Metres contact shadows are looked for towards the sun. Default 0.3.")},
                 {"shadow_softness", number(0, 4, "How soft the sun's shadows get with distance from what casts them. 1: the real sun; 0.5: the default; 0: hard.")},
+                {"shadow_edge_pixels", number(1, 60, "A sun shadow's slanted edge is drawn straight where its texels cover more pixels than this. More is cheaper. Default 2.5.")},
                 {"foliage", {{"type", "boolean"}, {"description", "Dense scatter layers (grass, twigs, pebbles) grown by the GPU about the camera. Default on."}}},
                 {"foliage_distance", number(0.25, 2, "Times each dense layer's reach it grows out to. Default 1.")},
                 {"assemblies", {{"type", "boolean"}, {"description", "Plants made as assemblies (a trunk and parts placed many times) drawn near as their parts, far as one merged mesh. Default on; off: always the merged mesh."}}},
@@ -5031,6 +5035,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.contact_shadows = args.value("contact_shadows", r.contact_shadows);
              r.contact_shadow_length = args.value("contact_shadow_length", r.contact_shadow_length);
              r.shadow_softness = args.value("shadow_softness", r.shadow_softness);
+             r.shadow_edge_pixels = args.value("shadow_edge_pixels", r.shadow_edge_pixels);
              r.foliage = args.value("foliage", r.foliage);
              r.foliage_distance = args.value("foliage_distance", r.foliage_distance);
              r.assemblies = args.value("assemblies", r.assemblies);

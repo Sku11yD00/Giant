@@ -10,11 +10,13 @@
 #include "giant/world/weather.h"
 
 #include <algorithm>
-#include <cmath>
 #include <array>
-#include <iterator>
 #include <atomic>
+#include <cmath>
 #include <cstring>
+#include <iterator>
+#include <tuple>
+#include <utility>
 
 namespace giant::editor {
 
@@ -138,7 +140,7 @@ void set_textures(render::Material& r, const TextureLibrary::MaterialRefs& refs,
                              ? road_image.length
                              : world::road_image_length(fit, road_image.width, static_cast<float>(color->width) / static_cast<float>(color->height));
     r.road_image = {true, fit.half, fit.turned, length, fit.from, fit.to, road_image.clear_crossings ? fit.plain_from : 0.0f,
-                    road_image.clear_crossings ? fit.plain_to : 0.0f};
+                    road_image.clear_crossings ? fit.plain_to : 0.0f, road_image.clear_crossings ? picture.color : Vec3{0.0f, 0.0f, 0.0f}};
 }
 
 // The material's index in the table, adding it if new, and one more user.
@@ -2921,6 +2923,8 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     std::vector<world::CellCoord>& rebuilt = out.rebuilt;
     rebuilt.clear();
     u32 fallen_rebuilds = 0;
+    const u32 turns = std::min(std::exchange(out.fallen_turns, 0u), out.fallen_rebuilds_per_frame);
+    std::vector<std::pair<u32, world::CellCoord>> fallen_waiting;
     usize rebuilt_instances = 0;
     out.cells_waiting = 0;
     for (auto it = out.grid.begin(); it != out.grid.end();) {
@@ -2939,9 +2943,15 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
             bool lost = false;
             const u64 was = cell.version;
             if (in_place || !rebuild_fallen(scene, renderer, meshes, scatter, it->first, out, cell, lost)) {
-                if (fallen_rebuilds < out.fallen_rebuilds_per_frame) {
+                // (A wood going down over many frames changes the same cells each: without turns the first few
+                // in the grid would take every frame, and the others' trees stand till all is over.)
+                const bool turn = std::exchange(cell.fallen_turn, false);
+                if (turn || fallen_rebuilds + turns < out.fallen_rebuilds_per_frame) {
                     cell.dirty = true;
-                    ++fallen_rebuilds;
+                    fallen_rebuilds += turn ? 0u : 1u;
+                } else {
+                    ++cell.fallen_waits;
+                    fallen_waiting.push_back({cell.fallen_waits, it->first});
                 }
             } else {
                 in_place = cell.version != was; // (the trees drawn as they were: no new version to add a move to)
@@ -2966,6 +2976,7 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
             rebuilt.push_back(it->first);
             rebuilt_instances += cell.instances.size();
             cell.waits = 0;
+            cell.fallen_waits = 0;
         }
         if (cell.ids.empty() && !cell.ground && !cell.scattered && !cell.propped) {
             layout = true;
@@ -2974,6 +2985,15 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
         } else {
             ++it;
         }
+    }
+    if (!fallen_waiting.empty()) {
+        const usize next = std::min<usize>(fallen_waiting.size(), out.fallen_rebuilds_per_frame);
+        std::partial_sort(fallen_waiting.begin(), fallen_waiting.begin() + static_cast<std::ptrdiff_t>(next), fallen_waiting.end(),
+                          [](const auto& a, const auto& b) {
+                              return std::tie(b.first, a.second.x, a.second.z) < std::tie(a.first, b.second.x, b.second.z);
+                          });
+        for (usize k = 0; k < next; ++k) out.grid.at(fallen_waiting[k].second).fallen_turn = true;
+        out.fallen_turns = static_cast<u32>(next);
     }
     // The figures, in their own cells.
     bool figures_lost = false;
