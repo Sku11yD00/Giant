@@ -737,6 +737,24 @@ GIANT_TEST("water meshes: across a broad river a rapid's white thins out over a 
             GIANT_CHECK(std::fabs(static_cast<double>(rapids(low, x)) - static_cast<double>(its) * std::clamp(want, 0.0, 1.0)) < 0.01 * static_cast<double>(its));
         }
     }
+    // A gentle rapid that runs into a whiter one: as that one's slope is changed bit by bit, the white 3 m below it
+    // never jumps (whether the two count as one rapid goes by degrees).
+    {
+        double before = -1.0;
+        for (double fall = 0.06; fall < 0.1; fall += 0.001) {
+            world::Water r = river(26.0f, 0.0)[0];
+            r.path.clear();
+            r.path = {{0.0, 0.0, 26.0f, 10.0f}, {50.0, 0.0, 26.0f, 10.0f}, {66.0, 0.0, 26.0f, 9.52f}, {70.0, 0.0, 26.0f, static_cast<float>(9.52 - 4.0 * fall)}};
+            for (const double x : {71.0, 73.0, 80.0, 160.0}) r.path.push_back({x, 0.0, 26.0f, static_cast<float>(9.52 - 4.0 * fall)});
+            const std::vector<world::Water> row{r};
+            WaterMeshes m;
+            m.update(row);
+            const double now = static_cast<double>(rapids(m, 73.0));
+            if (before >= 0.0) GIANT_CHECK(std::fabs(now - before) < 0.03);
+            before = now;
+        }
+        GIANT_CHECK(before > 0.0);
+    }
     // A short step of 0.4 m (no tail: a broad river's small steps are no white stairs), and a brook, as they were.
     WaterMeshes step, brook;
     {
@@ -746,7 +764,7 @@ GIANT_TEST("water meshes: across a broad river a rapid's white thins out over a 
         step.update(one);
     }
     brook.update(river(5.0f, 2.0));
-    GIANT_CHECK(rapids(step, 110.0) < 0.5f && rapids(step, 108.0) > 0.0f && rapids(step, 116.0) == 0.0f && rapids(step, 104.0) == 0.0f);
+    GIANT_CHECK(rapids(step, 112.0) > 0.0f && rapids(step, 112.0) < 0.5f && rapids(step, 108.0) > 0.0f && rapids(step, 115.0) <= 0.0f && rapids(step, 116.0) == 0.0f && rapids(step, 104.0) == 0.0f);
     GIANT_CHECK(rapids(brook, 128.0) == 0.0f && rapids(brook, 96.0) == 0.0f);
 }
 

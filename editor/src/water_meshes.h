@@ -61,7 +61,7 @@ public:
     static constexpr double k_plunge_least = 1.5;  // metres a fall drops in all, at least (WaterFalls::k_fall_least)
     static constexpr double k_rapids_full = 0.1;
     static constexpr double k_white_gathers = 1.0; // metres above where it steepens that its white begins
-    static constexpr double k_white_broad = 0.8;       // but on a river broader than this many metres (next line), below a rapid that came down
+    static constexpr double k_white_broad = 0.8;       // but on a river broader than this many metres (next line), below a rapid that came down (one of less: half its length at most)
     static constexpr double k_white_broad_from = 6.0;  // a metre or more, over this share of what it is broader by (above it, half that)
     static constexpr double k_white_broad_whole = 8.0; // broader than that by this many metres, never over less than k_white_carried says either
     static constexpr double k_white_broad_most = 40.0; // metres, at most

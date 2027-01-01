@@ -1283,8 +1283,9 @@ void WaterMeshes::update(std::span<const world::Water> water, const Ground& grou
                 for (usize q = 0; q + 1 < n; ++q) {
                     if (!(stretch_rapids[q] > 0.0f) || in_fall[q] != 0 || !(drop_of(q) > 0.0)) continue;
                     const float white = stretch_rapids[q];
-                    // How far it has come down as one rapid with those before it (after it): about as white at least
-                    // (half), so that small steps joined by water a little steep do not add up to a great one.
+                    // How far it has come down as one rapid with those before it (after it): as far as they are about
+                    // as white (by degrees, as above), so that small steps joined by water a little steep do not add up to
+                    // a great one.
                     struct Fell {
                         double drop, run;
                     };
@@ -1295,9 +1296,12 @@ void WaterMeshes::update(std::span<const world::Water> water, const Ground& grou
                             if (above ? p == 0 : p + 2 >= n) break;
                             p = above ? p - 1 : p + 1;
                             if (no_run(p)) continue;
-                            if (in_fall[p] != 0 || !(drop_of(p) > 0.0) || !(stretch_rapids[p] >= 0.5f * white)) break;
-                            drop += drop_of(p);
-                            run += run_at(p);
+                            if (in_fall[p] != 0 || !(drop_of(p) > 0.0)) break;
+                            const double like = std::clamp((static_cast<double>(stretch_rapids[p] / white) - 0.25) * 2.0, 0.0, 1.0);
+                            const double part = like * like * (3.0 - 2.0 * like);
+                            if (!(part > 0.0)) break;
+                            drop += part * drop_of(p);
+                            run += part * run_at(p);
                         }
                         return Fell{drop, run};
                     };
@@ -1306,7 +1310,7 @@ void WaterMeshes::update(std::span<const world::Water> water, const Ground& grou
                         if (!(over > 0.0)) return 0.0;
                         const double broad = k_white_broad * over;
                         const double length = broad + std::max(by_drop - broad, 0.0) * std::clamp(over / k_white_broad_whole, 0.0, 1.0);
-                        // (One that came down less than a metre, as far as it did: over half its own length each way.
+                        // (One that came down less than a metre, as far as it did: over half its own length each way at most.
                         // Over its drop alone its patches, 16 m long, were all cut off at one line across the river, PC
                         // water_place12. A short step stays one: no white stairs.)
                         const double low = std::min(0.5 * is.run, share * length);
@@ -1323,7 +1327,7 @@ void WaterMeshes::update(std::span<const world::Water> water, const Ground& grou
                     }
                     if (q > 0 && next_calmer(q - 1)) {
                         const Thinning up{course[q], -length_at(q, fell(q, false), 0.0, 0.5), white};
-                        if (-up.length > std::min(k_white_gathers, 0.5 * run_at(q - 1)) + 1e-6)
+                        if (-up.length > std::min(std::clamp(rapid_below[q], 0.2, k_white_gathers), 0.5 * run_at(q - 1)) + 1e-6)
                             for (usize p = q; p-- > 0 && next_calmer(p) && course[p + 1] > up.from + up.length;) thinning[p].push_back(up);
                     }
                 }
