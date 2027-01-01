@@ -13466,7 +13466,10 @@ none after 40 s, and wet the fixed ground they stand on: a walker's
 trail of prints that thins out, a patch that spreads under what stands.
 The marks (128 kept, dry in a minute) are wet decals that are a patch
 (`Decal::patch`: a splat's outline on what faces up, not all of the
-box). `set_wet_things` turns them off and sets how long things take to
+box; `Decal::foot`: a sole's, left or right). The player's lie where
+their feet come down (`FootprintTrail::on_player_step`, as the pressed
+ones do), everyone else's, and the player's past the footprints' reach
+or with footprints off, each 0.7 m they walk. `set_wet_things` turns them off and sets how long things take to
 dry.
 
 Wetting (water plan W5f). The physics lists what had some of it under

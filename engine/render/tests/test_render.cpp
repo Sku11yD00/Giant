@@ -1454,6 +1454,31 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
             GIANT_CHECK(std::abs(int{wet[above]} - int{pixels[above]}) <= 2);
         }
     }
+    // A wet sole on its front, toes down: behind its ball the outer side of the arch is wet, the inner dry (toward
+    // +X, here the right, a left foot's outer side).
+    for (const bool gpu : {false, true}) {
+        for (const i8 foot : {i8{1}, i8{-1}}) {
+            decals[0] = Decal{};
+            decals[0].position = camera + DVec3{0.0, 0.0, -2.0};
+            decals[0].rotation = Quat{0.70710678f, 0.0f, 0.0f, 0.70710678f};
+            decals[0].size = {0.6f, 1.0f, 0.9f};
+            decals[0].shape = DecalShape::wet;
+            decals[0].patch = true;
+            decals[0].foot = foot;
+            frame.decals = decals;
+            const auto wet = draw(gpu, false, false);
+            if (wet.size() != k_w * k_h * 4 || pixels.size() != wet.size()) continue;
+            int to_left = 0, to_right = 0;
+            for (usize y = 0; y < k_h / 2; ++y) {
+                for (usize x = 0; x < k_w; ++x) {
+                    const usize at = (y * k_w + x) * 4;
+                    if (int{wet[at]} * 100 < int{pixels[at]} * 92) ++(x < k_w / 2 ? to_left : to_right);
+                }
+            }
+            GIANT_CHECK(to_left > 0 && to_right > 0);
+            GIANT_CHECK(foot > 0 ? to_right > to_left : to_left > to_right);
+        }
+    }
     // A picture decal on the sphere's front: its colour image shows (green
     // on the grey sphere), nothing where the image's alpha is 0, and none of
     // it past its reach.
