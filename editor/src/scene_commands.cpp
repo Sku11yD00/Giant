@@ -1426,6 +1426,7 @@ Json render_settings_json(const EditorState& state) {
             {"gi_smooth_cones", state.render_settings.gi_smooth_cones},
             {"smooth_reflections", state.render_settings.smooth_reflections},
             {"faint_reflections", state.render_settings.faint_reflections},
+            {"steps_trial", state.render_settings.steps_trial},
             {"reflections", state.render_settings.reflections},
             {"screen_space_reflections", state.render_settings.screen_space_reflections},
             {"glossy_reflections", state.render_settings.glossy_reflections},
@@ -4854,6 +4855,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"gi_smooth_cones", {{"type", "boolean"}}},
                 {"smooth_reflections", {{"type", "boolean"}}},
                 {"faint_reflections", {{"type", "boolean"}}},
+                {"steps_trial", number(0, 255, "trial")},
                 {"reflections", {{"type", "boolean"}}},
                 {"screen_space_reflections", {{"type", "boolean"}}},
                 {"glossy_reflections", {{"type", "boolean"}}},
@@ -5041,6 +5043,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.gi_smooth_cones = args.value("gi_smooth_cones", r.gi_smooth_cones);
              r.smooth_reflections = args.value("smooth_reflections", r.smooth_reflections);
              r.faint_reflections = args.value("faint_reflections", r.faint_reflections);
+             r.steps_trial = static_cast<u32>(args.value("steps_trial", static_cast<double>(r.steps_trial)));
              r.reflections = args.value("reflections", r.reflections);
              r.screen_space_reflections = args.value("screen_space_reflections", r.screen_space_reflections);
              r.glossy_reflections = args.value("glossy_reflections", r.glossy_reflections);

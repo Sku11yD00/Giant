@@ -907,6 +907,7 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, 
 
 // RenderSettings::smooth_reflections (set by the passes that trace them).
 static bool g_smooth_reflections = true;
+static uint g_steps_trial = 0u; // TRIAL: bit 0 width 1.5, 1 width 2, 2 step 1.6, 3 half reach, 4 stop at 0.8, 5 no lamp read, 6 nothing traced, 7 width 1.25
 
 // What a reflection's sample at camera-relative `p` meets on `level` (voxels_around for
 // reflections): the 2 x 2 x 2 voxels round the point, weighted by distance, so a ray passing close
@@ -998,7 +999,7 @@ bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, 
         const uint packed = pool.Load(index * k_brick_bytes + 64 + at * 4);
         const uint slot = face_slot(index, at, packed, -dir);
         const uint lw = light.Load(slot * 4);
-        const float3 lamp = voxel_lamp(w, slot);
+        const float3 lamp = (g_steps_trial & 32u) != 0u ? float3(0.0, 0.0, 0.0) : voxel_lamp(w, slot);
         met += wt * voxel_opacity(packed) * float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
     }
     return true;
@@ -1029,6 +1030,11 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
     ByteAddressBuffer levels = read_buffer(w.levels);
     ByteAddressBuffer pool = read_buffer(w.pool);
     ByteAddressBuffer table = read_buffer(w.table);
+    if ((g_steps_trial & 64u) != 0u) return float4(0.0, 0.0, 0.0, 0.0);
+    const bool wide = cone_tan > 0.1;
+    const float width = !wide ? 1.0 : (g_steps_trial & 1u) != 0u ? 1.5 : (g_steps_trial & 2u) != 0u ? 2.0 : (g_steps_trial & 128u) != 0u ? 1.25 : 1.0;
+    const float smooth_step_size = wide && (g_steps_trial & 4u) != 0u ? 1.6 : k_smooth_step;
+    const float enough = wide && (g_steps_trial & 16u) != 0u ? 0.8 : 0.95;
     const int n_axis = int(w.bricks_per_axis);
     const uint count = min(w.level_count, k_max_levels);
     uint first = count;
@@ -1061,9 +1067,9 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
     // road's ray along the ground.
     const bool capped = smooth;
     // (Never under 16 voxels of the surface's own level: a far surface's ray starts 1.5 out.)
-    const float reach = max(k_rough_reach / cone_tan, 16.0 * own);
-    for (uint s = 0; s < k_reflection_steps && a < 0.95; ++s) {
-        const float wanted_size = max(t * cone_tan, t / 6.0);
+    const float reach = max((wide && (g_steps_trial & 8u) != 0u ? 0.5 : 1.0) * k_rough_reach / cone_tan, 16.0 * own);
+    for (uint s = 0; s < k_reflection_steps && a < enough; ++s) {
+        const float wanted_size = width * max(t * cone_tan, t / 6.0);
         const float wanted = ceil(log2(max(wanted_size / voxel0, 1.0)));
         const uint level = min(max(uint(wanted), first), count - 1u);
         uint used;
@@ -1116,11 +1122,11 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
                 // wall (else thin walls let a third of the light past), and in proportion to its
                 // coverage: with the coverage in the power a third-covered sample counted double,
                 // and a sunlit wall's glow on the road came out too bright and in bands.
-                const float opaque = (1.0 - pow(1.0 - k_reflection_alpha, k_smooth_step)) * saturate(met.a) * fade;
+                const float opaque = (1.0 - pow(1.0 - k_reflection_alpha, smooth_step_size)) * saturate(met.a) * fade;
                 color += (1.0 - a) * opaque * met.rgb / met.a;
                 a += (1.0 - a) * opaque;
             }
-            t += max(t * cone_tan, size * k_smooth_step);
+            t += max(t * cone_tan, size * smooth_step_size);
             continue;
         } else {
             if (filled) {

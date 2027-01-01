@@ -1479,6 +1479,7 @@ struct RenderSettings {
     // blurred. Off, the sky's colours dimmed by the bounce light, or that light itself where it is
     // brighter, stand in there, and no cone is traced. (Dark ones are traced either way.)
     bool faint_reflections = false;
+    u32 steps_trial = 0;
     // Reflections on glossy surfaces (lit views): a cone through the lit
     // voxel world along the mirror direction, as wide as the highlight
     // (needs gi), and, where what it meets is on screen, a sharp one from
