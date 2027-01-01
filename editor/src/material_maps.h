@@ -1030,6 +1030,14 @@ inline ai::Json grime_schema() {
                 {"description", "Algae: green patches at the damp foot of outside walls, up to 0.7 m, more on sides turned north (-z). "
                                 "Where streaks show. Automatic by surface (stone 0.5, brick and concrete 0.35, plaster and wood 0.3, "
                                 "the rest 0); 0 turns it off; null: automatic again."}}},
+              {"abandoned",
+               {{"type", {"number", "null"}},
+                {"minimum", 0},
+                {"maximum", 1},
+                {"description", "How long it has stood empty: grime comes indoors. Dust on floors and ledges under a roof, earth where "
+                                "the outdoors is a step away, stains down the inside walls, dirt and algae at their foot, dirtier glass; "
+                                "more of all of it outside too. 0 by itself (null). On a kit entity: for all its pieces but those with a "
+                                "value of their own. For a whole building at once: set_building_abandoned."}}},
               {"smudges", glass_wear("Glass only: greasy wipes and smears that haze its reflections and a little of "
                                      "what shows through. Automatic 0.3; 0 turns it off; null: automatic again.")},
               {"prints", glass_wear("Glass only: fingerprints, ridged up close, a faint oval haze further off; many "
@@ -1060,6 +1068,7 @@ inline void apply_grime(const ai::Json& json, world::Grime& grime) {
     apply("seam", grime.seam);
     apply("streaks", grime.streaks);
     apply("algae", grime.algae);
+    apply("abandoned", grime.abandoned);
     apply("ground_height", grime.ground_height);
     apply("smudges", grime.smudges);
     apply("prints", grime.prints);
@@ -1073,7 +1082,7 @@ inline ai::Json grime_json(const world::Grime& grime) {
     const auto value = [](const std::optional<float>& v) { return v ? ai::Json(*v) : ai::Json(nullptr); };
     return {{"copy_tone", value(grime.copy_tone)}, {"noise", value(grime.noise)}, {"noise_size", value(grime.noise_size)},
             {"ground", value(grime.ground)}, {"ground_height", value(grime.ground_height)}, {"seam", value(grime.seam)},
-            {"streaks", value(grime.streaks)}, {"algae", value(grime.algae)},
+            {"streaks", value(grime.streaks)}, {"algae", value(grime.algae)}, {"abandoned", value(grime.abandoned)},
             {"smudges", value(grime.smudges)}, {"prints", value(grime.prints)}, {"dust", value(grime.dust)},
             {"spots", value(grime.spots)}};
 }
@@ -1083,7 +1092,7 @@ inline ai::Json grime_drawn_json(const world::Material& m) {
     const world::GrimeValues drawn = world::grime_of(m);
     return {{"copy_tone", drawn.copy_tone}, {"noise", drawn.noise}, {"noise_size", drawn.noise_size},
             {"ground", drawn.ground}, {"ground_height", drawn.ground_height}, {"seam", drawn.seam},
-            {"streaks", drawn.streaks}, {"algae", drawn.algae},
+            {"streaks", drawn.streaks}, {"algae", drawn.algae}, {"abandoned", drawn.abandoned},
             {"smudges", drawn.smudges}, {"prints", drawn.prints}, {"dust", drawn.dust}, {"spots", drawn.spots}};
 }
 

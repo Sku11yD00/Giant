@@ -74,6 +74,8 @@ public:
         DVec3 target{};
         Phase phase = Phase::searching;
         std::string reason; // why it failed
+        bool cut_off = false;  // it stands on what the map has no way from (a roof without stairs): its way begins on the ground below,
+        double cut_from = 0.0; // at this height
         bool given = false;    // its way was given (a trip's), not found on the map: that it leads there is not known
         bool asked = false;    // ... and at its end, a storey off, it looks on the map for the rest of it
         double short_of = 0.0; // failed, as near as it gets but on another storey: metres up (over 0) or down to where it was sent
@@ -255,6 +257,8 @@ public:
     void set_path_links(const world::Scene& scene, world::EntityId id, const std::vector<u32>& links);
     // Stops one where it is, at once and with no way looked for (arrived there). False: no walker.
     bool halt(world::EntityId id);
+    // The same for one still on its way, or that would be again once what it stands on moves (no way led down).
+    void stay(world::EntityId id);
     // Turns one standing (arrived or failed) to face `yaw` (radians about +y). False: not
     // standing, or no walker.
     bool face(world::EntityId id, float yaw);
@@ -406,6 +410,7 @@ private:
     // As near as it gets: there, or on another storey than where it was sent.
     bool floor_at_target(const Walker& w) const;
     void come_to_rest(Walker& w);
+    bool stands_apart(const Walker& w, double from, const DVec3& to) const;
     world::EntityId held_by(world::EntityId id, const Walker& w) const; // who comes the other way, right up against it (0: nobody)
     bool room_beyond(world::EntityId id, const Walker& w, bool met = false) const;
     bool stood_on(world::EntityId id, const Walker& w, const DVec3& at, bool* lets = nullptr) const; // (lets: by one who lets others by)

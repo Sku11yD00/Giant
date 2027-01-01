@@ -10,7 +10,8 @@ it (a roof), and a wall 0.02 m thick. Each booth is pictured from the front, clo
 behind, bare (grime off), with dirt, and under a dusting and deep snow:
 screenshots/stress_<surface>_<far|foot|back>_<bare|dirt|snow15|snow100>.png. North of them stands a plaster house
 of kit-sized pieces with a flat roof over half of it and its other half open (a ruin), pictured from outside, inside
-under the roof (no streaks, algae, soil or snow is to show there) and in the open half: stress_house_<view>_<state>.png;
+under the roof (no streaks, algae, soil or snow is to show there) and in the open half: stress_house_<view>_<state>.png, and
+once more abandoned (stress_house_<view>_dirt_abandoned.png: dust on its floor, stained walls);
 then the GPU's time for a view of
 all of them under deep snow with grime on and off (stress_all_snow100.png).
 """
@@ -76,7 +77,7 @@ HOUSE_VIEWS = {
 
 
 def house():
-    """16 x 8 m of 2 m wall pieces 3 m high, no floor; the west half roofed."""
+    """16 x 8 m of 2 m wall pieces 3 m high on floor slabs; the west half roofed."""
     def piece(name, at, size):
         return {"name": f"house_{name}", "shape": "cube", "scale": list(size), "base_color": COLORS["plaster"],
                 "position": [HOUSE[0] + at[0], GROUND + at[1], HOUSE[1] + at[2]], "roughness": 0.85, "surface": "plaster"}
@@ -89,8 +90,16 @@ def house():
             things.append(piece(f"end{k}_{int(x)}", (x, 1.5, -3.0 + 2.0 * k), (0.3, 3.0, 2.0)))
     for i in range(4):
         for k in range(4):
+            things.append(piece(f"floor{i}_{k}", (-7.0 + 2.0 * i, 0.03, -3.0 + 2.0 * k), (2.0, 0.1, 2.0)))
             things.append(piece(f"roof{i}_{k}", (-7.0 + 2.0 * i, 3.1, -3.0 + 2.0 * k), (2.0, 0.2, 2.0)))
     return things
+
+
+def house_pictures(editor, state):
+    for name, (eye, look) in HOUSE_VIEWS.items():
+        editor.tool("set_camera", {"position": list(eye), "look_at": list(look)})
+        editor.hover(60)
+        editor.tool("capture_screenshot", {"max_width": 3840, "file_name": f"stress_house_{name}_{state}"})
 
 
 def main():
@@ -129,10 +138,11 @@ def main():
                     tool("set_camera", {"position": list(eye), "look_at": list(look)})
                     editor.hover(30)
                     tool("capture_screenshot", {"max_width": 3840, "file_name": f"stress_{surface}_{name}_{state}"})
-            for name, (eye, look) in HOUSE_VIEWS.items():
-                tool("set_camera", {"position": list(eye), "look_at": list(look)})
-                editor.hover(60)
-                tool("capture_screenshot", {"max_width": 3840, "file_name": f"stress_house_{name}_{state}"})
+            for left in ((0.0, 1.0) if state == "dirt" else (0.0,)):
+                for thing in tool("list_entities")["entities"]:
+                    if thing["name"].startswith("house_"):
+                        tool("set_entity", {"id": thing["id"], "grime": {"abandoned": left}})
+                house_pictures(editor, state + ("_abandoned" if left else ""))
         # (Its cost over all of them at once, in deep snow: the most any of it does.)
         tool("set_camera", {"position": [55.0, GROUND + 12.0, 40.0], "look_at": [55.0, GROUND, 2.0]})
         for on in (True, False, True, False):

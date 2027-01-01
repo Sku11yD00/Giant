@@ -114,7 +114,7 @@ struct Extras {
     float shore_sea;   // the sea's still level, as the map's levels are; with
     float shore_swash; // how far over it the map's sea stands for its swash (0: none; under 0: for its swell, no swash)
     // Grime by material (gpu::MaterialGrime, grime_count then the default; grime_on bit 0: there are some; bit 1: there
-    // is no sky, but sky_params hold the cover map).
+    // is no sky, but sky_params hold the cover map; bit 2: something is abandoned).
     uint grime;
     uint grime_offset;
     uint grime_count;

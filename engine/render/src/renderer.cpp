@@ -122,10 +122,8 @@ float night_vision_amount(const RenderSettings& settings, const Lighting& light)
     const float aurora = std::isfinite(light.aurora) ? std::clamp(light.aurora, 0.0f, 1.0f) : 0.0f;
     return amount * (1.0f - 0.7f * aurora) * k_night_most * dark * dark * (3.0f - 2.0f * dark) * dim_sky * dim_sky * (3.0f - 2.0f * dim_sky);
 }
-constexpr u32 k_queue_capacity = 1u << 19;    // (instance, node) items per tree level, at least
-constexpr u32 k_most_queue = 1u << 23;        // and at most (64 MiB a queue)
-constexpr u32 k_visible_capacity = 1u << 20;  // clusters drawn per frame, at least
-constexpr u32 k_most_visible = 1u << 22;      // and at most
+constexpr u32 k_most_queue = 1u << 23;        // (instance, node) items per tree level, at most (64 MiB a queue)
+constexpr u32 k_most_visible = 1u << 22;      // clusters drawn per frame, at most
 static_assert(k_most_visible <= k_relief_most_entries); // (skin relief's patches name visible-list entries in 22 bits)
 constexpr u32 k_occluded_capacity = 1u << 18; // clusters retested in the second pass
 // The instances live in the InstanceStore, uploaded in chunks
@@ -397,7 +395,7 @@ gpu::MaterialGrime grime_of(const Material& m, u32 flags) {
     g.ground = std::isfinite(m.grime_ground) ? std::clamp(m.grime_ground, 0.0f, 1.0f) : 0.0f;
     g.ground_height = std::isfinite(m.grime_ground_height) ? std::clamp(m.grime_ground_height, 0.05f, 10.0f) : 0.6f;
     const auto byte = [](float v) { return static_cast<u32>(std::lround((std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f) * 255.0f)); };
-    g.wear = byte(m.grime_streaks) | byte(m.grime_algae) << 8u;
+    g.wear = byte(m.grime_streaks) | byte(m.grime_algae) << 8u | byte(m.grime_abandoned) << 16u;
     return g;
 }
 
@@ -523,6 +521,7 @@ struct Renderer::FrameData {
     bool grime_ground = false; // some material has dirt splashed up from the ground, or a seam (the heights are wanted)
     bool grime_seam = false;   // the ground creeps up some material
     bool grime_wear = false;   // some material has rain streaks or algae
+    bool grime_left = false;   // something is abandoned (then grime_streaks too: all it has is asked for anywhere)
     bool grime_streaks = false; // rain streaks (the rest of what stands outdoors take needs ground under it)
     rhi::TransientMemory grime; // a gpu::MaterialGrime per material, the default last (none: no grime anywhere)
     rhi::TransientMemory glow;  // a gpu::MaterialGlow per material, the default last (none: no glow map or tint anywhere)
@@ -2970,6 +2969,13 @@ bool Renderer::ensure_post_targets() {
     return ok;
 }
 
+u32 culling_list_room(u32 has, u32 asked, u32 most) {
+    u32 room = 1;
+    while (room < has && room < most) room *= 2;
+    while (room < most && u64{asked} * 4 > u64{room} * 3) room *= 2;
+    return std::min(room, most);
+}
+
 bool Renderer::ensure_cull_buffers(CullBuffers& c, u32 instance_count) {
     const auto make = [this](u64 size, rhi::BufferUsage usage, rhi::Memory memory, const char* name) {
         rhi::BufferDesc desc;
@@ -3005,18 +3011,19 @@ bool Renderer::ensure_cull_buffers(CullBuffers& c, u32 instance_count) {
                      "cull counters (read back)");
         }
     }
-    // The queues: room for each instance's first items (a few a mesh's tree) and more as the counters
-    // read back ask; the visible list as they ask. (Made again only to grow.)
-    const auto doubled = [](u32 v, u32 most) { return v >= most / 2 ? most : v * 2; };
-    u32 queue = std::max(c.queue_capacity, k_queue_capacity);
-    while (queue < k_most_queue && u64{queue} < u64{instance_count} * 4) queue *= 2;
-    if ((c.grow & gpu::k_overflow_queue) != 0 && c.queue_capacity != 0) queue = std::max(queue, doubled(c.queue_capacity, k_most_queue));
-    u32 visible = std::max(c.visible_capacity, k_visible_capacity);
-    // (Room for a cluster of each instance from the start, so a field of grown foliage, a cluster a
-    // clump, does not overflow it and have it made again in play.)
-    while (visible < k_most_visible && visible < instance_count) visible *= 2;
-    if ((c.grow & gpu::k_overflow_visible) != 0 && c.visible_capacity != 0) visible = std::max(visible, doubled(c.visible_capacity, k_most_visible));
-    c.grow = 0;
+    // The queues: room for each instance's first items (one a level of its mesh) and more as the
+    // counters read back ask; the visible list room for a cluster of each instance, so a field of grown
+    // foliage, a cluster a clump, does not have it made again in play. (Made again only to grow; where
+    // the larger could not be made, tried again only while something is left out.)
+    const auto room = [](u32 has, u32 least, u32 asked, u32 refused, u32 most) {
+        const u32 next = culling_list_room(std::max({has, std::min(least, most), 1u}), asked, most);
+        return next == refused && has > 0 && asked <= has ? has : next;
+    };
+    const u32 queue = room(c.queue_capacity, std::max(m_desc.cull_queue_items, std::min(instance_count, k_most_queue / 4) * 4),
+                           c.queue_asked, c.queue_refused, k_most_queue);
+    const u32 visible = room(c.visible_capacity, std::max(m_desc.cull_visible_clusters, instance_count),
+                             c.visible_asked, c.visible_refused, k_most_visible);
+    c.queue_asked = c.visible_asked = 0;
     // (The larger ones made before the old go: where they cannot be, the old stay in use.)
     if (queue != c.queue_capacity || !c.queues[0].valid() || !c.queues[1].valid()) {
         const rhi::BufferHandle q0 = make(u64{queue} * sizeof(gpu::Entry), rw, rhi::Memory::gpu, "cull node queue");
@@ -3030,6 +3037,7 @@ bool Renderer::ensure_cull_buffers(CullBuffers& c, u32 instance_count) {
         } else {
             m_device.destroy(q0);
             m_device.destroy(q1);
+            c.queue_refused = queue;
         }
     }
     if (visible != c.visible_capacity || !c.visible.valid()) {
@@ -3038,6 +3046,8 @@ bool Renderer::ensure_cull_buffers(CullBuffers& c, u32 instance_count) {
             m_device.destroy(c.visible);
             c.visible = v;
             c.visible_capacity = visible;
+        } else {
+            c.visible_refused = visible;
         }
     }
     if (instance_count > c.instance_capacity || !c.occluded_instances.valid()) {
@@ -3088,10 +3098,14 @@ void Renderer::read_stats_slot(u32 slot) {
     // A full retest list costs time only (the geometry is drawn at once);
     // a full queue or visible list drops geometry.
     s.overflow = (counters[gpu::k_slot_overflow] & (gpu::k_overflow_queue | gpu::k_overflow_visible)) != 0;
-    // More room next frame, unless this was counted with less room than there is now (read back frames
-    // late: one overflow grows the lists once).
-    if (m_cull.readback_queue[slot] == m_cull.queue_capacity) m_cull.grow |= counters[gpu::k_slot_overflow] & gpu::k_overflow_queue;
-    if (m_cull.readback_visible[slot] == m_cull.visible_capacity) m_cull.grow |= counters[gpu::k_slot_overflow] & gpu::k_overflow_visible;
+    // More room next frame where it is wanted (every counter counts on past its list's end; what the
+    // queues drop is not counted further down, so a list may grow once more when they have).
+    m_cull.visible_asked = std::max(m_cull.visible_asked, counters[gpu::k_slot_visible]);
+    for (u32 pass = 0; pass < 2; ++pass) {
+        for (u32 level = 0; level < gpu::k_level_slots_per_pass; ++level) {
+            m_cull.queue_asked = std::max(m_cull.queue_asked, counters[gpu::level_slot(pass, level)]);
+        }
+    }
     if (s.overflow && !m_overflow_logged) {
         m_overflow_logged = true;
         log_warning("render", "GPU culling lists overflowed (flags " +
@@ -4594,7 +4608,6 @@ void Renderer::finish_cull(rhi::CommandList& cmd) {
     cmd.barrier(c.counters, rhi::ResourceState::copy_source);
     cmd.copy_buffer(c.readback[slot], 0, c.counters, 0, gpu::k_counter_bytes);
     c.readback_frame[slot] = frame_index;
-    c.readback_queue[slot] = c.queue_capacity;
     c.readback_visible[slot] = c.visible_capacity;
     m_streamer->after_cull(cmd, slot, frame_index);
 }
@@ -7039,6 +7052,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     data.grime_seam = false;
     data.grime_wear = false;
     data.grime_streaks = false;
+    data.grime_left = false;
     for (usize i = 0; i < material_limit; ++i) {
         // (The ground creeping up it: in its flags, terrain.slang's pass reads no table for it.)
         if (const u32 seam = frame.settings.grime ? seam_bits(frame.materials[i], m_gpu_materials[i].flags) : 0u; seam != 0u) {
@@ -7051,7 +7065,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                     m_gpu_grime.back().ground > 0.0f || m_gpu_grime.back().glass_wear != 0u || m_gpu_grime.back().wear != 0u;
         data.grime_ground = data.grime_ground || m_gpu_grime.back().ground > 0.0f || (m_gpu_grime.back().wear >> 8u) != 0u;
         data.grime_wear = data.grime_wear || m_gpu_grime.back().wear != 0u;
-        data.grime_streaks = data.grime_streaks || (m_gpu_grime.back().wear & 255u) != 0u;
+        data.grime_left = data.grime_left || (m_gpu_grime.back().wear >> 16u) != 0u;
+        data.grime_streaks = data.grime_streaks || (m_gpu_grime.back().wear & 255u) != 0u || data.grime_left;
     }
     m_gpu_grime.push_back(gpu::MaterialGrime{});
     data.grime = any_grime ? cmd.upload(bytes_of(m_gpu_grime)) : rhi::TransientMemory{};
@@ -8073,7 +8088,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         extras.grime = data.grime.descriptor;
         extras.grime_offset = static_cast<u32>(data.grime.offset);
         extras.grime_count = data.material_count;
-        extras.grime_on = 1u;
+        extras.grime_on = data.grime_left ? 5u : 1u;
     }
     {
         // (Whatever is on: the water's foam is patterned by this place where there is no sky to give it one. Read
