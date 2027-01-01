@@ -16696,6 +16696,12 @@ voxels, in the world), so the image is as sharp moving as standing still.
   thickness (`tools/indoor_outdoor_probe.py`, 2026-12-24). What
   gets through comes from the sky (`ambient_light`: the physical sky's
   table, or the sky and ground colours by direction).
+  Crowns stop a cone as walls do, yet the floor of a real closed wood gets 1
+  to 5 hundredths of the day, through gaps and leaves too small for voxels:
+  what a voxel's cones above it meet of trees' voxels (grass and hedges
+  too) counts for 3 in 100 (`k_wood_least`) of the sky overhead and the
+  sun, leaf-green, if one steep ray past the trees finds nothing else over
+  it within 100 m (so none under a roof over the trees), not under the sea. Without it a dense wood's floor and trunks were black.
 - `VoxelLight` picks the bricks on the CPU: a brick just put in a pool
   index is first cleared to "not lit" (what the index held was another
   brick's), then lit before anything else, as is a brick built again in
@@ -16746,7 +16752,10 @@ voxels, in the world), so the image is as sharp moving as standing still.
   what trust is missing from the lit voxels side on to it, each blend's
   first level's (those facing away stay out: not a wall's other side), and
   no brighter than the sky's light it takes the place of, so
-  shaded ground there is not lit by the sky. Far voxels use their own light word.
+  shaded ground there is not lit by the sky. A leaf, a strand, a puff or
+  frosted glass takes it from every lit voxel about it, whichever way that faces, each
+  level (up to six) what the finer ones lack: with the open sky's in its place the leaves
+  inside a dense wood shone over its dark floor. Far voxels use their own light word.
 - Lit views (and the voxel view, which then shows voxels with their own
   light) with `voxel_world` on; the debug view `lighting` is the lit view
   in plain white-grey, the light alone. (The voxel view without GI keeps

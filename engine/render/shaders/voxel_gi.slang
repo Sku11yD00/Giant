@@ -372,6 +372,7 @@ uint stand_in_word(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffer le
 // nearest voxel's answer and `brick` its brick's pool index: returned as it
 // is within half a voxel of the window's edge, where the eight are not all
 // inside.
+static float g_met_leaves = 0.0; // how much of `a` was trees' voxels (leaf_voxel: trees, grass, hedges)
 float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddressBuffer levels, ByteAddressBuffer pool,
                      ByteAddressBuffer table, float3 origin, float3 p, float3 dir, float4 ground, uint level,
                      float4 nearest, uint brick, inout float depth) {
@@ -387,6 +388,7 @@ float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddre
     if (all(base >= int3(0, 0, 0)) && all(base + 1 < int3(edge, edge, edge))) {
         met = float4(0.0, 0.0, 0.0, 0.0);
         depth = 0.0;
+        g_met_leaves = 0.0;
         // All eight in one empty brick (most samples: open air): nothing.
         const bool open = brick == k_no_brick && all((base >> 3) == ((base + 1) >> 3));
         if (!open) {
@@ -419,6 +421,7 @@ float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddre
                     const float3 lamp = voxel_lamp(w, slot);
                     const float4 here = wt * voxel_met(f, w.stand_ins, packed, vn, lw, lamp, dir, origin, p, centre, size);
                     met += here;
+                    g_met_leaves += leaf_voxel(packed) ? here.a : 0.0;
                     depth += here.a * voxel_depth(packed, vn, dir);
                 }
             }
@@ -444,6 +447,16 @@ static const float k_cone_near = 2.0;
 static const uint k_cone_steps = 64;
 static const uint k_cone_steps_under = 128;
 static const float k_cone_open_step = 1.5;
+// Trees' voxels stop a cone as a wall does, but a closed wood's crowns let a few hundredths of the day
+// through between and through their leaves (real ones 1 to 5 in 100): gaps and leaves too small for voxels.
+// Without it the floor of a dense wood was black (Gauge's PC, 2027-01-01). What a voxel's cones meet of
+// leaves above it counts for so much of the sky overhead and the sun (k_wood_least), leaf-green
+// (k_wood_tint), if nothing but trees is over it within k_wood_reach metres: one ray, steeply up, towards
+// the cone that met the most of them.
+static const float k_wood_least = 0.03;
+static const float3 k_wood_tint = float3(0.7, 1.0, 0.5);
+static const float k_wood_reach = 100.0;
+static float g_cone_leaves = 0.0; // what share of the last cone traced trees' voxels stopped
 // RenderSettings::gi_smooth_cones (set by the pass that lights voxels).
 static bool g_smooth_cones = true;
 
@@ -464,6 +477,7 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
     float3 color = float3(0.0, 0.0, 0.0);
     float a = 0.0;
     float before = 0.0; // the step that led to this sample
+    g_cone_leaves = 0.0;
     const float near_tan = lerp(k_cone_tan, k_cone_tan_under, g_under);
     const uint steps = g_under > 0.0 ? k_cone_steps_under : k_cone_steps;
     for (uint s = 0; s < steps && a < k_cone_stopped; ++s) {
@@ -488,6 +502,7 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
         const float size = load_level(levels, w.levels_offset, used).brick_size / 8.0;
         float4 met = float4(0.0, 0.0, 0.0, 0.0);
         float depth = 0.0;
+        g_met_leaves = 0.0;
         uint packed = 0u;
         float3 vn = dir;
         if (filled) {
@@ -504,6 +519,7 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
             const float3 lamp = voxel_lamp(w, slot);
             met = voxel_met(f, w.stand_ins, packed, vn, lw, lamp, dir, origin, origin + dir * t, centre, size);
             depth = met.a * voxel_depth(packed, vn, dir);
+            g_met_leaves = leaf_voxel(packed) ? met.a : 0.0;
         }
         if (g_smooth_cones && used > min_level) {
             // Coarser than the voxel being lit: its neighbours' samples fall
@@ -523,6 +539,7 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
             const float stopped = min(through, max(most_stopped(met.a, depth) - a, 0.0));
             color += stopped * (met.rgb / met.a);
             a += stopped;
+            g_cone_leaves += stopped * g_met_leaves / met.a;
         } else {
             along = max(along, min(width * 0.5, (g_smooth_cones && used > min_level ? k_cone_open_step : 1.0) * size));
         }
@@ -551,11 +568,35 @@ float3 gather_cones(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 ori
     const float3 tx = normalize(cross(helper, n));
     const float3 ty = cross(n, tx);
     float3 sum = float3(0.0, 0.0, 0.0);
+    float leaves = 0.0; // what the cones met of trees' voxels, and the one that met the most above
+    float most = 0.0;
+    float3 up = float3(0.0, 1.0, 0.0);
     for (uint k = 0; k < k_cones; ++k) {
         const float out2 = (float(k) + lerp(0.15, 0.001, g_under) + lerp(0.7, 0.998, g_under) * turn.y) / float(k_cones);
         const float phi = float(k) * 2.39996323 + turn.x * 2.0 * k_gi_pi;
         const float3 dir = n * sqrt(1.0 - out2) + (tx * cos(phi) + ty * sin(phi)) * sqrt(out2);
         sum += trace_cone(w, light, f, origin, dir, ground, min_level, t);
+        if (dir.y > 0.1) {
+            leaves += g_cone_leaves;
+            if (g_cone_leaves * dir.y > most) {
+                most = g_cone_leaves * dir.y;
+                up = dir;
+            }
+        }
+    }
+    // (Not under the sea, whose water dims and tints the day; fading out under the land.)
+    if (leaves > 0.05 && g_under < 1.0 && !(f.sea_level > k_no_sea && origin.y < f.sea_level)) {
+        up = normalize(up + float3(0.0, 1.0, 0.0)); // (steep: what is over the place, not what a window beside it looks on)
+        VoxelWorld past = w;
+        past.stand_ins |= k_no_leaves;
+        float hit_t;
+        uint hit;
+        uint hit_at;
+        const float size0 = load_level(read_buffer(w.levels), w.levels_offset, min_level).brick_size / 8.0;
+        if (!march_voxels_from(past, origin, up, min_level, size0 * 0.5, k_wood_reach, float4(0.0, 0.0, 0.0, -1.0), ground, hit_t, hit, hit_at)) {
+            sum += (1.0 - g_under) * k_wood_least * leaves * k_wood_tint *
+                   (sky_radiance(f, float3(0.0, 1.0, 0.0)) + f.sun_light.rgb * (saturate(f.sun_direction.y) / k_gi_pi));
+        }
     }
     return sum / float(k_cones);
 }
@@ -591,6 +632,8 @@ uint voxel_faces(Level l, uint level, int n_axis, ByteAddressBuffer pool, ByteAd
 // degrees give, and they are not in the sum. They stand at an edge, between two of its faces, and their cones look
 // round the corner: a dark room's wall had a pale rim a voxel wide round each window. (Not for a round thing: all of
 // a trunk's voxels are turned, and a wood's bounce light took a twentieth longer.) rgb: the sum, a: the weights'.
+// (`around`'s voxels may face any way: a leaf's, a strand's or a puff's lookup. Set by voxel_bounce.)
+static bool g_any_side = false;
 float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffer levels, ByteAddressBuffer pool,
                        ByteAddressBuffer table, uint level, float3 p, float3 n, bool beside, bool flat,
                        out float4 edges, out float4 around) {
@@ -653,7 +696,7 @@ float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffe
         edges += (whole - wt) * float4(lit, 1.0);
         sum += wt * lit;
         weight += wt;
-        around += (near * saturate(facing * 2.0 + 1.0)) * float4(lit, 1.0);
+        around += (near * max(saturate(facing * 2.0 + 1.0), g_any_side ? 1.0 : 0.0)) * float4(lit, 1.0);
     }
     return float4(sum, weight);
 }
@@ -813,8 +856,7 @@ static const uint k_deep_levels = 6u;
 // blended with the same lookup a level up over the last brick before the
 // window's edge, so moving windows show no seams. rgb: the light, a: how
 // much to trust it (0: nothing lit around here, use the sky colours).
-// `beside` (a solid surface's lookup; not a leaf's, a strand's or a
-// puff's, which face every way among their voxels): where the levels'
+// `beside` (a solid surface's lookup): where the levels'
 // voxels do not face the surface's way (the ground at a trunk's foot,
 // whose voxels there are the trunk's on every level that holds it), what
 // trust is missing is taken from the lit voxels side on to it, the first
@@ -826,6 +868,9 @@ static const uint k_deep_levels = 6u;
 // voxels a little farther off (bounce_along), where its first level alone does not do.
 // `flat`: a solid surface's triangle is flat (resolve.slang's flat_faced), a wall's or a crate's, not a trunk's: its
 // edges' voxels come after bounce_along's, on the finest level (bounce_on_level).
+// A leaf's, a strand's or a puff's lookup (not `beside`) faces every way among its voxels: what trust it lacks
+// comes from every lit voxel about it, whichever way that faces, each level (up to six) what the finer ones lack. Left to the
+// sky's colours, the leaves inside a dense wood shone as in the open over a black floor.
 float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, float3 n, bool beside, bool flat) {
     ByteAddressBuffer levels = read_buffer(w.levels);
     ByteAddressBuffer pool = read_buffer(w.pool);
@@ -835,6 +880,7 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, 
     if (count == 0u || n_axis <= 0) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
+    g_any_side = !beside;
     uint level = count;
     for (uint i = 0; i < count; ++i) {
         const Level l = load_level(levels, w.levels_offset, i);
@@ -859,11 +905,12 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, 
     float have_up = 0.0;
     float4 around = float4(0.0, 0.0, 0.0, 0.0);
     float4 around_up = float4(0.0, 0.0, 0.0, 0.0);
-    const uint most = min(count - level, seam ? 4u : 3u);
+    const uint most = min(count - level, beside ? (seam ? 4u : 3u) : 6u);
     for (uint k = 0; k < most; ++k) {
         const bool first = k < 3u && have < 1.0;
-        const bool second = seam && k >= 1u && have_up < 1.0;
-        if (!first && !second) {
+        const bool second = seam && k >= 1u && k < 4u && have_up < 1.0;
+        const bool about = !beside && ((have < 1.0 && around.a < 1.0) || (seam && have_up < 1.0 && around_up.a < 1.0));
+        if (!first && !second && !about) {
             break;
         }
         // What faces between two surfaces is told from them, and a surface's light looked for farther
@@ -876,11 +923,19 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, 
         float4 here = bounce_on_level(w, light, levels, pool, table, level + k, p, n, edges, edges && flat, turned, beside_here);
         if (level + k >= k_deep_levels) {
             here.rgb *= 1.0 - g_deep;
+            beside_here.rgb *= 1.0 - g_deep;
         }
         if (first) {
             bounce_add(here, sum, have);
         }
-        if (k == 0u) {
+        if (!beside) {
+            // (Each level what the finer ones lack, as the light facing it: a voxel just touched is not
+            // trusted whole, nor the sky's colours left in for the rest.)
+            bounce_add(beside_here, around.rgb, around.a);
+            if (k >= 1u) {
+                bounce_add(beside_here, around_up.rgb, around_up.a);
+            }
+        } else if (k == 0u) {
             around = beside_here;
         } else if (k == 1u) {
             around_up = beside_here;
@@ -894,7 +949,7 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, 
             bounce_add(turned, sum, have); // (a flat thing no wider than its edges)
         }
     }
-    if (beside) {
+    {
         // (Each blend from its own first level, before the two are mixed: no step at a seam.)
         const bool lacking = (have < 1.0 && around.a >= 1e-4) || (have_up < 1.0 && around_up.a >= 1e-4);
         if (lacking) {

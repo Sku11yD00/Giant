@@ -3670,6 +3670,113 @@ GIANT_TEST("render: d3d12 global illumination bounces colour and shuts out the s
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 a few hundredths of the day reach the ground under closed crowns, none under a roof") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    RendererDesc rd;
+    rd.voxel_clipmap.levels = 6;
+    rd.voxel_clipmap.bricks_per_axis = 16;
+    rd.voxel_bricks = 4096;
+    auto renderer = Renderer::create(*device, rd);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 48, k_h = 32;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+
+    // A court 12 m wide, walled 5 m high all round and covered by a slab 1.5 m thick: of a solid stuff, of
+    // leaves (`canopy`), or of leaves with a solid roof 3 m over them. The camera in it looks down at the ground.
+    const DVec3 origin{300.0, 20.0, -500.0};
+    std::vector<Instance> instances(7);
+    const auto box = [&](usize i, DVec3 at, Vec3 size, u32 material) {
+        instances[i].mesh = renderer->builtin(BuiltinMesh::cube);
+        instances[i].position = origin + at;
+        instances[i].scale = size;
+        instances[i].material = material;
+    };
+    box(0, {0.0, -0.5, 0.0}, {14.0f, 1.0f, 14.0f}, 0);
+    box(1, {6.5, 3.0, 0.0}, {1.0f, 8.0f, 14.0f}, 0);
+    box(2, {-6.5, 3.0, 0.0}, {1.0f, 8.0f, 14.0f}, 0);
+    box(3, {0.0, 3.0, 6.5}, {14.0f, 8.0f, 1.0f}, 0);
+    box(4, {0.0, 3.0, -6.5}, {14.0f, 8.0f, 1.0f}, 0);
+    box(5, {0.0, 5.75, 0.0}, {13.0f, 1.5f, 13.0f}, 1);
+    box(6, {0.0, 10.0, 0.0}, {30.0f, 1.0f, 30.0f}, 0);
+    std::vector<Material> materials(2);
+    materials[0].base_color = {0.7f, 0.7f, 0.7f};
+    materials[0].roughness = 0.9f;
+    materials[1].base_color = {0.2f, 0.4f, 0.1f};
+    materials[1].roughness = 0.9f;
+    FrameInput frame = measured_frame();
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.voxel_ms_per_frame = 1000.0f;
+    frame.settings.gi_bricks_per_frame = 4096;
+    frame.settings.gi_ms_per_frame = 0.0f; // (a software GPU is slow: no cap by time)
+    frame.view.position = origin + DVec3{0.0, 1.7, 2.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.35f);
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.9f, 0.2f});
+    frame.lighting.sun_light = {6.0f, 6.0f, 6.0f};
+    frame.lighting.sky_light = {1.0f, 1.0f, 1.0f};
+    frame.lighting.ground_light = {0.3f, 0.3f, 0.3f};
+    const auto ground = [&](bool leaves, bool roof) {
+        materials[1].two_sided = leaves;
+        materials[1].canopy = leaves ? 0.5f : 0.0f;
+        frame.instances = std::span<const Instance>(instances).first(roof ? 7 : 6);
+        for (int i = 0; i < 24; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        const RenderStats st = renderer->last_stats();
+        GIANT_CHECK(st.gi && st.gi_waiting == 0 && st.voxel_pending == 0);
+        const auto image = device->read_texture(target);
+        std::array<int, 3> mean{};
+        GIANT_CHECK(image.size() == k_w * k_h * 4);
+        if (image.size() == k_w * k_h * 4) {
+            for (usize c = 0; c < 3; ++c) {
+                int sum = 0;
+                for (u32 y = 12; y < 20; ++y) {
+                    for (u32 x = 20; x < 28; ++x) {
+                        sum += image[(static_cast<usize>(y) * k_w + x) * 4 + c];
+                    }
+                }
+                mean[c] = sum / 64;
+            }
+        }
+        return mean;
+    };
+    const auto solid = ground(false, false);
+    const auto crowns = ground(true, false);
+    const auto roofed = ground(true, true);
+    std::printf("ground under a solid cover %d %d %d, closed crowns %d %d %d, crowns under a roof %d %d %d\n", solid[0],
+                solid[1], solid[2], crowns[0], crowns[1], crowns[2], roofed[0], roofed[1], roofed[2]);
+    GIANT_CHECK(crowns[1] > solid[1] + 12); // seen, not black
+    GIANT_CHECK(crowns[1] < 140);           // and deep shade (in the open it is white)
+    GIANT_CHECK(crowns[1] > crowns[2]);     // through leaves: green
+    GIANT_CHECK(roofed[1] < solid[1] + 6);  // a roof over the trees keeps the day out
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
