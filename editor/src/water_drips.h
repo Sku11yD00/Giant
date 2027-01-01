@@ -39,6 +39,12 @@ public:
     using Drop = std::function<void(const DVec3& at, float size)>;
     // `seconds` of the game (0: nothing).
     void update(const sim::PhysicsWorld& physics, const WetThings& wet, const DVec3& eye, double seconds, const Drop& drop);
+    // `who` is told of step by step (below), so its wet prints lie where its feet come down, as its footprints
+    // do; none (k_no_character): everyone leaves one each k_stride they walk.
+    void steps_of(sim::CharacterId who) { m_stepper = who; }
+    // Its foot, `length` metres long, came down at `at`, pointing along `way`: a wet print there at the next
+    // update, if it is wet.
+    void step(const DVec3& at, const Vec3& way, double length, bool left);
     // The marks on the ground, oldest first (to the frame's decals).
     void decals(std::vector<render::Decal>& out) const;
     void clear();
@@ -68,8 +74,18 @@ private:
     float next(); // 0 to 1
     // A mark on the fixed ground `down` metres or less under `at` (none: no ground there, or under water),
     // left by something `size` times a person's: its id.
-    u64 lay(const sim::PhysicsWorld& physics, const DVec3& at, double down, double yaw, float across, float along, float wet, double size);
+    u64 lay(const sim::PhysicsWorld& physics, const DVec3& at, double down, double yaw, float across, float along, float wet, double size,
+            i8 foot = 0);
 
+    struct Step {
+        DVec3 at;
+        Vec3 way;
+        double length = 0.0;
+        bool left = false;
+    };
+    static constexpr usize k_most_steps = 8;
+    sim::CharacterId m_stepper = sim::k_no_character;
+    std::vector<Step> m_steps; // since the last update
     std::unordered_map<u64, Run> m_runs; // by WetThings' key
     std::deque<Mark> m_marks;
     std::vector<std::pair<double, u64>> m_near; // (kept: no allocation each frame)

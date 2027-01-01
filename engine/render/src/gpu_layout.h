@@ -238,7 +238,7 @@ struct Decal {
     float emissive_roughness[4];
     float metallic;
     float softness;
-    u32 shape; // the shape in the low 16 bits, the hole's depth (centimetres) in the high 16
+    u32 shape; // the shape in the low 8 bits, its flags (decals.h) above it, the hole's depth (centimetres) in the high 16
     u32 seed;
     // An image decal's read descriptors (rhi::k_no_descriptor: none): colour, normal,
     // roughness, height.

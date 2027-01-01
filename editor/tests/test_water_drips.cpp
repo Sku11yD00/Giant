@@ -88,7 +88,8 @@ GIANT_TEST("water drips: a person out of the water drips, less by the second, an
         GIANT_CHECK(m.shape == render::DecalShape::wet && m.patch && std::fabs(m.position.y + 1.0) < 1e-3);
         GIANT_CHECK(std::fabs(std::fabs(m.position.z) - 0.09) < 0.02 && m.opacity > 0.1f && m.opacity <= 1.0f);
         const Vec3 along = rotate(m.rotation, {0.0f, 0.0f, 1.0f});
-        GIANT_CHECK(m.size.z > m.size.x && std::fabs(along.x) > 0.99f);
+        GIANT_CHECK(m.size.z > m.size.x && along.x > 0.99f);
+        GIANT_CHECK(m.foot == (m.position.z < 0.0 ? 1 : -1)); // (walking toward +x, its left is toward -z)
         if (i > 0) {
             GIANT_CHECK(m.position.z * marks[i - 1].position.z < 0.0);
             GIANT_CHECK(m.opacity <= marks[i - 1].opacity + 0.02f); // (the older have dried a little, by less)
@@ -220,6 +221,66 @@ GIANT_TEST("water drips: feet wet from the shallows leave prints as dark as from
         GIANT_CHECK(std::fabs(m.position.y - ground) < 0.05);
     }
     GIANT_CHECK(s.drops.empty() || s.biggest > 10.0f);
+}
+
+GIANT_TEST("water drips: who is told of step by step leaves its wet prints there, left and right, and nowhere else") {
+    Shore s;
+    const sim::CharacterId p = s.person({0.0, -1.0, 0.0});
+    s.eye = {0.0, 1.0, 3.0};
+    s.run(1.0);
+    s.eye = {120.0, 1.0, 3.0};
+    s.physics.set_character_position(p, {118.0, -1.0, 0.0});
+    s.drips.steps_of(p);
+    s.physics.set_character_input(p, {.velocity = {1.5f, 0.0f, 0.0f}});
+    s.run(2.0);
+    GIANT_CHECK(s.drips.marks() == 0 && s.drips.dripping() == 1); // (not told of a step)
+    const DVec3 feet = s.physics.character_state(p)->position;
+    s.drips.step({feet.x, -1.0, -0.1}, {1.0f, 0.0f, 0.0f}, 0.26, true);
+    s.drips.step({feet.x + 0.4, -1.0, 0.1}, {1.0f, 0.0f, 0.0f}, 0.26, false);
+    s.drips.step({feet.x + 9.0, -1.0, 0.1}, {1.0f, 0.0f, 0.0f}, 0.26, true);  // (none of its: too far)
+    s.drips.step({feet.x, -1.0, 0.0}, {0.0f, 1.0f, 0.0f}, 0.26, true);        // (no way to point)
+    s.run(0.05);
+    std::vector<render::Decal> marks;
+    s.drips.decals(marks);
+    GIANT_CHECK(marks.size() == 2);
+    if (marks.size() == 2) {
+        GIANT_CHECK(marks[0].foot == 1 && marks[1].foot == -1 && marks[0].patch);
+        GIANT_CHECK(std::fabs(marks[0].position.x - feet.x) < 1e-3 && std::fabs(marks[0].position.z + 0.1) < 1e-3);
+        GIANT_CHECK(std::fabs(rotate(marks[0].rotation, {0.0f, 0.0f, 1.0f}).x - 1.0f) < 1e-3f);
+    }
+    s.run(0.5);
+    GIANT_CHECK(s.drips.marks() == 2); // (each once)
+    // A figure grown ten times the one who walks: its own feet's size, and as far off as it strides.
+    const DVec3 now = s.physics.character_state(p)->position;
+    s.drips.step({now.x + 3.0, -1.0, 0.0}, {1.0f, 0.0f, 0.0f}, 2.6, true);
+    s.run(0.05);
+    s.drips.decals(marks = {});
+    GIANT_CHECK(marks.size() == 3 && marks.back().size.z > 2.6f && std::fabs(marks.back().position.x - now.x - 3.0) < 1e-3);
+    // Nobody told of: a print each stride again.
+    s.drips.steps_of(sim::k_no_character);
+    s.run(2.0);
+    GIANT_CHECK(s.drips.marks() > 3);
+}
+
+GIANT_TEST("water drips: a step told of ahead up a stair, or behind down one, still finds its ground") {
+    Shore s;
+    s.physics.add(box({120.8, -1.0, 0.0}, {0.3f, 0.35f, 1.0f})); // (its top 0.35 m up)
+    const sim::CharacterId p = s.person({0.0, -1.0, 0.0});
+    s.run(1.0);
+    s.physics.set_character_position(p, {120.1, -1.0, 0.0});
+    s.drips.steps_of(p);
+    s.run(0.2);
+    s.drips.step({120.55, -1.0, 0.1}, {1.0f, 0.0f, 0.0f}, 0.26, false);
+    s.run(0.05);
+    s.physics.set_character_position(p, {120.8, -0.65, 0.0});
+    s.run(0.2);
+    s.drips.step({120.3, -0.65, -0.1}, {1.0f, 0.0f, 0.0f}, 0.26, true);
+    s.run(0.05);
+    std::vector<render::Decal> marks;
+    s.drips.decals(marks);
+    std::erase_if(marks, [](const render::Decal& m) { return m.foot == 0; });
+    GIANT_CHECK(marks.size() == 2);
+    if (marks.size() == 2) GIANT_CHECK(std::fabs(marks[0].position.y + 0.65) < 1e-3 && std::fabs(marks[1].position.y + 1.0) < 1e-3);
 }
 
 GIANT_TEST("water drips: a log's patch is long and thin as it lies, a leaning crate has one, on a lift nobody has any") {
