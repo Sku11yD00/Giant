@@ -4,7 +4,7 @@
 // dust off stone and brick, splinters off wood, leaves off foliage, dust
 // off dirt; nothing off flesh), turned to the surface; things going into
 // water throw up a crown
-// of water and drops, as high and wide as they are big and fast (and bubbles under it, seen from there), a giant's feet too; a felled tree leaves, a crater earth (with the dust clouds sim::Dust
+// of water and drops, as high and wide as they are big and fast (seen from under it: bubbles alone), a giant's feet too; a felled tree leaves, a crater earth (with the dust clouds sim::Dust
 // draws); the player running on dry ground kicks dust every few strides.
 #pragma once
 

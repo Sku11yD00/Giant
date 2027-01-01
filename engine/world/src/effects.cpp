@@ -623,7 +623,7 @@ std::vector<Effect> make_effects() {
     }
     out.push_back({"spray", {emitter("spray", 0.0f, 60, 25.0f, 3.0f, 6.0f, true)}, 0.0f, {}});
     {
-        Emitter e = emitter("bubbles", 0.0f, 80, 50.0f, 1.0f, 4.0f, false);
+        Emitter e = emitter("bubbles", 0.0f, 220, 50.0f, 1.0f, 4.0f, false);
         e.shape = EmitterShape::sphere;
         e.size = {0.15f, 0.0f, 0.0f};
         e.offset = {0.0f, -0.4f, 0.0f}; // (gone before they are back at the surface)

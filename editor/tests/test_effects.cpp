@@ -662,7 +662,7 @@ GIANT_TEST("effects from events: shots' hits, splashes and dust thrown up spawn 
         GIANT_CHECK(fx.went_in.empty() && born(fx) <= fx.water_grounded_per_frame && fx.events.refused > refused + 68);
         fx.events.refused = refused;
     }
-    // Seen from under the water, bubbles too.
+    // Seen from under the water, bubbles alone: the crown would show through it.
     world::Water pond;
     pond.kind = world::WaterKind::lake;
     pond.level = 0.0f;
@@ -677,8 +677,7 @@ GIANT_TEST("effects from events: shots' hits, splashes and dust thrown up spawn 
     state.camera.position.y = -1.0;
     physics.on_splashes(in);
     tick(fx, state.scene, {}, 1.0 / 60.0, k_flat);
-    GIANT_CHECK(born(fx) == 80);
-    fx.went_in.clear();
+    GIANT_CHECK(born(fx) == 220 && fx.went_in.empty());
     state.camera.position = eyes;
     physics.world().set_water({});
 
