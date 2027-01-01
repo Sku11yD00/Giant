@@ -3280,8 +3280,23 @@ Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, flo
                                        saturate(2.0 - eye_pixel / (max(edge_on, 0.02) * 0.035)); // (gone before a pixel is as large as its cells: it would crawl)
                     const float over = height / (0.3 + 0.7 * smoothstep(0.2, 0.75, wind.x)) + 0.9 * torn;
                     [branch] if (over < 1.0) {
-                        seam_white.y = clings * saturate(snowed * 4.0) * (1.0 - smoothstep(0.85, 1.0, height)) * (1.0 - smoothstep(0.7, 1.0, over)) *
-                                       wear_picture(extras.wear.x, wear_spot(s.blotch_at + extras.grime_place, s.face_n, view, edge_on, eye_pixel), 2.0, clamp(1.0 - height, 0.01, 0.99), reaches);
+                        // The picture as it is, and blurred (its mip of 8 cm along the wall): powder round the clumps, and right over the
+                        // drift enough of it that they grow out of it. (Alone they were chips stuck on the wall: PC
+                        // 2026-12-31. Less under a dusting, which it drew as an even veil.)
+                        const WearSpot spot = wear_spot(s.blotch_at + extras.grime_place, s.face_n, view, edge_on, eye_pixel);
+                        const float low = saturate(1.0 - over);
+                        const float down = clamp(1.0 - height, 0.01, 0.99);
+                        const float2 facing = s.face_n.xz * s.face_n.xz;
+                        const float x_share = saturate((facing.x / max(facing.x + facing.y, 1e-6) - 0.4) * 5.0);
+                        const float blur = max(5.3, log2(eye_pixel / max(edge_on, 0.02) * 1024.0));
+                        const float half_texel = min(exp2(ceil(blur)) / 4096.0, 0.5); // (of that mip: kept in from both ends, or the foot took the empty top's)
+                        const float at = clamp(down, half_texel, 1.0 - half_texel);
+                        Texture2D picture = read_texture(extras.wear.x);
+                        const float soft = lerp(picture.SampleLevel(get_sampler(k_sampler_linear_wrap), float2(spot.place.x * 0.5, at), blur).r,
+                                                picture.SampleLevel(get_sampler(k_sampler_linear_wrap), float2(spot.place.z * 0.5, at), blur).r, x_share);
+                        const float lain = (0.55 + 0.45 * low) * wear_picture(extras.wear.x, spot, 2.0, down, reaches) +
+                                           saturate(1.5 * snowed) * (0.5 + 2.2 * low * low * low) * soft;
+                        seam_white.y = clings * saturate(snowed * 4.0) * (1.0 - smoothstep(0.7, 1.0, height)) * (1.0 - smoothstep(0.55, 1.0, over)) * saturate(lain);
                     }
                 }
             }
@@ -3409,7 +3424,8 @@ Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, flo
             rough = lerp(rough, 0.7, white);
             metal *= 1.0 - white;
             // (Nearer the ground's slope than the side's: half way between them it was a brighter strip along the snow.)
-            n = safe_normalize(lerp(n, safe_normalize(0.35 * n + float3(0.0, 1.0, 0.0), n), seam_white.x), n);
+            // (What clings stands out of the wall in lumps and takes some of the sky's light: lit as the wall alone it was grey.)
+            n = safe_normalize(lerp(n, safe_normalize(0.35 * n + float3(0.0, 1.0, 0.0), n), max(seam_white.x, 0.45 * seam_white.y)), n);
             covered = max(covered, seam_white.x);
             film *= 1.0 - white;
         }

@@ -2318,6 +2318,7 @@ GIANT_TEST("render: d3d12 the ground lies at the foot of what stands on it as di
             const DVec3 eye = frame.view.position;
             const DVec3 wall = instances[1].position;
             int most = 0, least = 1 << 20;
+            frame.sky.snow_cover = 1.0f; // (deep again: a dusting clings no higher than a hand or two)
             for (int place = 0; place < 5; ++place) {
                 const DVec3 by{place * 8.0, 0.0, 0.0};
                 frame.view.position = eye + by;
