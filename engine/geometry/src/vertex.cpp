@@ -142,10 +142,12 @@ u32 unpack_paint(u32 word) {
     return rgba;
 }
 
-u32 pack_laid(float half, bool joined, bool left, bool right) {
+u32 pack_laid(float half, float left, float right) {
     if (!(half > 0.0f)) return 0;
-    const u32 cm = static_cast<u32>(std::lround(std::min(half, 655.0f) * 100.0f));
-    return (std::max(cm, 1u) << 8) | (joined ? 8u : 0u) | (left ? 16u : 0u) | (right ? 32u : 0u);
+    const u32 cm = static_cast<u32>(std::lround(std::min(half, 81.0f) * 100.0f));
+    // (15 is on the other road itself: nothing short of it rounds up to that.)
+    const auto near = [](float v) { return v >= 1.0f ? 15u : v > 0.0f ? static_cast<u32>(std::min(std::lround(v * 15.0f), 14l)) : 0u; };
+    return (std::max(cm, 1u) << 11) | near(left) << 3 | near(right) << 7;
 }
 
 Vec3 unpack_grow(u32 packed) {

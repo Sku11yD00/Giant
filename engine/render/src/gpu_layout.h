@@ -200,11 +200,13 @@ struct MaterialRoad {
     float length;  // metres of road an image covers along it
     u32 span;      // from (low 16 bits) and to (high), of 65535
     u32 plain;     // plain_from and plain_to, the same
+    float plain_color[3]; // its bare surface's mean (black: not evened; resolve.slang's road_even)
+    float pad;
 };
 inline constexpr u32 k_road_strip = 1;
 inline constexpr u32 k_road_half = 2;
 inline constexpr u32 k_road_turned = 4;
-static_assert(sizeof(MaterialRoad) == 32);
+static_assert(sizeof(MaterialRoad) == 48);
 inline constexpr double k_grime_wrap = 4096.0; // metres: ResolveExtras::grime_place wraps at it
 static_assert(sizeof(MaterialGrime) == 32);
 

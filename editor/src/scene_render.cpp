@@ -138,7 +138,7 @@ void set_textures(render::Material& r, const TextureLibrary::MaterialRefs& refs,
                              ? road_image.length
                              : world::road_image_length(fit, road_image.width, static_cast<float>(color->width) / static_cast<float>(color->height));
     r.road_image = {true, fit.half, fit.turned, length, fit.from, fit.to, road_image.clear_crossings ? fit.plain_from : 0.0f,
-                    road_image.clear_crossings ? fit.plain_to : 0.0f};
+                    road_image.clear_crossings ? fit.plain_to : 0.0f, road_image.clear_crossings ? picture.color : Vec3{0.0f, 0.0f, 0.0f}};
 }
 
 // The material's index in the table, adding it if new, and one more user.
