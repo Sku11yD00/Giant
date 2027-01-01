@@ -2541,15 +2541,23 @@ struct PhysicsWorld::Impl {
     // past it, and is carried along with it once all have stepped (`carried_along`). Stepped as the world sees it, what
     // it meets would be where it was a step ago and itself ahead of that by the deck's way, and how far it got be judged
     // with that way in it: no step is climbed on a deck faster than one walks.
+    // What somebody goes along with: what they stand on, or in the air (a hop aboard) their own way.
+    static JPH::Vec3 goes_with(const Character& c) {
+        return c.body->GetGroundBodyID().IsInvalid() ? to_jolt(c.velocity) : c.body->GetGroundVelocity();
+    }
     struct Deck final : JPH::CharacterContactListener {
         const Impl* impl = nullptr;
+        JPH::BodyID id;
         JPH::RVec3 centre = JPH::RVec3::sZero(); // of what is stood on, and how it moves
         JPH::Vec3 linear = JPH::Vec3::sZero();
         JPH::Vec3 angular = JPH::Vec3::sZero();
         void OnAdjustBodyVelocity(const JPH::CharacterVirtual*, const JPH::Body& body, JPH::Vec3& v, JPH::Vec3& w) override {
             // (Others' own bodies are put where they are, with no speed: theirs is what carries them.)
             if (const auto it = impl->character_bodies.find(body.GetID().GetIndexAndSequenceNumber()); it != impl->character_bodies.end()) {
-                v = it->second->body->GetGroundVelocity();
+                v = it->second->body->GetGroundBodyID() == id ? JPH::Vec3::sZero() // (aboard as well)
+                                                                : goes_with(*it->second) - linear - angular.Cross(JPH::Vec3(body.GetCenterOfMassPosition() - centre));
+                w = JPH::Vec3::sZero(); // (round: how they turn is nothing to who meets them)
+                return;
             }
             v -= linear + angular.Cross(JPH::Vec3(body.GetCenterOfMassPosition() - centre));
             w -= angular;
@@ -2570,18 +2578,30 @@ struct PhysicsWorld::Impl {
         JPH::Vec3 speed;
         const NotItsOwn& others;
         PassedBy(const Impl& i, JPH::BodyID on, JPH::Vec3Arg v, const NotItsOwn& o) : impl(i), deck(on), speed(v), others(o) {}
-        bool ShouldCollide(const JPH::BodyID& id) const override { return id != deck && !impl.is_character_body(id) && others.ShouldCollide(id); }
+        bool ShouldCollide(const JPH::BodyID& id) const override {
+            if (id == deck || !others.ShouldCollide(id)) return false;
+            const auto it = impl.character_bodies.find(id.GetIndexAndSequenceNumber());
+            if (it == impl.character_bodies.end()) return true;
+            const JPH::BodyID on = it->second->body->GetGroundBodyID();
+            const float apart = on.IsInvalid() ? k_passing : k_ashore;
+            return on != deck && (goes_with(*it->second) - speed).LengthSq() > apart * apart;
+        }
         bool ShouldCollideLocked(const JPH::Body& b) const override {
-            return !b.IsSensor() && (b.IsStatic() || (b.GetLinearVelocity() - speed).LengthSq() > k_passing * k_passing);
+            return !b.IsSensor() && (b.IsStatic() || (b.GetLinearVelocity() - speed).LengthSq() > k_passing * k_passing || impl.is_character_body(b.GetID()));
         }
     };
+    static constexpr float k_ashore = 0.1f;  // m/s; somebody carried so much otherwise is not aboard with it
+    static constexpr float k_throws_up = 3.5f; // m/s; what goes up faster and stops lets go of who stands on it
     static constexpr float k_passing = 3.0f; // m/s; slower past each other, they meet in their own steps
     // Whether it stands on what moves at `ground` (then `deck` is that).
     bool on_deck(const JPH::CharacterVirtual& cv, const JPH::Vec3& ground) {
         if (!(ground.LengthSq() > 1e-6f)) return false;
         const JPH::BodyLockRead lock(system.GetBodyLockInterface(), cv.GetGroundBodyID());
         if (!lock.Succeeded() || lock.GetBody().IsStatic()) return false;
+        // (What is lighter than who stands on it, a box, a plank, somebody lying there, only trembles under the weight.)
+        if (lock.GetBody().IsDynamic() && lock.GetBody().GetMotionProperties()->GetInverseMass() * cv.GetMass() > 1.0f) return false;
         deck.impl = this;
+        deck.id = cv.GetGroundBodyID();
         deck.centre = lock.GetBody().GetCenterOfMassPosition();
         deck.linear = lock.GetBody().GetLinearVelocity();
         deck.angular = lock.GetBody().GetAngularVelocity();
@@ -2603,7 +2623,7 @@ struct PhysicsWorld::Impl {
                     ForceEarlyOut();
                 }
             } way;
-            const JPH::RShapeCast cast = JPH::RShapeCast::sFromWorldTransform(cv.GetShape(), JPH::Vec3::sOne(), cv.GetCenterOfMassTransform(), by);
+            const JPH::RShapeCast cast = JPH::RShapeCast::sFromWorldTransform(cv.GetShape(), JPH::Vec3::sOne(), cv.GetCenterOfMassTransform(), by + speed.NormalizedOr(JPH::Vec3::sZero()) * (2.0f * cv.GetCharacterPadding()));
             system.GetNarrowPhaseQuery().CastShape(cast, {}, cv.GetPosition(), way, broad, layer, passed);
             if (way.met) { // (a quay's wall, a tunnel's mouth: along it, or left behind by what it stood on)
                 const JPH::RVec3 from = cv.GetPosition();
@@ -2617,7 +2637,7 @@ struct PhysicsWorld::Impl {
             } else {
                 cv.SetPosition(cv.GetPosition() + by);
             }
-            cv.UpdateGroundVelocity(); // (as the world sees it again)
+            cv.UpdateGroundVelocity(); // (where it is now)
         }
         carried_along.clear();
     }
@@ -3860,8 +3880,10 @@ struct PhysicsWorld::Impl {
         }
         // Not on its way up off the ground (a jump), by the speed it was
         // given: walking up a slope rises without leaving it.
-        // (What it stands on may start down all at once, a lift: it goes down with that as down a step.)
-        const bool sinks = ground.GetY() < c.ground_rise && (c.ground_rise - ground.GetY()) * dt < c.desc.step_height;
+        // (What it stands on may start down all at once, or stop going up, a lift: it goes down with that as down a step.
+        // What goes up faster throws it, and so does what is loose: a plank, a crate kicked from under it.)
+        const bool sinks = ground.GetY() < c.ground_rise && c.ground_rise < k_throws_up && (c.ground_rise - ground.GetY()) * dt < c.desc.step_height &&
+                           system.GetBodyInterface().GetMotionType(cv.GetGroundBodyID()) != JPH::EMotionType::Dynamic;
         const bool towards_ground = c.vertical - (sinks ? c.ground_rise : ground.GetY()) < 0.1f;
         c.ground_rise = ground.GetY();
         JPH::Vec3 out;
@@ -3934,6 +3956,7 @@ struct PhysicsWorld::Impl {
         }
         if (rides) {
             cv.SetListener(nullptr);
+            cv.UpdateGroundVelocity(); // (as the world sees it, for those who step after it)
             cv.SetLinearVelocity(out);
             c.velocity = from_jolt(to_jolt(c.velocity) + along);
             carried_along.push_back({&c, on, from_jolt(along)});
