@@ -487,7 +487,8 @@ an offline cooker can use it without a device.
   where the depth there is nearer than the ray by more than a bias
   (growing with distance) and by less than a thickness (0.1 m plus 1% of
   the distance, so things far in front do not shade what is behind
-  them). The shadow fades over the march's last quarter and by the
+  them, and no more than the thing is wide on screen, `drawn_narrow`:
+  a thin post's foot had a dark block beside it). The shadow fades over the march's last quarter and by the
   screen's edges; off screen and sky samples do not shade. The result
   (r32_float, the sun let through) is read by shading where the sun
   still lights the pixel after its shadow pages and cloud shadow. Kept
@@ -1107,10 +1108,10 @@ an offline cooker can use it without a device.
   inside. Each lamp shadow face drawn is measured on the GPU (one group
   a face): the box of all points its taps could call lit (each texel's
   ray out to what it holds there, `* 1.0005`, or the range where it holds
-  nothing, over the texel and a half each way within which `light_shadow`
+  nothing, over the two texels each way within which `light_shadow`
   lets it light a point), read back through a ring like L6's. Once all of a
   lamp's faces are read, drawn from where it is now, it has a lit box
-  (the faces' boxes, each a texel and a half wider at its far end, 5 cm
+  (the faces' boxes, each a texel and a half wider at its far end, 1 cm
   more, and round the lamp to its shadow's near distance; within its
   sphere): no point outside it is lit. Binning then places it by that
   box, tests it for view and hides it by it (`light_hidden_box`, the box
@@ -1258,7 +1259,7 @@ an offline cooker can use it without a device.
   under the sun's soft edges): with four taps alone, shadows on a wall with its lamp right by it had
   saw teeth a hand high. Each tap is held against the surface's own depth
   at its texel where that is nearer the lamp (`LightTexel::slope`), and a point is lit
-  only where a texel within one and a half is as far as the point itself
+  only where a texel within two is as far as the point itself
   (a floor carried on under a wall would let the light through). Known
   limit: within half a texel of a wall's foot the floor may be a fifth
   darker. 4 loads of four texels a lamp, 40 at an
@@ -16121,8 +16122,8 @@ the view, so every mesh casts at the detail its shadow texels need.
   particles, for the other surfaces of a multisampled edge pixel (its own
   surface alone takes the soft edge; they hold a share of the pixel each),
   or with softness 0. Where a texel of the
-  point's own level covers more than two pixels (all of it from three
-  and a half) a sharp edge is read once more (`shadow_edge`, with softness 0
+  point's own level covers more than `shadow_edge_pixels` (2.5; all of
+  it from one more; Medium 3.5, Low 5: close up alone) a sharp edge is read once more (`shadow_edge`, with softness 0
   too): the 3 x 3 filter is narrower than the steps a slanting edge is
   drawn in, and showed them as saw teeth (the owner's PC, 2026-12-31, a
   cube under a slab). `shadow_edge_lit` (common.slang) reads 12 x 12

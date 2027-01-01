@@ -822,6 +822,8 @@ LOD error in pixels, debug view (`lit`, `clusters`, `lod_levels`, `triangles`, `
 - `shadow_softness` (the sun's shadows get softer edges the further what casts them is:
   sharp at a post's foot, soft at its top's; 1 the real sun; 0.5 the default;
   0 hard edges everywhere, the cheapest; up to 4 a hazier sun; no frames are blended)
+- `shadow_edge_pixels` (a sun shadow's slanted edge is drawn as a straight line where its
+  texels cover more pixels than this, default 2.5, 1 to 60; more is cheaper)
 - `foliage` (dense scatter layers grown by the GPU round the camera, default on:
   the lit view with GPU culling; `last_frame.foliage`: `kinds` grown this frame,
   instances `grown` and `wanted`, from the GPU a frame or two late, and `thin`:
