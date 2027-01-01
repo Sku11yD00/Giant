@@ -7,7 +7,7 @@ MAPLE = os.path.join(NEW, "maple6", "SM_GV_Maple_Vol_3_Tree_A_low.assembly")
 SPECS = [("resolve.slang", e, s, n) for e, s, n in (("ps_main", "pixel", "resolve_ps"), ("ps_direct", "pixel", "resolve_direct_ps"), ("ps_glass", "pixel", "resolve_glass_ps"),
     ("cs_bounce", "compute", "resolve_bounce_cs"), ("cs_sun", "compute", "resolve_sun_cs"), ("cs_sun_view", "compute", "resolve_sun_view_cs"), ("cs_far", "compute", "resolve_far_cs"),
     ("ps_spread", "pixel", "resolve_spread_ps"), ("ps_direct_spread", "pixel", "resolve_direct_spread_ps"), ("ps_mirror", "pixel", "resolve_mirror_ps"))] + [("fog_light.slang", "cs_fog_light", "compute", "fog_light_cs"), ("lamp_bounds.slang", "cs_faces", "compute", "lamp_bounds_faces_cs"), ("ao.slang", "cs_contact", "compute", "ao_contact_cs")]
-END = time.time() + 570; OUT = os.path.join(NEW, "blotch_out97"); os.makedirs(OUT, exist_ok=True)
+END = time.time() + 420; OUT = os.path.join(NEW, "blotch_out97"); os.makedirs(OUT, exist_ok=True)
 for f in os.listdir(HERE):
     if f.endswith("_probe.py"): shutil.copy(os.path.join(HERE, f), NEW)
 def build(job):

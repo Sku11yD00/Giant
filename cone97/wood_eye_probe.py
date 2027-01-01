@@ -36,5 +36,12 @@ try:
                 t("capture_screenshot", {"max_width": 1920, "file_name": "we_%s_%s_%s_bounce" % (tag, dense, name)})
                 print("BOUNCE", tag, dense, name, ed.last_frame()["exposure"]["multiplier"], flush=True)
                 t("set_render_settings", {"debug_view": "lit", "auto_exposure": True}); time.sleep(1.5)
+        if dense == "dense" and tag in "GN": # the walk in from the edge, at the editor's own light budget: any step or pop?
+            t("set_camera", {"position": [20.0, height(20.0, -254.0) + 1.8, -266.0], "look_at": [20.0, height(20.0, -254.0) + 1.5, -226.0]}); time.sleep(2.5)
+            for i in range(26):
+                z = -266.0 + 2.5 * i; h = height(20.0, max(z, -254.0)) + 1.8
+                t("set_camera", {"position": [20.0, h, z], "look_at": [20.0, h - 0.3, z + 40.0]}); time.sleep(0.25)
+                t("capture_screenshot", {"max_width": 480, "file_name": "we_%s_walk_%02d" % (tag, i)})
+                print("WALK", tag, i, z, json.dumps({k: v for k, v in ed.last_frame()["exposure"].items() if k != "bins"}), flush=True)
     print("DONE", flush=True)
 finally: ed.close()
