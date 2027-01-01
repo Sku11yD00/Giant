@@ -951,22 +951,14 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, 
     float have_up = 0.0;
     float4 around = float4(0.0, 0.0, 0.0, 0.0);
     float4 around_up = float4(0.0, 0.0, 0.0, 0.0);
-<<<<<<< src_F/engine/render/shaders/voxel_gi.slang
     const uint most = min(count - level, beside ? (seam ? 4u : 3u) : 6u);
-    for (uint k = 0; k < most; ++k) {
-        const bool first = k < 3u && have < 1.0;
-        const bool second = seam && k >= 1u && k < 4u && have_up < 1.0;
-        const bool about = !beside && ((have < 1.0 && around.a < 1.0) || (seam && have_up < 1.0 && around_up.a < 1.0));
-        if (!first && !second && !about) {
-=======
-    const uint most = min(count - level, seam ? 4u : 3u);
     // (Within a brick of the window's edge the first blend counts for nothing: only the one a level up is made.)
     const float keep = seam ? saturate((inside - l.brick_size) / l.brick_size) : 1.0;
     for (uint k = keep > 0.0 ? 0u : 1u; k < most; ++k) {
         const bool first = k < 3u && keep > 0.0 && have < 1.0;
-        const bool second = seam && k >= 1u && have_up < 1.0;
-        if (!first && !second) {
->>>>>>> /tmp/bk.sl
+        const bool second = seam && k >= 1u && k < 4u && have_up < 1.0;
+        const bool about = !beside && ((keep > 0.0 && have < 1.0 && around.a < 1.0) || (seam && have_up < 1.0 && around_up.a < 1.0));
+        if (!first && !second && !about) {
             break;
         }
         // What faces between two surfaces is told from them, and a surface's light looked for farther
