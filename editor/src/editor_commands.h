@@ -480,6 +480,8 @@ struct Placing {
     std::optional<ScatterAdded> strewn; // landed so
 };
 
+struct BuildingLoads; // building_commands.h
+
 struct EditorState {
     // The computer's RAM in bytes (platform::physical_memory; 0: not known, as in tests): ground
     // that would fill half of it is refused (terrain_commands.cpp).
@@ -542,6 +544,8 @@ struct EditorState {
     MeshLibrary* meshes = nullptr;
     // What place_asset was asked for whose files are on their way (place_loaded, each frame).
     std::vector<std::shared_ptr<Placing>> placing;
+    // What was asked of building sets whose files are on their way (building_frame, each frame). Null: nothing yet.
+    std::shared_ptr<BuildingLoads> building_loads;
     // Why the last file scatter_asset read in the background could not be strewn ("": it was, or none was asked for
     // since): the Scatter panel says it.
     std::string strew_failed;
