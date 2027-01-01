@@ -274,14 +274,16 @@ void models_as_now(world::Scene& scene) {
 
 void follow_made_meshes(EditorState& state) {
     if (state.meshes == nullptr) return;
-    constexpr u32 k_at_once = 16; // made on the spot a frame: what one undo brings back. More come over the next frames.
-    u32 made = 0;
     std::vector<EntityId> stale;
     const auto look = [&](const Entity& e) {
-        if (e.shape != world::Shape::mesh || !(is_block_path(e.mesh) || is_model_path(e.mesh)) || state.meshes->find_normalized(e.mesh) != nullptr) return;
-        if (const Model* m = model_of(state.scene, e); m != nullptr && model_path(*m) != e.mesh) stale.push_back(e.id);
-        else if (made++ < k_at_once) (void)state.meshes->load_made(e.mesh);
-        else (void)state.meshes->load_later(e.mesh);
+        if (e.shape != world::Shape::mesh || !e.mesh.starts_with('@')) return;
+        if (const Model* m = model_of(state.scene, e); m != nullptr && model_path(*m) != e.mesh) {
+            stale.push_back(e.id);
+        } else if ((is_block_path(e.mesh) || is_model_path(e.mesh)) && state.meshes->find_normalized(e.mesh) == nullptr) {
+            // (All on the spot, a few hundredths of a millisecond each: in play nothing is handed over that is made
+            // in the background, and a part of the world brings a few a frame.)
+            (void)state.meshes->load_made(e.mesh);
+        }
     };
     const world::SceneChanges& changed = state.scene.untaken_changes();
     if (changed.all) {

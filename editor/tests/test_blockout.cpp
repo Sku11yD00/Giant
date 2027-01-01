@@ -5,6 +5,7 @@
 #include "../src/mesh_collision.h"
 #include "../src/mesh_library.h"
 #include "../src/model_mesh.h"
+#include "../src/nav_state.h"
 #include "../src/physics_state.h"
 #include "../src/scene_render.h"
 #include "../src/world_streaming.h"
@@ -102,6 +103,7 @@ struct Solid {
         meshes = std::make_unique<MeshLibrary>(renderer.get());
         shapes = std::make_unique<MeshCollision>(*meshes, *renderer, physics.world());
         physics.set_mesh_shapes(shapes.get());
+        physics.before_flush = [this] { follow_made_meshes(state); };
         state.meshes = meshes.get();
         state.physics = &physics;
         register_scene_commands(commands, state);
@@ -130,8 +132,7 @@ struct Seen {
     double met = -1.0, drawn = -1.0;
 };
 Seen seen_at(Solid& f, world::EntityId id) {
-    follow_made_meshes(f.state);
-    f.physics.flush(f.state.scene);
+    f.physics.flush(f.state.scene); // (follows first: before_flush)
     Seen out;
     const world::Entity* e = f.state.scene.find(id);
     if (e == nullptr) return out;
@@ -885,4 +886,47 @@ GIANT_TEST("models: far parts of a world keep their blocks and copies while the 
     GIANT_CHECK(stands(f, piece, 5.0) && stands(f, near_wall, 5.0));
     f.physics.take_frame_changes = nullptr;
     f.state.world = nullptr;
+}
+
+GIANT_TEST("models: hundreds of pieces come at once, each drawn and solid") {
+    Solid f;
+    std::vector<world::EntityId> ids;
+    for (int k = 0; k < 300; ++k) {
+        const world::EntityId id = f.block("box", {2.0f, 2.0f, 2.0f}, {k * 10.0, 0.0, 0.0});
+        GIANT_CHECK(f.run("make_model", {{"id", id}}).ok);
+        raise_top(f, id, 0.01 * (k + 1));
+        ids.push_back(id);
+    }
+    const std::string text = world::save_scene(f.state.scene);
+    Solid g; // (read straight into the scene, with nobody importing what it uses)
+    GIANT_CHECK(!world::load_scene(text, g.state.scene).has_value());
+    for (int k = 0; k < 300; ++k) GIANT_CHECK(stands(g, ids[static_cast<usize>(k)], 2.0 + 0.01 * (k + 1)));
+}
+
+GIANT_TEST("blockout: who finds the way goes round a wall an undo brought back") {
+    Solid f;
+    NavState nav(f.renderer.get(), f.meshes.get(), nullptr);
+    f.state.nav = &nav;
+    register_nav_commands(f.commands, f.state);
+    world::Entity ground;
+    ground.shape = world::Shape::plane;
+    ground.transform.scale = {80.0f, 1.0f, 80.0f};
+    f.state.scene.add(ground);
+    const world::EntityId wall = f.block("box", {1.0f, 3.0f, 8.0f}, {0.0, 0.0, 0.0});
+    const world::EntityId other = f.block("box", {2.0f, 2.0f, 2.0f}, {0.0, 0.0, 25.0});
+    const auto way = [&] { // (how long, from one side of the wall to the other)
+        f.physics.flush(f.state.scene);
+        nav.follow(f.state.scene, f.state.scene.take_changes());
+        const ai::CommandResult r = f.run("find_path", {{"from", {-10, 0, 0.5}}, {"to", {10, 0, 0.5}}});
+        GIANT_CHECK(r.ok && r.value["state"] == "found");
+        return r.value["length"].get<double>();
+    };
+    const double round = way();
+    GIANT_CHECK(round > 21.0);
+    GIANT_CHECK(f.run("delete_entities", {{"ids", {wall}}}).ok);
+    GIANT_CHECK(way() < 20.1);
+    drag_top(f, other, 200, 7);
+    (void)way();
+    GIANT_CHECK(f.commands.undo() && f.commands.undo());
+    GIANT_CHECK(std::fabs(way() - round) < 0.2);
 }
