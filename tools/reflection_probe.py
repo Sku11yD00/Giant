@@ -5,9 +5,10 @@ to time. Fails only on an error in the log or a view that never settled.
     python reflection_probe.py giant_editor.exe [width height] [editor options...]
 
 Rows of balls from smooth to matt, pale, dark and metal, on a floor of each kind, and the gates' person close up:
-by day, in the rain, in a room lit through a door, and at night by a lamp. At each: shading's time both ways (in
+by day, in the rain, in a room lit through a door, at night by a lamp, against a low sun and under clouds. At each: shading's time both ways (in
 turns, four times) and both pictures, screenshots/reflect_<place>_<traced or left>.png next to the editor.
 """
+import math
 import os
 import sys
 import tempfile
@@ -88,13 +89,20 @@ def main() -> int:
             views = [("day_pale", eye(0.0), None), ("day_dark", eye(20.0), None), ("day_polished", eye(40.0), None),
                      ("day_face", eye(0.0, True), None), ("day_dark_face", eye(20.0, True), None), ("room", eye(60.0), None), ("room_face", eye(60.0, True), None),
                      ("rain_pale", eye(0.0), "rain"), ("rain_face", eye(0.0, True), "rain"),
-                     ("night_pale", eye(0.0), "night"), ("night_face", eye(0.0, True), "night"), ("night_room", eye(60.0), "night"), ("night_room_face", eye(60.0, True), "night")]
+                     ("night_pale", eye(0.0), "night"), ("night_face", eye(0.0, True), "night"), ("night_room", eye(60.0), "night"), ("night_room_face", eye(60.0, True), "night"),
+                     ("low_sun_face", eye(0.0, True), "low sun"), ("overcast_face", eye(0.0, True), "overcast")]
             now = None
             for name, (at, look), state in views:
                 if state != now:
                     now = state
                     if state == "rain":
                         tool("set_weather", {"preset": "rain", "changes": 0, "wetness": 1})
+                    elif state == "low sun": # (behind the head, about half an hour before it sets)
+                        tool("set_time", {"on": False})
+                        tool("set_lighting", {"sun_elevation_degrees": 8.0, "sun_azimuth_degrees": 0.0})
+                    elif state == "overcast":
+                        tool("set_lighting", {"sun_elevation_degrees": 50.0})
+                        tool("set_weather", {"preset": "overcast", "changes": 0, "wetness": 0})
                     elif state == "night":
                         tool("set_weather", {"preset": "clear", "changes": 0, "wetness": 0})
                         tool("set_time", {"on": True, "hours": 23.0, "day": 172, "latitude": 40})
@@ -121,6 +129,13 @@ def main() -> int:
                     editor.hover(30)
                     tool("capture_screenshot", {"max_width": 3840, "file_name": f"reflect_{name}_{'traced' if faint else 'left'}"})
                 tool("set_render_settings", {"auto_exposure": True})
+                if name in ("day_face", "room_face"):
+                    # Slowly round the head: where the trace fades out must not be a line that crosses the cheek.
+                    for step in range(5):
+                        turn = math.radians(-50.0 + 25.0 * step)
+                        tool("set_camera", {"position": [look[0] + 0.6 * math.sin(turn), at[1], look[2] + 0.6 * math.cos(turn)], "look_at": look})
+                        editor.hover(30)
+                        tool("capture_screenshot", {"max_width": 3840, "file_name": f"reflect_{name}_turn{step}"})
             for line in tool("get_log", {"min_level": "warning", "count": 500}).get("lines", [])[-20:]:
                 print(f"reflection_probe: log {line}")
             faults += len(tool("get_log", {"min_level": "error", "count": 500}).get("lines", []))
