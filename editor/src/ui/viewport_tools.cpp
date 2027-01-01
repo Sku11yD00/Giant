@@ -303,11 +303,12 @@ void ViewportTools::draw_build(bool in_view) {
         } else if (building_mode && next.size() >= 3) {
             // (As build_building plans it: the stairwell, windows and door too.)
             const RoofKind shape = tool.build_roof_shape == "flat" ? RoofKind::flat : tool.build_roof_shape == "gable" ? RoofKind::gable : tool.build_roof_shape == "hip" ? RoofKind::hip : RoofKind::automatic;
-            // (The eaves' pieces as far as their files are in memory: none is read while pointing.)
+            // (Its edges' pieces as far as their files are in memory: none is read while pointing.)
             const std::vector<RoofEdgePiece> edges = tool.build_roof && tool.build_roof_edges ? roof_edge_pieces(m_state, *set, false) : std::vector<RoofEdgePiece>{};
+            const std::vector<RoofEdgePiece> slopes = edges.empty() || tool.build_roof_shape == "hip" ? std::vector<RoofEdgePiece>{} : roof_edge_pieces(m_state, *set, false, nullptr, RoofEdgeOn::slopes);
             const BuildingPlan whole = plan_building(*set, next, tool.build_storeys, true, tool.build_roof ? shape : RoofKind::none,
                                                      tool.build_pitch, 20000, 0.0, tool.build_windows, tool.build_door, tool.build_stairs, false, 0.0,
-                                                     static_cast<double>(tool.build_overhang), edges);
+                                                     static_cast<double>(tool.build_overhang), edges, slopes);
             m_build_plan.pieces = whole.places.size();
             m_build_plan.cut = whole.cut;
             m_build_plan.problem = whole.problem;

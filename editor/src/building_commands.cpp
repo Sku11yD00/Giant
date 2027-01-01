@@ -659,17 +659,15 @@ std::optional<RoofEdgePiece> roof_edge_box(const EditorState& state, const Build
     return piece;
 }
 
-// Whether the file's name says it ends or turns a run ("Gutter_End_L", "FasciaCorner"): not one for its middle.
-bool named_an_end(const std::string& mesh) {
+// Whether one of the words in `of` ("SM_GutterEnd_L": sm, gutter, end, l) is among `words`.
+bool named(const std::string& of, std::initializer_list<const char*> words) {
     std::string word;
-    const std::string name = stem_of(mesh) + " ";
+    const std::string name = of + " ";
     for (const char c : name) {
         const auto u = static_cast<unsigned char>(c);
         if (!word.empty() && (std::isalpha(u) == 0 || (std::isupper(u) != 0 && std::islower(static_cast<unsigned char>(word.back())) != 0))) {
             std::transform(word.begin(), word.end(), word.begin(), [](char w) { return static_cast<char>(std::tolower(static_cast<unsigned char>(w))); });
-            for (const char* odd : {"end", "endcap", "cap", "corner", "inner", "outer", "downspout", "downpipe"}) {
-                if (word == odd) return true;
-            }
+            if (std::any_of(words.begin(), words.end(), [&](const char* w) { return word == w; })) return true;
             word.clear();
         }
         if (std::isalpha(u) != 0) word.push_back(c);
@@ -677,9 +675,14 @@ bool named_an_end(const std::string& mesh) {
     return false;
 }
 
+// Whether the file's name says it ends or turns a run ("Gutter_End_L", "FasciaCorner"): not one for its middle.
+bool named_an_end(const std::string& mesh) {
+    return named(stem_of(mesh), {"end", "endcap", "cap", "corner", "inner", "outer", "downspout", "downpipe"});
+}
+
 } // namespace
 
-std::vector<RoofEdgePiece> roof_edge_pieces(const EditorState& state, const BuildingSet& set, bool read, std::string* why) {
+std::vector<RoofEdgePiece> roof_edge_pieces(const EditorState& state, const BuildingSet& set, bool read, std::string* why, RoofEdgeOn on) {
     std::vector<RoofEdgePiece> out;
     const std::vector<const BuildingPiece*> all = world::pieces_of(set, BuildingRole::roof_edge);
     const double w = static_cast<double>(set.width);
@@ -698,6 +701,7 @@ std::vector<RoofEdgePiece> roof_edge_pieces(const EditorState& state, const Buil
         const double run = piece->hi.x - piece->lo.x, high = piece->hi.y - piece->lo.y, deep = piece->hi.z - piece->lo.z;
         if (!(run >= w * 0.25 && run <= w * 4.0 && run >= 2.0 * std::max(high, deep) && high <= h * 0.25 && deep <= w * 0.35)) continue;
         piece->variant = i;
+        piece->gutter = named(p.mesh.empty() ? p.kit : stem_of(p.mesh), {"gutter", "gutters", "guttering"});
         out.push_back(*piece);
     }
     if (out.empty()) {
@@ -711,6 +715,10 @@ std::vector<RoofEdgePiece> roof_edge_pieces(const EditorState& state, const Buil
     // Ends and corners by name only when there is nothing else.
     const auto an_end = [&](const RoofEdgePiece& p) { return named_an_end(all[p.variant]->mesh); };
     if (!std::all_of(out.begin(), out.end(), an_end)) std::erase_if(out, an_end);
+    // A gutter carries water along the eaves: first there, never up a slope.
+    const bool gutters = std::any_of(out.begin(), out.end(), [](const RoofEdgePiece& p) { return p.gutter; });
+    if (gutters) std::erase_if(out, [&](const RoofEdgePiece& p) { return p.gutter != (on == RoofEdgeOn::eaves); });
+    if (out.empty()) return out;
     // Laid mixed they must be alike: as the one nearest the module long (the first of such).
     const auto off = [&](const RoofEdgePiece& p) { return std::abs(std::log((p.hi.x - p.lo.x) / w)); };
     const RoofEdgePiece like = *std::min_element(out.begin(), out.end(), [&](const RoofEdgePiece& a, const RoofEdgePiece& b) { return off(a) < off(b) - 1e-3; });
@@ -724,7 +732,7 @@ std::vector<RoofEdgePiece> roof_edge_pieces(const EditorState& state, const Buil
 
 BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points, usize storeys, bool floors, RoofKind roof, float pitch,
                            usize most, double gable_height, usize window_every, bool door, bool stairs, bool landings,
-                           double roof_thickness, double overhang, std::span<const RoofEdgePiece> edges) {
+                           double roof_thickness, double overhang, std::span<const RoofEdgePiece> edges, std::span<const RoofEdgePiece> slopes) {
     BuildingPlan plan;
     const double h = static_cast<double>(set.height);
     const double w = static_cast<double>(set.width);
@@ -733,6 +741,12 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
     // rounded up where the piece may reach past (a roof's eave and gable end overhang a little).
     const auto sixteenths_up = [](double f) { return static_cast<float>(std::max(1.0, std::ceil(f * 16.0 - 1e-6)) / 16.0); };
     const auto too_many = [&] {
+        if (!edges.empty() || !slopes.empty()) { // (rather bare than not at all)
+            BuildingPlan bare = plan_building(set, points, storeys, floors, roof, pitch, most, gable_height, window_every, door, stairs, landings,
+                                              roof_thickness, overhang);
+            bare.no_room_for_edges = bare.problem.empty();
+            return bare;
+        }
         plan.problem = "more than " + std::to_string(most) + " pieces: build it in parts";
         return plan;
     };
@@ -885,11 +899,160 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
         return plan;
     }
     plan.roof = roof;
+    // What runs along the roof: each list's pieces in the set, and how deep they are at most.
+    const double wall_face = std::max(0.0, static_cast<double>(set.thickness)) * 0.5;
+    const double asked = std::isfinite(overhang) ? std::clamp(overhang, 0.0, w * 0.5) : 0.0;
+    struct Strips {
+        std::span<const RoofEdgePiece> of;
+        std::vector<const BuildingPiece*> in_set;
+        double deep = 0.0;
+    };
+    const auto strips_of = [&](std::span<const RoofEdgePiece> of) {
+        Strips out{of, {}, 0.0};
+        const std::vector<const BuildingPiece*> all = world::pieces_of(set, BuildingRole::roof_edge);
+        for (const RoofEdgePiece& p : of) {
+            if (p.variant >= all.size()) {
+                plan.problem = "a roof edge the set has not";
+                return out;
+            }
+            out.in_set.push_back(all[p.variant]);
+            out.deep = std::max(out.deep, p.hi.z - p.lo.z);
+        }
+        return out;
+    };
+    const Strips along_eaves = strips_of(edges), up_ends = strips_of(slopes);
+    if (!plan.problem.empty()) return plan;
+    // A run of them: its back's top line from `from` along e (flat) for `long_`, climbing at `climb` (radians, down: under
+    // 0), its outer side to d, a quarter turn from e: whole pieces end to end and the last cut to end there (one under a
+    // sixteenth of a piece is none: the one before reaches on). `from_end`: laid from the far end, the cut one first.
+    const auto lay_run = [&](const Strips& strips, const DVec3& from, const DVec3& e, const DVec3& d, double long_, double climb = 0.0, bool from_end = false) {
+        if (strips.of.empty()) return true;
+        const double own = strips.of[0].hi.x - strips.of[0].lo.x;
+        const double step = std::abs(own - w) <= w * 0.05 ? w : own;
+        const auto n = std::max<usize>(1, static_cast<usize>(std::ceil(long_ / step - 1.0 / 16.0)));
+        if (plan.places.size() + n > most) return false;
+        const DVec3 x{e.x * std::cos(climb), std::sin(climb), e.z * std::cos(climb)};
+        const DVec3 up{-e.x * std::sin(climb), std::cos(climb), -e.z * std::sin(climb)};
+        const float yaw = yaw_along(e.x, e.z);
+        for (usize i = 0; i < n; ++i) {
+            const double size = i + 1 == n ? long_ - step * static_cast<double>(i) : step;
+            const double at = from_end ? long_ - step * static_cast<double>(i) - size : step * static_cast<double>(i);
+            const BuildingPiece* const picked = pick_variant(strips.in_set, from + x * at, static_cast<u64>(BuildingRole::roof_edge));
+            const RoofEdgePiece& piece = strips.of[static_cast<usize>(std::find(strips.in_set.begin(), strips.in_set.end(), picked) - strips.in_set.begin())];
+            const double by = size / (piece.hi.x - piece.lo.x);
+            PiecePlace p;
+            p.role = BuildingRole::roof_edge;
+            p.variant = piece.variant;
+            p.stretch = std::abs(size - (piece.hi.x - piece.lo.x)) < 2e-3 ? 1.0f : static_cast<float>(by);
+            const double first = piece.lo.x * static_cast<double>(p.stretch);
+            p.at = (piece.turned ? from + x * (at + size + first) + d * piece.hi.z : from + x * (at - first) - d * piece.lo.z) - up * piece.hi.y;
+            p.yaw = yaw + (piece.turned ? 180.0f : 0.0f);
+            if (climb != 0.0) {
+                p.turn = normalize(quat_from_euler({0.0f, yaw, static_cast<float>(climb * 180.0 / 3.14159265358979323846)}) *
+                                   quat_from_euler({0.0f, piece.turned ? 180.0f : 0.0f, 0.0f}));
+            }
+            plan.places.push_back(p);
+        }
+        return true;
+    };
     if (roof == RoofKind::flat) {
         for (DVec3& p : level) p.y = top;
-        bool over = false;
-        for (const PiecePlace& p : plan_floor(set, level, slab, 0.0, room_left(), &over)) plan.places.push_back(p);
-        if (over) return too_many();
+        // A rectangle off the module: its last row and column cut up to sixteenths, what they are over shared by both
+        // ends, so the roof neither stops short of the walls nor stands out over them.
+        const auto side = [&](usize i) {
+            const DVec3 d = points[(i + 1) % points.size()] - points[i];
+            return DVec3{d.x, 0.0, d.z};
+        };
+        const auto length_of = [](const DVec3& d) { return std::sqrt(d.x * d.x + d.z * d.z); };
+        const auto off_module = [&](double d) { return std::abs(d - std::round(d / w) * w) > 1e-3; };
+        double over_x = 0.0, over_z = 0.0; // past the outline along its first side, and across it
+        if (rectangle(points) && (off_module(length_of(side(0))) || off_module(length_of(side(1))))) {
+            const double la = length_of(side(0)), lb = length_of(side(1));
+            const DVec3 xs = side(0) * (1.0 / la);
+            const DVec3 zs{-xs.z, 0.0, xs.x}; // (as plan_floor's tiles lie)
+            const double ahead = side(1).x * zs.x + side(1).z * zs.z > 0.0 ? 0.0 : -lb;
+            const auto tiles = [&](double d) { return std::max<usize>(1, static_cast<usize>(std::ceil(d / w - 1.0 / 16.0))); };
+            const usize nx = tiles(la), nz = tiles(lb);
+            const float last_x = sixteenths_up((la - w * static_cast<double>(nx - 1)) / w), last_z = sixteenths_up((lb - w * static_cast<double>(nz - 1)) / w);
+            over_x = (w * (static_cast<double>(nx - 1) + static_cast<double>(last_x)) - la) * 0.5;
+            over_z = (w * (static_cast<double>(nz - 1) + static_cast<double>(last_z)) - lb) * 0.5;
+            if (nx > room_left() || nz > room_left() || nx * nz > room_left()) return too_many();
+            for (usize j = 0; j < nz; ++j) {
+                for (usize i = 0; i < nx; ++i) {
+                    PiecePlace p{slab, level[0] + xs * (w * static_cast<double>(i) - over_x) + zs * (ahead + w * static_cast<double>(j) - over_z), yaw_along(xs.x, xs.z), 1.0f, {}};
+                    if (i + 1 == nx) p.stretch = last_x;
+                    if (j + 1 == nz) p.stretch_z = last_z;
+                    plan.places.push_back(p);
+                }
+            }
+        } else {
+            bool over = false;
+            for (const PiecePlace& p : plan_floor(set, level, slab, 0.0, room_left(), &over)) plan.places.push_back(p);
+            if (over) return too_many();
+        }
+        const Strips& border = up_ends.of.empty() ? along_eaves : up_ends;
+        if (border.of.empty() || !(asked > 0.0)) return plan;
+        // Its edge: round the walls' faces (or the tiles' ends, past them), a centimetre in and a centimetre over the tiles.
+        // The outline so that a side's outside is a quarter turn from it, without points on a straight line.
+        std::vector<DVec3> line;
+        double area = 0.0;
+        for (usize i = 0; i < level.size(); ++i) {
+            const DVec3 a = level[i] - level[0], b = level[(i + 1) % level.size()] - level[0];
+            area += a.x * b.z - b.x * a.z;
+            if (line.empty() || length_of(level[i] - line.back()) > 1e-3) line.push_back(level[i]);
+        }
+        while (line.size() > 1 && length_of(line.front() - line.back()) <= 1e-3) line.pop_back();
+        if (area > 0.0) std::reverse(line.begin(), line.end());
+        const auto way = [&](const DVec3& a, const DVec3& b) {
+            const DVec3 d = b - a;
+            return DVec3{d.x, 0.0, d.z} * (1.0 / length_of(d));
+        };
+        for (usize i = 0; i < line.size() && line.size() > 3;) {
+            const DVec3 a = way(line[(i + line.size() - 1) % line.size()], line[i]), b = way(line[i], line[(i + 1) % line.size()]);
+            if (a.x * b.x + a.z * b.z > 0.0 && std::abs(a.x * b.z - a.z * b.x) < 1e-3) line.erase(line.begin() + static_cast<std::ptrdiff_t>(i));
+            else ++i;
+        }
+        const usize count = line.size();
+        if (count < 3) return plan;
+        struct Side {
+            DVec3 e, d;
+            double back = 0.0;            // its back's line, out of the outline
+            double before = 0.0, on = 0.0; // how far it runs past its first and its last point
+        };
+        std::vector<Side> sides(count);
+        const DVec3 first = way(points[0], points[1]);
+        for (usize i = 0; i < count; ++i) {
+            Side& s = sides[i];
+            s.e = way(line[i], line[(i + 1) % count]);
+            s.d = {-s.e.z, 0.0, s.e.x};
+            s.back = std::max(wall_face, std::abs(s.e.x * first.x + s.e.z * first.z) > 0.5 ? over_z : over_x) - 0.01;
+        }
+        bool aslant = false;
+        for (usize i = 0; i < count; ++i) {
+            Side& a = sides[i];
+            Side& b = sides[(i + 1) % count];
+            const double with = a.e.x * b.e.x + a.e.z * b.e.z;
+            const bool outward = a.e.x * b.e.z - a.e.z * b.e.x < 0.0;
+            if (std::abs(with) < 0.02) {
+                // A right angle: one runs on over the other's end, which butts against its back (or, in a notch, its front).
+                a.on = outward ? b.back + border.deep : -b.back;
+                b.before = outward ? a.back : -(a.back + border.deep);
+                continue;
+            }
+            // Any other: both to where their fronts meet (backs, in a notch), a little apart in height where they cross.
+            aslant = true;
+            const double half_turn = std::tan(std::acos(std::clamp(with, -1.0, 1.0)) * 0.5);
+            const double front = std::max(a.back, b.back) + border.deep;
+            a.on = b.before = outward ? std::min(front * half_turn, 4.0 * front) : -std::min(std::min(a.back, b.back) * half_turn, 4.0 * front);
+        }
+        for (usize i = 0; i < count; ++i) {
+            const Side& s = sides[i];
+            const double long_ = length_of(line[(i + 1) % count] - line[i]) + s.before + s.on;
+            if (long_ < 0.05) continue;
+            DVec3 from = line[i] - s.e * s.before + s.d * s.back;
+            from.y = top + 0.01 - (!aslant ? 0.0 : i + 1 == count && count % 2 == 1 ? 0.006 : i % 2 == 1 ? 0.003 : 0.0);
+            if (!lay_run(border, from, s.e, s.d, long_)) return too_many();
+        }
         return plan;
     }
     if (roof != RoofKind::gable && roof != RoofKind::hip) return plan;
@@ -917,8 +1080,6 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
     const double rise = half * std::tan(slope);
     // How far past the outline (the walls' middle) it reaches along the ground: past their outer faces as asked, at
     // most half a module.
-    const double wall_face = std::max(0.0, static_cast<double>(set.thickness)) * 0.5;
-    const double asked = std::isfinite(overhang) ? std::clamp(overhang, 0.0, w * 0.5) : 0.0;
     const double past = asked > 0.0 ? asked + wall_face : 0.0;
     const double slab_thick = roof_thickness > 1e-4 ? roof_thickness : static_cast<double>(set.thickness);
     double run = half / std::cos(slope);
@@ -947,42 +1108,9 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
     // its back a centimetre into the slabs' top edge (no slit between), out past the walls' faces at least.
     const double laid = w * (static_cast<double>(down - 1) + static_cast<double>(sixteenths_up((run - w * static_cast<double>(down - 1)) / w)));
     const double eave = std::max(laid * std::cos(slope), half + wall_face) - 0.01;
-    double edge_deep = 0.0;
-    std::vector<const BuildingPiece*> edge_pieces;
-    {
-        const std::vector<const BuildingPiece*> all = world::pieces_of(set, BuildingRole::roof_edge);
-        for (const RoofEdgePiece& p : edges) {
-            if (p.variant >= all.size()) return plan.problem = "a roof edge the set has not", plan;
-            edge_pieces.push_back(all[p.variant]);
-            edge_deep = std::max(edge_deep, p.hi.z - p.lo.z);
-        }
-    }
-    // Along e from `from` (on the ridge's line, at its height) for `long_`, on the slope down d: whole pieces end to
-    // end and the last cut to end there (one under a sixteenth of a piece is none: the one before reaches on).
+    // Along e from `from` (on the ridge's line, at its height) for `long_`, on the slope down d.
     const auto lay_edge = [&](const DVec3& from, const DVec3& e, const DVec3& d, double long_) {
-        if (edges.empty()) return true;
-        const double own = edges[0].hi.x - edges[0].lo.x;
-        const double step = std::abs(own - w) <= w * 0.05 ? w : own;
-        const auto n = std::max<usize>(1, static_cast<usize>(std::ceil(long_ / step - 1.0 / 16.0)));
-        if (plan.places.size() + n > most) return false;
-        const DVec3 line{from.x + d.x * eave, r0.y - std::sin(slope) * laid, from.z + d.z * eave};
-        for (usize i = 0; i < n; ++i) {
-            const double at = step * static_cast<double>(i);
-            const double size = i + 1 == n ? long_ - at : step;
-            const BuildingPiece* const picked = pick_variant(edge_pieces, line + e * at, static_cast<u64>(BuildingRole::roof_edge));
-            const RoofEdgePiece& piece = edges[static_cast<usize>(std::find(edge_pieces.begin(), edge_pieces.end(), picked) - edge_pieces.begin())];
-            const double by = size / (piece.hi.x - piece.lo.x);
-            PiecePlace p;
-            p.role = BuildingRole::roof_edge;
-            p.variant = piece.variant;
-            p.stretch = std::abs(size - (piece.hi.x - piece.lo.x)) < 2e-3 ? 1.0f : static_cast<float>(by);
-            const double first = piece.lo.x * static_cast<double>(p.stretch);
-            p.at = piece.turned ? line + e * (at + size + first) + d * piece.hi.z : line + e * (at - first) - d * piece.lo.z;
-            p.at.y = line.y - piece.hi.y;
-            p.yaw = yaw_along(e.x, e.z) + (piece.turned ? 180.0f : 0.0f);
-            plan.places.push_back(p);
-        }
-        return true;
+        return lay_run(along_eaves, {from.x + d.x * eave, r0.y - std::sin(slope) * laid, from.z + d.z * eave}, e, d, long_);
     };
     if (roof == RoofKind::hip) {
         // The hip: four slopes at one pitch, so in plan each hip runs at 45 degrees from a corner to the ridge,
@@ -1055,7 +1183,7 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
             const DVec3 e{face.d.z, 0.0, -face.d.x};
             const bool long_side = &face < &faces[2];
             const double toward = long_side ? e.x * u.x + e.z * u.z : -(face.d.x * u.x + face.d.z * u.z);
-            const double on = eave + (long_side ? edge_deep : 0.0);
+            const double on = eave + (long_side ? along_eaves.deep : 0.0);
             if (!lay_edge((toward > 0.0 ? h0 : h1) - e * on, e, face.d, face.along + 2.0 * on)) return too_many();
         }
         if (has_role(set, BuildingRole::roof_ridge) && ridge > 1e-3) {
@@ -1074,6 +1202,9 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
     // The last column is cut up to sixteenths; what that is over is shared by both ends of a roof that reaches past them.
     const float last = sixteenths_up((roofed - w * static_cast<double>(along - 1)) / w);
     const double before = past > 0.0 ? (w * (static_cast<double>(along - 1) + static_cast<double>(last)) - length) * 0.5 : 0.0;
+    // (Not for houses built wall to wall: what hangs on an end would stand in the next one's roof.)
+    const bool raked = past > 0.0 && !up_ends.of.empty();
+    constexpr double k_apart = 0.004;
     for (const double side : {-1.0, 1.0}) {
         const DVec3 d = v * side; // down the slope, flat
         const DVec3 e{d.z, 0.0, -d.x};
@@ -1091,7 +1222,21 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
                 plan.places.push_back(p);
             }
         }
-        if (!lay_edge(start, e, d, w * (static_cast<double>(along - 1) + static_cast<double>(last)))) return too_many();
+        // (On past what runs up the ends, whose low ends butt against it.)
+        const double on = raked ? up_ends.deep + k_apart - 0.01 : 0.0;
+        if (!lay_edge(start - e * on, e, d, w * (static_cast<double>(along - 1) + static_cast<double>(last)) + 2.0 * on)) return too_many();
+    }
+    if (raked) {
+        // Up each end and down again: on the slabs' ends, a centimetre in, flush with their top, meeting at the ridge, where
+        // they cross (one a little further out than the other). Their rows are the slabs', the cut ones at the eaves.
+        const double reach = (eave + 0.01) / std::cos(slope);
+        for (const double side : {-1.0, 1.0}) {
+            const DVec3 d = u * side;
+            const DVec3 e{d.z, 0.0, -d.x};
+            const DVec3 peak = (side < 0.0 ? r0 : r1) + d * (before - 0.01);
+            const DVec3 low = peak - e * (reach * std::cos(slope)) - DVec3{0.0, reach * std::sin(slope), 0.0} + d * k_apart;
+            if (!lay_run(up_ends, low, e, d, reach, slope, true) || !lay_run(up_ends, peak, e, d, reach, -slope)) return too_many();
+        }
     }
     if (has_role(set, BuildingRole::roof_ridge)) {
         for (usize i = 0; i < along; ++i) {
@@ -2947,13 +3092,18 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                 no_stairs = "the set has stairs with a landing and other stairs beside them: they cannot share a stairwell";
             }
         }
-        // What runs along the eaves, when the set has it.
+        // What runs along the roof's edges, when the set has it.
         std::string no_edges;
-        std::vector<RoofEdgePiece> edges;
-        // (No file read for a roof without eaves, nor while playing.)
-        const bool eaves = roof == RoofKind::gable || roof == RoofKind::hip || (roof == RoofKind::automatic && rectangle(points));
+        std::vector<RoofEdgePiece> edges, slopes;
+        // (No file read for a house without a roof, nor for a flat one wall to wall, nor while playing.)
+        const double overhang = args.value("overhang", static_cast<double>(k_default_roof_overhang));
+        const bool eaves = roof == RoofKind::gable || roof == RoofKind::hip || (roof == RoofKind::automatic && rectangle(points)) ||
+                           (roof != RoofKind::none && overhang > 0.0);
         const bool reads = !fetch.later && (state.play == nullptr || !state.play->playing());
-        if (eaves && args.value("roof_edges", true)) edges = roof_edge_pieces(state, *set, reads, &no_edges);
+        if (eaves && args.value("roof_edges", true)) {
+            edges = roof_edge_pieces(state, *set, reads, &no_edges);
+            if (overhang > 0.0 && roof != RoofKind::hip) slopes = roof_edge_pieces(state, *set, reads, nullptr, RoofEdgeOn::slopes);
+        }
         if (fetch.later && !no_edges.empty()) {
             // (Read in the background: what was wrong with the first that could not be.)
             for (const BuildingPiece& p : set->pieces) {
@@ -2967,7 +3117,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
         const BuildingPlan plan = plan_building(*set, points, storeys, args.value("floors", true), roof,
                                                 args.value("pitch", k_default_roof_pitch), k_max_placed, gable_height,
                                                 args.value("windows", usize{2}), args.value("door", true), stairs, landings, roof_thickness,
-                                                args.value("overhang", static_cast<double>(k_default_roof_overhang)), edges);
+                                                overhang, edges, slopes);
         if (!plan.problem.empty()) return CommandResult::failure(plan.problem);
         if (plan.places.empty()) return CommandResult::failure("the outline makes nothing (too small, or all in one place)");
         CommandResult r = result(place_pieces(state, context, set->name, plan.places, fetch), plan.cut);
@@ -2976,8 +3126,8 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
             r.value["storeys"] = storeys;
             if (plan.no_stair_side) no_stairs = "no floor beside a stairwell to step onto the stairs from (one tile of floor)";
             if (!no_stairs.empty()) r.value["no_stairs"] = no_stairs;
-            const bool sloped = plan.roof == RoofKind::gable || plan.roof == RoofKind::hip;
-            if (sloped && !no_edges.empty()) r.value["no_roof_edges"] = no_edges;
+            if (plan.no_room_for_edges) no_edges = "with them it would be more than " + std::to_string(k_max_placed) + " pieces";
+            if (plan.roof != RoofKind::none && !no_edges.empty()) r.value["no_roof_edges"] = no_edges;
         }
         return r;
     };
@@ -2999,7 +3149,8 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "at the eaves and a gable's ends (metres, 0 to 2, default 0.4, and up to a sixteenth of the module more; at most half a module, and less at a steep roof's eaves, "
          "which hang about a fifth of a storey under the walls' top at most; 0 for houses built wall to wall, on sides in whole sixteenths of the module). "
          "`roof_edges` (default true): the set's roof_edge pieces (a trim, fascia or gutter file) run along a gable or hip roof's eaves, their tops level with the tiles, "
-         "the last on each side cut to fit; a file's outer side is the one its body lies on from its own origin, +z when made round it; pieces unlike in size are not mixed (those as the one nearest the module long are laid); when none can run along an eave (corners, caps, panels, a file that cannot be read) `no_roof_edges` says why. Windows and a door by rule (when the set has them): "
+         "up a gable's slanting ends (never one named a gutter, which comes first at the eaves) and round a flat roof, along the walls whatever the outline (these two not with `overhang` 0), "
+         "the last on each side cut to fit; a file's outer side is the one its body lies on from its own origin, +z when made round it; pieces unlike in size are not mixed (those as the one nearest the module long are laid); when none can run along an eave (corners, caps, panels, a file that cannot be read), or the building would have too many pieces with them, `no_roof_edges` says why. Windows and a door by rule (when the set has them): "
          "on each side, from its middle wall out, every `windows`th wall a window (default 2, 0 none; a side's end "
          "walls kept solid when it has three or more), and with `door` (default true) the middle wall of the longest "
          "side on the ground storey a door. With `stairs` (default true; with floors, two storeys or more and a set "

@@ -15220,11 +15220,14 @@ degree roof would else hang over the windows). Such a roof lies half a
 wall's thickness up its slope higher, so the walls' outer top edges stay in
 its slabs; one with no overhang ends over them. 0 for houses built wall to
 wall, on sides in whole sixteenths of the module: two roofs in one plane
-would show through each other. A flat roof ends at its walls.
+would show through each other. A flat roof ends at its walls; on a rectangle
+off the module its last row and column are cut up to sixteenths, what that is
+over shared by both sides.
 
 *Roof edges.* A set with a trim, fascia or gutter (role roof_edge: files
 named Roof_Edge, Gutter, Roof_Gutter, Fascia, Eaves) gets it along the eaves of every
-gable and hip roof build_building makes, by itself; `roof_edges` false (the
+gable and hip roof build_building makes, up a gable's slanting ends and round
+a flat roof, by itself; `roof_edges` false (the
 Building panel's "Roof edges", the tool's build_roof_edges) leaves one
 building bare. roof_edge_pieces picks those that can run along an eave (a
 strip a quarter of a module to four long, at most a quarter of a storey
@@ -15236,8 +15239,16 @@ They hang on the slabs' low ends, a centimetre in, tops level with them,
 end to end, the last on each side cut to fit. A file's outer side is the
 one its body lies on from its own origin (one made round its origin: +z).
 Round a hip roof the long sides' run past the corners by the edge's depth
-and the ends' butt between them, so no corner piece is needed. A gable's
-slanting ends and flat roofs get none. An edge swapped for another keeps its
+and the ends' butt between them, so no corner piece is needed. Up a gable's
+ends they lie on the slabs' ends, flush with their top, meeting at the ridge;
+the eaves' run on past them and close the corner. Round a flat roof they hang
+on the walls' faces, a centimetre over the tiles, whatever the outline: at a
+right angle one runs over the other's end, at any other both run to where
+their fronts meet, a few millimetres apart in height. A piece named a gutter
+runs level only: it comes first at the eaves and never goes up a gable.
+Houses wall to wall (`overhang` 0) get the eaves' alone: the rest would stand
+in the next house's roof. A building that would have too many pieces with its
+edges is built without them, and says so. An edge swapped for another keeps its
 length, its back and its top, turned round if that one's outer side is the
 other.
 

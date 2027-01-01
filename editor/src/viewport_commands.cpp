@@ -404,7 +404,7 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
          "B): clicks on the ground put points on the module grid of the building set `build_set` (Ctrl held: off it), "
          "Enter or a double click builds walls through them (build_walls), or with `build_mode` building a building "
          "round them (build_building: `build_storeys` storeys, 1 to 50, floors, and a roof at `build_pitch` degrees "
-         "unless `build_roof` is false, `build_roof_shape` auto, flat, gable or hip, `build_overhang` metres past the walls, with `build_roof_edges` the set's trim or gutter along its eaves; windows every `build_windows`th wall, "
+         "unless `build_roof` is false, `build_roof_shape` auto, flat, gable or hip, `build_overhang` metres past the walls, with `build_roof_edges` the set's trim or gutter along its edges; windows every `build_windows`th wall, "
          "0 to 16, 0 none; `build_door`; `build_stairs`); clicking the first point again builds the room or closes the walls; Shift: sides at "
          "eighths of a turn, whole modules long; Backspace takes the last point back, Esc all. Any part, all checked first. View state: not undoable. Returns the tool as it is now.",
          Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
