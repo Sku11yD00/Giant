@@ -4899,8 +4899,9 @@ before a blow, so a town at rest costs what it did.
   kit does (`Kit::other_cuts`, two to four, each pane cut anew), so walls
   of one kit side by side do not break alike (such a kit's placements go
   through all its ways in each run of ids, so no more than two placed one
-  after another are alike; a cut kit's pick is any of its ways, as games
-  saved with them have it). Left as they are: kits that are cut already
+  after another are alike; so do a cut kit's that says so, `Kit::in_turn`,
+  as kits cut from files do since it came; an older one's pick is any of its
+  ways, as games saved with it have it). Left as they are: kits that are cut already
   (a whole look, other cuts), what moves (dynamic, swinging, moved by a
   cutscene), what is hidden, a prefab's part, glass under 10 cm or over
   60 m, a slab over 20 m each way (a sheet of ice). In the editor it is one
@@ -14865,10 +14866,22 @@ scene drops all, and one refused after all gets its points back with why. In pla
 what waits goes on waiting until it stops.
 
 With the Build tool in hand its set is read `ahead`: every file that may be laid, then the first 64
-cut, each role's first file before any second. What is read ahead comes after all that somebody waits
+cut, each role's first file, in every way it is to break, before any second. What is read ahead comes after all that somebody waits
 for, goes into the library every two seconds at most (each time the scene's draw lists are made anew),
 and what has not started is let go when the tool is put away or another set taken. A file exported again
 after it was loaded is loaded again before it is cut from.
+
+**A set's pieces break in several ways.** A breakable set's files are cut as other files are, in up to four
+ways (`building_piece_cut`'s `way`, `Kit::other_cuts`), which placements take in turn (`Kit::in_turn`), so
+a row of one wall does not break alike. Each way is a dozen meshes to keep in memory (1.2 MB for a plain box,
+4.5 MB for a wall of 5,000 triangles, 25 MB for one of 51,000; not video memory, their triangles stream), so
+the ways past each file's first share 256 MB a scene (`WaysPlan`, building_commands.cpp): until half of it is
+taken a file gets all four, then two, then its one. Kits of one file (another role's, those cut to a length)
+share its ways. In the background every way is cut on the threads (`cut_later`), and the Build tool's set is read
+ahead in them too: each role's first file, then the rest once each is cut in one way, to half of those 256 MB and
+all in all no more than them while the editor runs (what was made ahead stays in memory, built with or not). A
+command without `background` cuts them all where it is run. A kit that is in the scene already is placed again as it
+is: one cut in one way before this goes on breaking so.
 
 **Building sets** (`world/building_set.h`, `editor/src/building_commands.cpp`).
 A set names a modular kit's pieces by role (wall, window, door, corner,
