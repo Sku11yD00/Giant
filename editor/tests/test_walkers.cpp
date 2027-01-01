@@ -425,6 +425,65 @@ GIANT_TEST("walkers stress: rows of people standing 0.8 to 1.2 m apart across a 
     std::printf("    %zu lanes: the slowest through in %.0f s; who stood ends at most %.2f m from its place\n", runs, longest, furthest);
 }
 
+GIANT_TEST("walkers: sent down off a roof no way leads from, one or a crowd says so at its edge in seconds; on the roof itself they arrive, and a lift is waited on") {
+    std::mt19937 rng(4);
+    const auto any = [&](double lo, double hi) { return lo + (hi - lo) * static_cast<double>(rng() % 10001) / 10000.0; };
+    double slowest = 0.0;
+    int told = 0, all = 0;
+    for (const int many : {1, 4, 12}) {
+        for (const double off : {0.0, 2.0, 15.0}) { // metres past its edge
+            Fixture f;
+            f.create({{"shape", "plane"}, {"position", {32.0, 0.0, 32.0}}, {"scale", {60.0, 1.0, 60.0}}});
+            const double x = 32.0 + any(-0.5, 0.5), z = 32.0 + any(-0.5, 0.5);
+            f.create({{"shape", "cube"}, {"position", {x, 3.9, z}}, {"scale", {8.0, 0.2, 8.0}}, {"rotation", {{"yaw", any(0.0, 90.0)}}}});
+            std::vector<world::EntityId> who;
+            for (int k = 0; k < many; ++k) who.push_back(f.create({{"shape", "cube"}, {"position", {x - 1.5 + 0.9 * (k % 4), 4.92, z - 1.0 + 0.9 * (k / 4)}}, {"scale", {0.5, 1.8, 0.5}}, {"body", "none"}}));
+            GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+            const auto walk = [&](double most) {
+                double t = 0.0;
+                for (bool walking = true; walking && t < most; t += 0.1) {
+                    f.nav.update(f.state.scene);
+                    GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+                    walking = std::any_of(who.begin(), who.end(), [&](world::EntityId id) {
+                        const WalkerState::Phase now = f.walkers.walkers().at(id).phase;
+                        return now != WalkerState::Phase::arrived && now != WalkerState::Phase::failed;
+                    });
+                }
+                return t;
+            };
+            for (const world::EntityId id : who) GIANT_CHECK(f.run("walk_to", {{"id", id}, {"to", {x + 5.0 + off, 0.0, z}}}).ok);
+            slowest = std::max(slowest, walk(100.0));
+            for (const world::EntityId id : who) {
+                const WalkerState::Walker& w = f.walkers.walkers().at(id);
+                ++all;
+                told += w.phase == WalkerState::Phase::failed && std::fabs(w.short_of + 4.0) < 0.1 && w.reason.rfind("no way down", 0) == 0 && w.feet.y > 3.9 ? 1 : 0;
+            }
+            // On it they walk as anywhere.
+            for (const world::EntityId id : who) GIANT_CHECK(f.run("walk_to", {{"id", id}, {"to", {x - 1.0, 4.0, z}}}).ok);
+            walk(100.0);
+            for (const world::EntityId id : who) GIANT_CHECK(f.walkers.walkers().at(id).phase == WalkerState::Phase::arrived && f.walkers.walkers().at(id).feet.y > 3.9);
+        }
+    }
+    std::printf("    %d of %d say there is no way down, the slowest crowd after %.0f s\n", told, all, slowest);
+    GIANT_CHECK(told == all && slowest < 40.0);
+
+    // On a lift that comes down a little later: it gets there.
+    Fixture f;
+    f.create({{"shape", "plane"}, {"position", {32.0, 0.0, 32.0}}, {"scale", {60.0, 1.0, 60.0}}});
+    const world::EntityId lift = f.create({{"shape", "cube"}, {"position", {32.0, 3.9, 32.0}}, {"scale", {3.0, 0.2, 3.0}}, {"body", "none"}});
+    const world::EntityId p = f.create({{"shape", "cube"}, {"position", {32.0, 4.92, 32.0}}, {"scale", {0.5, 1.8, 0.5}}, {"body", "none"}});
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    world::Transform at = f.state.scene.find(lift)->transform;
+    for (int k = 0; k < 400; ++k) {
+        if (k == 5) GIANT_CHECK(f.run("walk_to", {{"id", p}, {"to", {42.0, 0.0, 32.0}}}).ok);
+        if (k > 60) at.position.y = std::max(at.position.y - 0.1, -0.05);
+        f.physics.drive_posed(f.state.scene, {{lift, at}}, 0.1);
+        f.nav.update(f.state.scene);
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+    }
+    GIANT_CHECK(f.walkers.walkers().at(p).phase == WalkerState::Phase::arrived && f.walkers.walkers().at(p).feet.y < 0.2);
+}
+
 // GIANT_DOOR_SEED: other starts.
 GIANT_TEST("walkers stress: two streams meet in a doorway just as wide as two of them: all come through, none is left in another or slipping") {
     const std::string seed_text = giant::environment_path("GIANT_DOOR_SEED").string();

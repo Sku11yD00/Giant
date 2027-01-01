@@ -74,6 +74,7 @@ public:
         DVec3 target{};
         Phase phase = Phase::searching;
         std::string reason; // why it failed
+        bool cut_off = false;  // it stands on what the map has no way from (a roof without stairs): its way begins on the ground below
         bool given = false;    // its way was given (a trip's), not found on the map: that it leads there is not known
         bool asked = false;    // ... and at its end, a storey off, it looks on the map for the rest of it
         double short_of = 0.0; // failed, as near as it gets but on another storey: metres up (over 0) or down to where it was sent
@@ -406,6 +407,7 @@ private:
     // As near as it gets: there, or on another storey than where it was sent.
     bool floor_at_target(const Walker& w) const;
     void come_to_rest(Walker& w);
+    bool stands_apart(const Walker& w, const std::vector<DVec3>& path, const DVec3& to) const;
     world::EntityId held_by(world::EntityId id, const Walker& w) const; // who comes the other way, right up against it (0: nobody)
     bool room_beyond(world::EntityId id, const Walker& w, bool met = false) const;
     bool stood_on(world::EntityId id, const Walker& w, const DVec3& at, bool* lets = nullptr) const; // (lets: by one who lets others by)
