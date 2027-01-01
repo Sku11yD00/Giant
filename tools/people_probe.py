@@ -6,6 +6,8 @@
 A crowd of the gates' person (skin, clothes, eyes; the file is written here) on open ground, standing still:
 filling the screen, a face close up, one person far away, and all of them behind the eye. At each: the GPU's
 passes (the median of five readings) and a picture, screenshots/people_<place>.png next to the editor.
+PEOPLE_PARTS=1: at the first two also shading's time with one thing at a time turned off, each between two
+readings with everything on.
 """
 import os
 import sys
@@ -16,6 +18,9 @@ from gate_person import write_person
 from glass_probe import GROUND, cube, fresh
 from n2_gate import set_resolution, settle
 
+PARTS = ("character_occlusion", "gi_characters", "gi", "reflections", "screen_space_reflections", "ambient_occlusion",
+         "contact_shadows", "shadows", "subsurface_scattering", "skin_relief", "grime", "local_lights", "multisampling",
+         "physical_sky", "clouds", "wet_surfaces", "air_light")
 ROWS, ACROSS = int(os.environ.get("PEOPLE_ROWS", "6")), int(os.environ.get("PEOPLE_ACROSS", "12"))
 
 
@@ -74,6 +79,19 @@ def main() -> int:
                 print(f"people_probe: {name}: settled {settled}; " + ", ".join(f"{n} {v:.3f}" for n, v in parts.items()) +
                       f"; total {total:.2f}; people pass {frame.get('people_pass')}, {frame.get('people_pixels')} pixels", flush=True)
                 tool("capture_screenshot", {"max_width": 3840, "file_name": f"people_{name}"})
+                if os.environ.get("PEOPLE_PARTS") and name in ("crowd", "face"):
+                    def shading():
+                        editor.hover(20)
+                        return mid([editor.gpu_passes(30).get("shading", 0.0) for _ in range(3)])
+                    before = shading()
+                    for part in PARTS:
+                        tool("set_render_settings", {part: False})
+                        without = shading()
+                        tool("set_render_settings", {part: True})
+                        after = shading()
+                        print(f"people_probe: {name}: without {part}: shading {without:.3f}, {without - (before + after) / 2:+.3f} "
+                              f"(with it {before:.3f}, {after:.3f})", flush=True)
+                        before = after
             for line in tool("get_log", {"min_level": "warning", "count": 500}).get("lines", [])[-20:]:
                 print(f"people_probe: log {line}")
         print("people_probe: done", flush=True)
