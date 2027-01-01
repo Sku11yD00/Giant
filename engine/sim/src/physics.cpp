@@ -2544,6 +2544,11 @@ struct PhysicsWorld::Impl {
     // with that way in it: no step is climbed on a deck faster than one walks.
     // One in the air goes on so with what they hopped off, and who stands on somebody goes with them.
     static bool aboard(const Character& c, JPH::BodyID deck) { return !deck.IsInvalid() && c.body->GetGroundBodyID() == deck; }
+    // (Padded to what its vectors are aligned to: meant, C4324.)
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324)
+#endif
     struct Deck final : JPH::CharacterContactListener {
         const Impl* impl = nullptr;
         JPH::BodyID id;
@@ -2561,6 +2566,9 @@ struct PhysicsWorld::Impl {
             w -= angular;
         }
     };
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
     Deck deck;
     struct Ride {
         Character* who = nullptr;
