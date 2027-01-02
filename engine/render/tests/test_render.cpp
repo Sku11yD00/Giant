@@ -13261,6 +13261,43 @@ GIANT_TEST("render: d3d12 snow ends in an even line at a turned roof 42 m off, n
     GIANT_CHECK(ends.size() > k_w * 9 / 10);
     GIANT_CHECK(std::abs(lean) < 0.05 && std::abs(sd / n) < 1.0);
     GIANT_CHECK(spread < 0.15); // (a model of both: 0.07 to 0.10 so, 0.21 to 0.25 with the teeth)
+
+    // 52 m off, half way through the band where the half metre square hands over to the metre one: one line still, not
+    // each square's own beside the other's with half bare ground between. Counted: the part bare pixels a column.
+    frame.view.position = origin + DVec3{0.0, 45.0, 52.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, static_cast<float>(-std::atan(45.0 / 52.0)));
+    for (int i = 0; i < 20; ++i) {
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd != nullptr) {
+            renderer->render(*cmd, target, frame);
+            device->end_frame();
+        }
+    }
+    device->wait_idle();
+    const std::vector<u8> further = device->read_texture(target);
+    GIANT_CHECK(further.size() == p.size());
+    if (further.size() != p.size()) return;
+    const auto far_at = [&](u32 x, u32 y) { return static_cast<double>(further[(usize{y} * k_w + x) * 4 + 1]); };
+    constexpr u32 k_bare_rows = 8; // (the bare strip is some 14 rows deep before the roof hides it)
+    u32 lines = 0, between = 0;
+    for (u32 x = 0; x < k_w; ++x) {
+        const double white = far_at(x, k_h - 1);
+        u32 y = k_h - 1;
+        while (y > k_bare_rows && far_at(x, y) > white * 0.95) --y;
+        if (y <= k_bare_rows) continue;
+        const double bare = far_at(x, y - k_bare_rows);
+        if (bare > white * 5.0 / 6.0) continue;
+        ++lines;
+        for (u32 up = 0; up < k_bare_rows; ++up) {
+            const double share = (far_at(x, y - up) - bare) / (white - bare);
+            between += share > 0.15 && share < 0.85 ? 1u : 0u;
+        }
+    }
+    const double wide = static_cast<double>(between) / std::max(lines, 1u);
+    std::printf("    and 52 m off, where two squares meet: in %u of %u columns, %.2f part bare pixels a column\n", lines, k_w, wide);
+    GIANT_CHECK(lines > k_w * 9 / 10);
+    GIANT_CHECK(wide < 1.8); // (a model of both: 0.8 to 1.0 so, 2.4 to 2.7 with two lines)
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }
