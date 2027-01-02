@@ -22,6 +22,7 @@
 #include "giant/world/weather_zone.h"
 
 #include <algorithm>
+#include <array>
 #include <map>
 #include <optional>
 #include <span>
@@ -358,18 +359,24 @@ std::optional<Surface> surface_from_string(std::string_view name);
 // `cavity` (0 to 1) of it. `areas` (at most 3): masks of parts of it, one
 // in each of an image's four channels, and how much smoother (over 1) or
 // rougher each part is: its smoothness (1 - roughness) times `gloss` (0 to 2).
+// `wet_spots` (at most 4): boxes of its uvs (least u and v, most u and v; 0
+// to 1) where clear water lies on it (the pink inner corners of the eyes),
+// by `wet` (0 to 1): at 1 as smooth as the skin's `gloss` lets it be.
 struct SkinShineArea {
     std::string mask;
     float gloss[4] = {1.0f, 1.0f, 1.0f, 1.0f};
     bool operator==(const SkinShineArea&) const = default;
 };
 inline constexpr usize k_max_skin_shine_areas = 3;
+inline constexpr usize k_max_skin_wet_spots = 4;
 struct SkinShine {
     std::string mask;
     std::string cavity_map;
     float cavity = 0.5f;
     std::vector<SkinShineArea> areas;
-    bool empty() const { return mask.empty() && cavity_map.empty() && areas.empty(); }
+    float wet = 1.0f;
+    std::vector<std::array<float, 4>> wet_spots;
+    bool empty() const { return mask.empty() && cavity_map.empty() && areas.empty() && wet_spots.empty(); }
     bool operator==(const SkinShine&) const = default;
 };
 struct SkinLook {

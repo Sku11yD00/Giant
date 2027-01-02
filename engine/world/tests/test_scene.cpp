@@ -1766,6 +1766,8 @@ GIANT_TEST("world: skin saves and loads, only when set, and is checked") {
     skin.shine.cavity_map = "maps/cavity.png";
     skin.shine.cavity = 0.25f;
     skin.shine.areas = {{"maps/nose.png", {1.5f, 0.75f, 1.0f, 0.0f}}, {"maps/neck.png", {2.0f, 1.0f, 1.0f, 1.0f}}};
+    skin.shine.wet = 0.5f;
+    skin.shine.wet_spots = {{0.0f, 0.25f, 0.125f, 1.0f}, {0.875f, 0.25f, 1.0f, 1.0f}};
     face.material.skin = skin;
     scene.add(face);
     scene.add(named("Rock"));
@@ -1803,7 +1805,9 @@ GIANT_TEST("world: skin saves and loads, only when set, and is checked") {
                                  R"({"transmission": 2})", R"({"detail_tiling": 0.5})", R"({"detail_strength": 1.5})", R"({"gloss": -0.1})", R"({"glow": 1})",
                                  R"({"displacement_depth": 0.5})", R"({"displacement_depth": -0.001})", R"({"relief_levels": 7})",
                                  R"({"relief_levels": 2.5})", R"({"displacement": 3})",
-                                 R"({"shine": {"cavity": 2}})", R"({"shine": {"other": 1}})", R"({"shine": {"areas": 3}})",
+                                 R"({"shine": {"cavity": 2}})", R"({"shine": {"wet": 2}})", R"({"shine": {"wet_spots": 1}})",
+                                 R"({"shine": {"wet_spots": [[0, 0, 1]]}})", R"({"shine": {"wet_spots": [[0, 0, 1, 1.5]]}})",
+                                 R"({"shine": {"wet_spots": [[0,0,1,1],[0,0,1,1],[0,0,1,1],[0,0,1,1],[0,0,1,1]]}})", R"({"shine": {"other": 1}})", R"({"shine": {"areas": 3}})",
                                  R"({"shine": {"areas": [{"gloss": [1, 1, 1, 1]}]}})", R"({"shine": {"areas": [{"mask": "a", "gloss": [1, 1, 1]}]}})",
                                  R"({"shine": {"areas": [{"mask": "a", "gloss": [1, 1, 1, 3]}]}})",
                                  R"({"shine": {"areas": [{"mask": "a", "gloss": [1, 1, 1, 1]}, {"mask": "a", "gloss": [1, 1, 1, 1]}, {"mask": "a", "gloss": [1, 1, 1, 1]}, {"mask": "a", "gloss": [1, 1, 1, 1]}]}})"}) {

@@ -3426,6 +3426,34 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     multiplied in. It is one number, eased: no image history, so nothing
     smears. The light it measures is before exposure, so it never measures
     itself.
+  - **Local exposure** (`local_exposure`, default off until judged on
+    the owner's PC; `local_exposure_highlights` 0.25,
+    `local_exposure_shadows` 0.1). As the eye does, a bright place in the
+    view (a window or doorway seen from inside) is brought down and a dark
+    one up, each by its own mean brightness, while the detail inside each
+    stays. post.slang builds a bilateral grid (Chen, Paris and Durand 2007;
+    Unreal's local exposure works the same way) from this frame's exposed
+    light: cells of 32 x 32 pixels, 16 bins a stop apart from -12 to +4
+    stops, each bin the mean stops of the cell's lit pixels in it and their
+    share, each pixel shared between its two nearest bins so one crossing
+    between them changes nothing at once (one group a cell, shared-memory
+    sums: `cs_local_grid`), spread by a 5 x 5 tent over cells and 3 over
+    bins (`cs_local_blur`), with the cells' mean over all bins beside it.
+    The image's pass reads it trilinearly at the pixel's place and its own
+    brightness (before depth of field and bloom mix in, as the grid was
+    made), so a window and the dark wall beside it keep their own means
+    and no halo forms at the edge between them; where few pixels round it
+    are as bright (a lamp, a thin window) the cells' overall mean is eased
+    in instead. That mean's stops over where global exposure put the view's
+    mean (middle grey by day; under it where exposure holds a night or a
+    wood dark, so those stay dark) times `highlights` are taken back
+    (under it, times `shadows` given), at most 3 stops down and 2 up.
+    Known: the cells are 32 of the frame's pixels, so with supersampling
+    they cover fewer screen pixels. Rebuilt each frame from
+    this frame's light: nothing from earlier frames, so nothing smears or
+    trails. The background (alpha 0) and debug views are left as they are.
+    Two small dispatches (a 4K grid is 1920 x 68 texels) and 8 loads a
+    pixel in the image's pass.
   - **Bloom** (`bloom`, default on). The light halves six times (Jimenez's
     13-tap filter; on the first, each texel held to 64 times white once
     exposed, so a lone blazing pixel cannot flicker it, and only lit pixels
@@ -3551,7 +3579,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   (about 2.7 MB of extra targets at 1440p). The light stays in the
   engine's relative units (the sun about 3); auto exposure makes the
   absolute scale not matter, and real units (lux, EV100 cameras) are not
-  done. Not yet: lens flare, local exposure.
+  done. Not yet: lens flare.
 - **Rain, snow and wet ground (N3 part 8).** `world::falling` splits the
   weather's precipitation into rain and snow by temperature;
   `world::weather_ground` steps the ground's wetness and snow cover
@@ -4704,7 +4732,16 @@ along walls, walking up steps, sticking to the floor going down them and
 sliding off slopes over its limit. Jolt keeps the speed it was asked for,
 not the one it got, so the character keeps both: how it really moved (a
 wall stops it) and its own speed up or down (so a step up is never taken
-for a leap). Walking up a slope it can stand on that also leans sideways (a giant's
+for a leap). Who stands on something that moves (a deck, a lift, a raft) takes
+its step as if that stood still and all else went past (`Impl::Deck`, which
+tells Jolt every body's speed as seen from the deck), and is carried along with
+it once all have stepped, stopped by what does not go with it (a quay's wall). A
+hop aboard keeps the deck's way until it lands, who stands on somebody goes with
+them, and light loose things (lighter than who stands on them) count only by the
+way they are carried themselves. So
+steps, rails and others aboard are met as on still ground at any speed (before,
+no step was climbed on a deck faster than a walk, and crowds aboard threw each
+other over the rail). Walking up a slope it can stand on that also leans sideways (a giant's
 instep), it is asked a little further into the slope across (by the
 contact's normal; not on a jump's step, not down a slope): Jolt takes
 the part into the slope off, and what is left is the way it was asked
@@ -4916,7 +4953,9 @@ don't wedge it) with a small tipping spin (so a wall falls rather than
 balancing). A building's own falling pieces never break the rest of it, so
 it does not shake itself apart. `impact` is the other way in: a blow at a
 point over a radius, for kinematic movers (a giant's feet) that make no
-contacts with fixed bodies.
+contacts with fixed bodies. What it reaches is measured to each piece's own
+hulls, or to its box as it is turned (`piece_apart`), not to its bounds:
+those of a slanted piece of a cut wall hold half of each neighbour.
 
 As with all simulating, it is view state: loose pieces are drawn from
 `piece_poses`, the scene is untouched, stopping (`reset_poses`) mends every
@@ -6490,6 +6529,16 @@ much of its highlights and reflections the skin keeps in the second channel,
 where other materials have metal (`render::SkinLook::shine` says so to the
 shader; skin is no metal). So it takes no texture, no memory and no sample
 more. Where it is wet the film fills the pores and the mask gives way.
+The pink inner corners of the eyes are wet always: Character Creator's tear
+line shell lies over them too, and it is no part here. `cc_eye_corners`
+finds them by it on import: the pieces of the head's uvs that lie whole by
+a shell (a fifth of its size; in the two exports measured the corners reach
+a tenth, the sockets two fifths). They are kept as boxes of the uvs
+(`SkinShine::wet_spots`), and the cook takes the roughness there down by
+the shell's strength, to what the skin's gloss leaves, with its bumps
+levelled for the roughening a finer normal map brings
+(`level_under_water`; the normal map drawn keeps them): they glint as the
+shell does, for nothing.
 
 Skin at giant sizes. A giant's skin is a person's drawn hundreds of times
 larger: her pores grow with her, and a camera near her shin sees the
@@ -17572,7 +17621,12 @@ near as it gets. One at the end of a way it was given, a storey off, looks on
 the map once for the rest of it: a trip's road may not know the stairs. A person's trip fails likewise (`PeopleTravel::give_up`). One on a
 deck or roof without a way down does not step off: the map has no floor there,
 so its way begins on the ground below (`Walker::cut_off`), and held up once at
-the edge (three times among others) it fails with "no way down there". On
+the edge (three times among others) it fails with "no way down there". A crowd
+pressing on there would push each other over: half a second at the edge is
+enough, whoever comes up behind one who has said so says so too, 3 s among
+them without getting on as well, and none slips through them. A way looked for
+from another height (`sought_elsewhere`: in the air over that roof, or on a
+higher one it was shoved off) says nothing of it and is looked for again. On
 what moves, as a lift, it waits as before, and what begins to move under it
 later (a lift nothing drove until then) sends it on its way again,
 also after a saved game is loaded, but not one told to stay (`stay`).

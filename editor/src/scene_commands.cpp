@@ -1513,6 +1513,9 @@ Json render_settings_json(const EditorState& state) {
             {"exposure_speed_down", state.render_settings.exposure_speed_down},
             {"bloom", state.render_settings.bloom},
             {"bloom_strength", state.render_settings.bloom_strength},
+            {"local_exposure", state.render_settings.local_exposure},
+            {"local_exposure_highlights", state.render_settings.local_exposure_highlights},
+            {"local_exposure_shadows", state.render_settings.local_exposure_shadows},
             {"grime", state.render_settings.grime},
             {"night_vision", state.render_settings.night_vision},
             {"tone_mapper", render::k_tone_mapper_names[static_cast<u32>(state.render_settings.tone_mapper) % render::k_tone_mapper_count]},
@@ -1657,7 +1660,8 @@ Json render_settings_json(const EditorState& state) {
                 {"bright_stops", std::isfinite(s.bright_stops) ? Json(s.bright_stops) : Json(nullptr)},
                 {"outside_stops", std::isfinite(s.outside_stops) ? Json(s.outside_stops) : Json(nullptr)},
                 {"bins", s.exposure_bins},
-                {"bloom", s.bloom}}},
+                {"bloom", s.bloom},
+                {"local", s.local_exposure}}},
               {"hdr",
                {{"on", s.hdr},
                 {"peak_nits", s.hdr_peak_nits},
@@ -4990,6 +4994,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"exposure_bright", {{"type", "boolean"}, {"description", "By day the view's bright part, where it is daylight (about as bright as open ground), is kept from burning though most of the view is shade: sunlit ground under a wood's crowns stays ground coloured. A room's walls by a window and a lamp's light, far under the open, change nothing. Default on."}}},
                 {"exposure_speed_up", number(0, 100, "Stops a second brightening. Default 3.")},
                 {"exposure_speed_down", number(0, 100, "Stops a second darkening. Default 1.5.")},
+                {"local_exposure", {{"type", "boolean"}, {"description", "Bright places in the view (a window or door seen from inside) brought down and dark ones up, each by its own mean brightness, the detail inside each kept; made each frame, no history. Default off."}}},
+                {"local_exposure_highlights", number(0, 1, "Of each stop a place is over middle grey, how much local exposure takes back. Default 0.25.")},
+                {"local_exposure_shadows", number(0, 1, "Of each stop a place is under middle grey, how much local exposure gives. Default 0.1.")},
                 {"bloom", {{"type", "boolean"}}},
                 {"bloom_strength", number(0, 1, "Share of each pixel's light spread round. Default 0.04.")},
                 {"grime", {{"type", "boolean"}, {"description", "Materials' grime (copies' brightness, blotches, dirt from the ground, the ground's creep, rain streaks, algae) as each asks. Default true; false to compare or measure."}}},
@@ -5183,6 +5190,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.exposure_bright = args.value("exposure_bright", r.exposure_bright);
              r.exposure_speed_up = args.value("exposure_speed_up", r.exposure_speed_up);
              r.exposure_speed_down = args.value("exposure_speed_down", r.exposure_speed_down);
+             r.local_exposure = args.value("local_exposure", r.local_exposure);
+             r.local_exposure_highlights = args.value("local_exposure_highlights", r.local_exposure_highlights);
+             r.local_exposure_shadows = args.value("local_exposure_shadows", r.local_exposure_shadows);
              r.bloom = args.value("bloom", r.bloom);
              r.bloom_strength = args.value("bloom_strength", r.bloom_strength);
              r.grime = args.value("grime", r.grime);
