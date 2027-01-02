@@ -58,14 +58,14 @@ def broken_wall(editor, tool, feet):
     tool("set_render_settings", {"auto_exposure": False, "gi_bricks_per_frame": 32})
 
     def both(moment):
-        for quick in (True, False):
+        for quick, name in ((True, "quick"), (False, "whole"), (True, "again")):  # (again: what only time changed)
             tool("set_render_settings", {SETTING: quick})
-            tool("capture_screenshot", {"max_width": 3840, "file_name": f"reflect_broken_{moment}_{'quick' if quick else 'whole'}"})
+            tool("capture_screenshot", {"max_width": 3840, "file_name": f"reflect_broken_{moment}_{name}"})
     both("0_before")
     tool("simulate", {"on": True})
     hit = tool("impact", {"point": [100.0, feet + 1.2, -2.3], "radius": 1.4, "impulse": 6.0e4})
     print(f"reflection_probe: broken: {str(hit)[:200]}", flush=True)
-    for moment, frames in (("1_at_once", 3), ("2_soon", 8), ("3_later", 12), ("4_falling", 40), ("5_lying", 300)):
+    for moment, frames in (("1_at_once", 3), ("1b_next", 1), ("1c_next", 1), ("1d_next", 1), ("2_soon", 5), ("3_later", 12), ("4_falling", 40), ("5_lying", 300)):
         editor.hover(frames)
         tool("pause_game", {"on": True})
         editor.hover(1)
