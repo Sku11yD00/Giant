@@ -218,8 +218,8 @@ follow without touching the renderer.
   its GPU, once: it keeps the result, and compiles again after a driver
   update or for a shader that changed. One after another the renderer's
   pipelines took 135 s that way on the owner's RTX 5090 (2026-12-25; 1 s on
-  the next start), nearly all of it the ten resolve shaders at 10 to 20 s
-  each, on one of 32 threads. So `Renderer::init` puts them on a
+  the next start), nearly all of it the ten resolve shaders (now fourteen, with
+  people's own) at 10 to 20 s each, on one of 32 threads. So `Renderer::init` puts them on a
   `PipelineList` and has them made together:
   `Device::create_pipelines` compiles on threads of its own
   (`src/pipeline_batch.h`: all of the processor's but one, 8 at the most: 31 s; more do
@@ -270,9 +270,11 @@ an offline cooker can use it without a device.
   the GPU (indirect arguments). Chosen clusters are tested against the view
   and the depth too, and appended to the visible list. The queues hold four
   items an instance at least (2^19 to 2^23 items, 8 bytes each) and the
-  visible list 2^20 clusters; when the counters read back say either
-  overflowed (geometry not drawn that frame) it is made twice as large for
-  the next (up to 2^23 and 2^22).
+  visible list starts at 2^21 clusters (to 2^22). Each grows once three
+  quarters of it are used, and at once to what was asked
+  (`culling_list_room`). The count comes back some frames late: a bare
+  view turned to more than a list holds misses what is over for those
+  frames, and past the most always (`RenderStats::overflow`).
 - **Two-pass occlusion.** Pass 0 tests against a depth pyramid (HZB, the
   farthest depth per texel, `shaders/hzb.slang`) built from the last frame,
   reprojected with the camera's movement. What it hides is kept aside and
@@ -567,6 +569,21 @@ an offline cooker can use it without a device.
   what `shade_bare` gives it. Compiled from Slang's HLSL by dxc with `-Zi`,
   the listing's `inlinedAt` chains tell how much each function takes and
   in how many copies.
+- **People are shaded by a shader of their own.** Skin, eyes and hair cards
+  take 70 KB of shading, and cost every other pixel 0.5 to 0.65 ms at 4K (the
+  owner's PC, 2026-12-31: nobody in view). So `ps_main` and its kin hold none
+  of it (`g_no_people` takes their bits out of a material's flags, and the
+  compiler the code behind them). The screen is shared out in squares, at
+  most 32 each way (`ScreenCells`): where one of them may be, by the bounds of what is
+  in the view, `ps_people` shades everything, for the rest `ps_main` does
+  (`RenderStats::people_pass`, `people_pixels`). Each pixel is shaded once,
+  so a face filling the screen costs what it did with one shader. (Two draws
+  over the same pixels, each leaving the other's, cost it 2.4 to 3.1 ms
+  more, 2027-01-01.) The bounds count wind, skin's relief and growing: a
+  person's pixel outside the squares would be shaded as a plain thing.
+  Nobody in the view, and skin's light spreading does not run either. Glass
+  holds none of it either; the edge pass and a mirrored view keep all of it
+  in one shader.
 - **How open to the sky (rain and snow under roofs).** Looked for beside
   the sun's shadows (`cs_sun_open`, where rain, snow or blown sand lies and the cover
   map is on, shadows or none), so shading holds only its reading: the
@@ -1621,8 +1638,13 @@ and some 225,000 to 235,000. The same kind and seed give the same tree on every 
   bald. `build_piece_clusters(mesh, piece_triangles)` instead merges
   the leaves two by two, nearest together, each pair into one leaf at
   their middle with the area of both, so a crown keeps its cover in
-  half the triangles a level. The wood goes through `build_clusters`
-  as any mesh does.
+  half the triangles a level. A level's groups are four whole nearby
+  clusters of it, and what a group merges into is packed into about
+  as few clusters as hold it (`pack`), equal corners joined first: a far crown's
+  clusters hold some 40 to 80 triangles. (Leaves grouped anew at every
+  level left each cluster with leaves of many groups, cut up by them: a
+  wood from above was three million clusters of twelve triangles.) The
+  wood goes through `build_clusters` as any mesh does.
 - **Names.** The editor's `MeshLibrary` loads a tree by name, as it
   does a file: `@tree/<broadleaf|conifer>/<seed>/<wood|leaves>`
   (`MeshLibrary::k_tree_prefix`). The wood comes with a bark look, the
@@ -9431,6 +9453,10 @@ stands over all of its tile's ground stops at the table. Glass
 reads none of it, and the cover map is made in dry weather only for
 streaks or where there is ground, also in a scene with no weather and so
 no sky (`Renderer::draw_cover_alone`; `grime_on`'s bit 1 in resolve.slang).
+`Material::grime_abandoned` lets them in, and lays dust on what faces up
+under a roof (one at least `k_cover_low` over it), with earth near the ground
+within two metres of the open: the map holds tops alone, so a wall between is
+not known.
 
 Breakers (`RenderSettings::water_breakers`, on by default; `breaking` in
 water.slang). Where the bed shelves the surf's waves (one every
@@ -13685,7 +13711,12 @@ none after 40 s, and wet the fixed ground they stand on: a walker's
 trail of prints that thins out, a patch that spreads under what stands.
 The marks (128 kept, dry in a minute) are wet decals that are a patch
 (`Decal::patch`: a splat's outline on what faces up, not all of the
-box; `Decal::foot`: a sole's, left or right). The player's lie where
+box; `Decal::foot`: a sole's, left or right, through the picture of a
+real print, `render/wet_soles.h`: a shoe's, a boot's or a bare foot's,
+`WaterDrips::sole`. Its texels say how late each dries, so a print dries
+from its rims and thin places in, one drier from the start (a later
+step's) is broken already, and no two are alike, `decals.slang`'s
+`sole_wet`). The player's lie where
 their feet come down (`FootprintTrail::on_player_step`, as the pressed
 ones do), everyone else's, and the player's past the footprints' reach
 or with footprints off, each 0.7 m they walk. `set_wet_things` turns them off and sets how long things take to
@@ -15456,7 +15487,11 @@ one: what a thing's surface lays over its look, each value changeable on it.
 It shows only what the thing takes: nothing on skin, eyes, hair and decals,
 glass's own wear on glass (smudges, fingerprints, dust, water spots), only the brightness on cloth, ropes and anything with bones, and
 nothing from the ground on what can move (a dynamic body, a swing). On a kit
-it says where its pieces' grime comes from. The Scatter panel has the same
+it has how abandoned the placement is (`Grime::abandoned`: grime indoors, for
+all its pieces but those with their own; `SceneFrame::abandoned` while they are
+emitted, a kit made once for each value) with a button for the whole building
+(set_building_abandoned: the set's pieces that touch), and says where the rest
+of its pieces' grime comes from. The Scatter panel has the same
 rows (`grime_rows`) for each thing a layer spreads, in a folded list
 (ui/scatter_items.h) whose changes are set_scatter_item_grime, and the Picture
 panel has a switch for the whole view (set_render_settings' `grime`). Such a change
@@ -17051,7 +17086,7 @@ reflections are as sharp moving as standing still.
   visibility buffer of its own (one sample a pixel,
   `planar_reflection_scale` of the frame's size times the supersampling,
   20 bytes a pixel: 41 MB at 1080p, 74 MB at 1440p and 166 MB at 4K at the
-  default 1, and about 18 MB of culling lists; made at the first lit frame
+  default 1, and about 27 MB of culling lists or more; made at the first lit frame
   with the setting on, not when the first mirror comes into view: rule 9)
   and shaded by `ps_mirror` with the frame's own extras less what goes by
   the frame's pixels; both passes are scissored to the reflector's box on
@@ -17086,7 +17121,7 @@ foliage too, as grown for the frame's own frustum), the sun and
   `RenderStats::planar_reflection` (`last_frame.planar_reflection`) says
   one was drawn, `planar_reflector` which. Known limits: one reflector a frame (a second mirror in
   view falls back on the two above); its culling lists do not grow when
-  they overflow, as the frame's do (1M clusters: what overflows is not
+  they overflow, as the frame's do (2M clusters: what overflows is not
   in the image); nothing hides the reflector or
   anything in its view from the culling (a mirror behind a wall is still
   drawn; the far limit alone bounds it); the image's depth is as fine as
@@ -17516,7 +17551,12 @@ under that hill is no floor (nor one on the map: wide, under the terrain,
 more than 4 m from anything with an underside between, which a cave has). Followers and orders take `short_of` as being as
 near as it gets. One at the end of a way it was given, a storey off, looks on
 the map once for the rest of it: a trip's road may not know the stairs. A person's trip fails likewise (`PeopleTravel::give_up`). One on a
-deck without a way down fails as stuck: it does not step off.
+deck or roof without a way down does not step off: the map has no floor there,
+so its way begins on the ground below (`Walker::cut_off`), and held up once at
+the edge (three times among others) it fails with "no way down there". On
+what moves, as a lift, it waits as before, and what begins to move under it
+later (a lift nothing drove until then) sends it on its way again,
+also after a saved game is loaded, but not one told to stay (`stay`).
 
 A walker wedged among people standing slips through them only past one who
 has arrived and stands in its way, with a free spot beyond and the way

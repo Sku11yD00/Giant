@@ -87,6 +87,8 @@ Json kept_json(const world::Scene& scene, const sim::ScenePhysicsStats& s, const
     return out;
 }
 
+constexpr const char* k_wet_soles[render::k_wet_soles] = {"shoe", "boot", "bare"}; // (render::WetSole's)
+
 // What is wet (WetThings), the wettest first (64 at most).
 Json wet_json(const PhysicsState& p) {
     std::vector<const WetThings::Wet*> list;
@@ -114,6 +116,7 @@ Json wet_json(const PhysicsState& p) {
             {"in_water", p.wet().in_water()},
             {"dry_seconds", p.wet().dry_seconds},
             {"drips", p.drips().on},
+            {"footprints", k_wet_soles[static_cast<usize>(p.drips().sole)]},
             {"dripping", p.drips().dripping()},
             {"drops", p.drips().drops()},
             {"marks", p.drips().marks()},
@@ -560,7 +563,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          "step's CPU milliseconds; `fallen`: bodies that fell out of the world, under `fall_floor` (200 m under "
          "the lowest ground or water there was), and were let lie there asleep; `wet`: what went in the water and is wet a while after (drawn darker and "
          "glossier up to how far it went in: `line` 0 to 1 of its height, `amount` 1 in the water drying to "
-         "0 over `dry_seconds` of play; `count`, `in_water`, `drips` (on; set_wet_things), how many are `dripping`, lots of `drops` let go, wet `marks` on the ground, and `things` the wettest first, 64 at most, each its "
+         "0 over `dry_seconds` of play; `count`, `in_water`, `drips` (on; set_wet_things), whose `footprints`, how many are `dripping`, lots of `drops` let go, wet `marks` on the ground, and `things` the wettest first, 64 at most, each its "
          "`entity` (0: none, as for a loose piece of a kit or a tree's trunk, or the player), `body` (0: a "
          "character), whether a `character` and the `player` (not drawn wet: it has no body to see)); `strikers`: "
          "bodies that strike what is fixed as they move into it (a giant's limbs); `blows`: since the "
@@ -971,18 +974,24 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
     add(registry,
         {"set_wet_things",
          "What comes out of the water: `dry_seconds` it takes to dry (default 90, 1 to 3600), and `drips` whether it drips "
-         "and leaves wet footprints and patches on the ground (default true; false takes them away). By themselves for "
+         "and leaves wet footprints and patches on the ground (default true; false takes them away), and `footprints`, whose: "
+         "`shoe` (default), `boot` or `bare`. By themselves for "
          "every character and body. View state, not saved or undoable. With no arguments: as it is. Returns get_physics's `wet`.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties",
-               {{"dry_seconds", {{"type", "number"}, {"minimum", 1}, {"maximum", 3600}}}, {"drips", {{"type", "boolean"}}}}}},
+               {{"dry_seconds", {{"type", "number"}, {"minimum", 1}, {"maximum", 3600}}}, {"drips", {{"type", "boolean"}}},
+                {"footprints", {{"type", "string"}, {"enum", {"shoe", "boot", "bare"}}}}}}},
          false,
          [&state](const Json& args, CommandContext&) {
              if (state.physics == nullptr) return no_physics();
              state.physics->wet().dry_seconds = args.value("dry_seconds", state.physics->wet().dry_seconds);
              state.physics->drips().on = args.value("drips", state.physics->drips().on);
              if (!state.physics->drips().on) state.physics->drips().clear();
+             const std::string whose = args.value("footprints", std::string{});
+             for (usize k = 0; k < std::size(k_wet_soles); ++k) {
+                 if (whose == k_wet_soles[k]) state.physics->drips().sole = static_cast<render::WetSole>(k);
+             }
              return CommandResult::success(wet_json(*state.physics));
          }});
 

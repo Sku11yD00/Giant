@@ -41,6 +41,7 @@
 #include "frost_map.h"
 #include "streaming.h"
 #include "relief.h"
+#include "screen_box.h"
 #include "subsurface.h"
 #include "voxel_light.h"
 #include "voxel_scene.h"
@@ -121,10 +122,8 @@ float night_vision_amount(const RenderSettings& settings, const Lighting& light)
     const float aurora = std::isfinite(light.aurora) ? std::clamp(light.aurora, 0.0f, 1.0f) : 0.0f;
     return amount * (1.0f - 0.7f * aurora) * k_night_most * dark * dark * (3.0f - 2.0f * dark) * dim_sky * dim_sky * (3.0f - 2.0f * dim_sky);
 }
-constexpr u32 k_queue_capacity = 1u << 19;    // (instance, node) items per tree level, at least
-constexpr u32 k_most_queue = 1u << 23;        // and at most (64 MiB a queue)
-constexpr u32 k_visible_capacity = 1u << 20;  // clusters drawn per frame, at least
-constexpr u32 k_most_visible = 1u << 22;      // and at most
+constexpr u32 k_most_queue = 1u << 23;        // (instance, node) items per tree level, at most (64 MiB a queue)
+constexpr u32 k_most_visible = 1u << 22;      // clusters drawn per frame, at most
 static_assert(k_most_visible <= k_relief_most_entries); // (skin relief's patches name visible-list entries in 22 bits)
 constexpr u32 k_occluded_capacity = 1u << 18; // clusters retested in the second pass
 // The instances live in the InstanceStore, uploaded in chunks
@@ -396,7 +395,7 @@ gpu::MaterialGrime grime_of(const Material& m, u32 flags) {
     g.ground = std::isfinite(m.grime_ground) ? std::clamp(m.grime_ground, 0.0f, 1.0f) : 0.0f;
     g.ground_height = std::isfinite(m.grime_ground_height) ? std::clamp(m.grime_ground_height, 0.05f, 10.0f) : 0.6f;
     const auto byte = [](float v) { return static_cast<u32>(std::lround((std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f) * 255.0f)); };
-    g.wear = byte(m.grime_streaks) | byte(m.grime_algae) << 8u;
+    g.wear = byte(m.grime_streaks) | byte(m.grime_algae) << 8u | byte(m.grime_abandoned) << 16u;
     return g;
 }
 
@@ -522,6 +521,7 @@ struct Renderer::FrameData {
     bool grime_ground = false; // some material has dirt splashed up from the ground, or a seam (the heights are wanted)
     bool grime_seam = false;   // the ground creeps up some material
     bool grime_wear = false;   // some material has rain streaks or algae
+    bool grime_left = false;   // something is abandoned (then grime_streaks too: all it has is asked for anywhere)
     bool grime_streaks = false; // rain streaks (the rest of what stands outdoors take needs ground under it)
     rhi::TransientMemory grime; // a gpu::MaterialGrime per material, the default last (none: no grime anywhere)
     rhi::TransientMemory glow;  // a gpu::MaterialGlow per material, the default last (none: no glow map or tint anywhere)
@@ -657,7 +657,7 @@ Renderer::~Renderer() {
           m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_cover_guide_pass, m_shelter_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
           m_ao_gtao, m_ao_denoise, m_near_gather, m_near_denoise, m_near_add, m_bounce_pass, m_bounce_glass_pass, m_sun_view_pass, m_far_pass, m_sun_pass, m_sun_open_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_water_over, m_water_line, m_particle_prepare, m_particle_draw, m_particle_composite,
-          m_resolve_spread, m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
+          m_resolve_spread, m_resolve_direct_spread, m_people, m_people_direct, m_people_spread, m_people_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
           m_raster_relief[2]}) {
@@ -1080,12 +1080,18 @@ bool Renderer::init() {
     resolve.cull = rhi::CullMode::none;
     resolve.name = "shade visibility";
     pipelines.add(m_resolve, resolve);
+    resolve.pixel = shaders::resolve_people_ps();
+    resolve.name = "shade people";
+    pipelines.add(m_people, resolve);
     resolve.pixel = shaders::resolve_direct_ps(); // without screen reflections: the radiance alone
     resolve.color_formats = {};
     resolve.color_formats[0] = rhi::Format::rgba16_float;
     resolve.color_count = 1;
     resolve.name = "shade visibility (no screen reflections)";
     pipelines.add(m_resolve_direct, resolve);
+    resolve.pixel = shaders::resolve_people_direct_ps();
+    resolve.name = "shade people (no screen reflections)";
+    pipelines.add(m_people_direct, resolve);
     resolve.pixel = shaders::resolve_mirror_ps(); // a mirrored view (shade_mirror): without what it never shows
     resolve.name = "shade a mirrored view";
     pipelines.add(m_mirror_pass, resolve);
@@ -1100,6 +1106,9 @@ bool Renderer::init() {
     resolve.color_count = 3;
     resolve.name = "shade visibility, skin set aside (no screen reflections)";
     pipelines.add(m_resolve_direct_spread, resolve);
+    resolve.pixel = shaders::resolve_people_direct_spread_ps();
+    resolve.name = "shade people, skin set aside (no screen reflections)";
+    pipelines.add(m_people_direct_spread, resolve);
     resolve.pixel = shaders::resolve_spread_ps();
     resolve.color_formats[0] = rhi::Format::rgba16_float;
     resolve.color_formats[1] = rhi::Format::rg32_uint;
@@ -1109,6 +1118,9 @@ bool Renderer::init() {
     resolve.color_count = 5;
     resolve.name = "shade visibility, skin set aside";
     pipelines.add(m_resolve_spread, resolve);
+    resolve.pixel = shaders::resolve_people_spread_ps();
+    resolve.name = "shade people, skin set aside";
+    pipelines.add(m_people_spread, resolve);
     rhi::GraphicsPipelineDesc reflect;
     reflect.vertex = shaders::reflect_vs();
     reflect.pixel = shaders::reflect_ps();
@@ -1341,7 +1353,7 @@ bool Renderer::init() {
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
           m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_near_gather, m_near_denoise, m_near_add, m_bounce_pass, m_bounce_glass_pass, m_sun_pass, m_sun_open_pass, m_sun_view_pass, m_far_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
           m_water, m_water_sea, m_water_lip, m_water_over, m_water_line, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
-          m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
+          m_resolve_direct_spread, m_people, m_people_direct, m_people_spread, m_people_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
         if (!p.valid()) {
             log_error("render", "could not create the renderer's pipelines");
@@ -2957,6 +2969,13 @@ bool Renderer::ensure_post_targets() {
     return ok;
 }
 
+u32 culling_list_room(u32 has, u32 asked, u32 most) {
+    u32 room = 1;
+    while (room < has && room < most) room *= 2;
+    while (room < most && u64{asked} * 4 > u64{room} * 3) room *= 2;
+    return std::min(room, most);
+}
+
 bool Renderer::ensure_cull_buffers(CullBuffers& c, u32 instance_count) {
     const auto make = [this](u64 size, rhi::BufferUsage usage, rhi::Memory memory, const char* name) {
         rhi::BufferDesc desc;
@@ -2992,18 +3011,19 @@ bool Renderer::ensure_cull_buffers(CullBuffers& c, u32 instance_count) {
                      "cull counters (read back)");
         }
     }
-    // The queues: room for each instance's first items (a few a mesh's tree) and more as the counters
-    // read back ask; the visible list as they ask. (Made again only to grow.)
-    const auto doubled = [](u32 v, u32 most) { return v >= most / 2 ? most : v * 2; };
-    u32 queue = std::max(c.queue_capacity, k_queue_capacity);
-    while (queue < k_most_queue && u64{queue} < u64{instance_count} * 4) queue *= 2;
-    if ((c.grow & gpu::k_overflow_queue) != 0 && c.queue_capacity != 0) queue = std::max(queue, doubled(c.queue_capacity, k_most_queue));
-    u32 visible = std::max(c.visible_capacity, k_visible_capacity);
-    // (Room for a cluster of each instance from the start, so a field of grown foliage, a cluster a
-    // clump, does not overflow it and have it made again in play.)
-    while (visible < k_most_visible && visible < instance_count) visible *= 2;
-    if ((c.grow & gpu::k_overflow_visible) != 0 && c.visible_capacity != 0) visible = std::max(visible, doubled(c.visible_capacity, k_most_visible));
-    c.grow = 0;
+    // The queues: room for each instance's first items (one a level of its mesh) and more as the
+    // counters read back ask; the visible list room for a cluster of each instance, so a field of grown
+    // foliage, a cluster a clump, does not have it made again in play. (Made again only to grow; where
+    // the larger could not be made, tried again only while something is left out.)
+    const auto room = [](u32 has, u32 least, u32 asked, u32 refused, u32 most) {
+        const u32 next = culling_list_room(std::max({has, std::min(least, most), 1u}), asked, most);
+        return next == refused && has > 0 && asked <= has ? has : next;
+    };
+    const u32 queue = room(c.queue_capacity, std::max(m_desc.cull_queue_items, std::min(instance_count, k_most_queue / 4) * 4),
+                           c.queue_asked, c.queue_refused, k_most_queue);
+    const u32 visible = room(c.visible_capacity, std::max(m_desc.cull_visible_clusters, instance_count),
+                             c.visible_asked, c.visible_refused, k_most_visible);
+    c.queue_asked = c.visible_asked = 0;
     // (The larger ones made before the old go: where they cannot be, the old stay in use.)
     if (queue != c.queue_capacity || !c.queues[0].valid() || !c.queues[1].valid()) {
         const rhi::BufferHandle q0 = make(u64{queue} * sizeof(gpu::Entry), rw, rhi::Memory::gpu, "cull node queue");
@@ -3017,6 +3037,7 @@ bool Renderer::ensure_cull_buffers(CullBuffers& c, u32 instance_count) {
         } else {
             m_device.destroy(q0);
             m_device.destroy(q1);
+            c.queue_refused = queue;
         }
     }
     if (visible != c.visible_capacity || !c.visible.valid()) {
@@ -3025,6 +3046,8 @@ bool Renderer::ensure_cull_buffers(CullBuffers& c, u32 instance_count) {
             m_device.destroy(c.visible);
             c.visible = v;
             c.visible_capacity = visible;
+        } else {
+            c.visible_refused = visible;
         }
     }
     if (instance_count > c.instance_capacity || !c.occluded_instances.valid()) {
@@ -3075,10 +3098,14 @@ void Renderer::read_stats_slot(u32 slot) {
     // A full retest list costs time only (the geometry is drawn at once);
     // a full queue or visible list drops geometry.
     s.overflow = (counters[gpu::k_slot_overflow] & (gpu::k_overflow_queue | gpu::k_overflow_visible)) != 0;
-    // More room next frame, unless this was counted with less room than there is now (read back frames
-    // late: one overflow grows the lists once).
-    if (m_cull.readback_queue[slot] == m_cull.queue_capacity) m_cull.grow |= counters[gpu::k_slot_overflow] & gpu::k_overflow_queue;
-    if (m_cull.readback_visible[slot] == m_cull.visible_capacity) m_cull.grow |= counters[gpu::k_slot_overflow] & gpu::k_overflow_visible;
+    // More room next frame where it is wanted (every counter counts on past its list's end; what the
+    // queues drop is not counted further down, so a list may grow once more when they have).
+    m_cull.visible_asked = std::max(m_cull.visible_asked, counters[gpu::k_slot_visible]);
+    for (u32 pass = 0; pass < 2; ++pass) {
+        for (u32 level = 0; level < gpu::k_level_slots_per_pass; ++level) {
+            m_cull.queue_asked = std::max(m_cull.queue_asked, counters[gpu::level_slot(pass, level)]);
+        }
+    }
     if (s.overflow && !m_overflow_logged) {
         m_overflow_logged = true;
         log_warning("render", "GPU culling lists overflowed (flags " +
@@ -4591,7 +4618,6 @@ void Renderer::finish_cull(rhi::CommandList& cmd) {
     cmd.barrier(c.counters, rhi::ResourceState::copy_source);
     cmd.copy_buffer(c.readback[slot], 0, c.counters, 0, gpu::k_counter_bytes);
     c.readback_frame[slot] = frame_index;
-    c.readback_queue[slot] = c.queue_capacity;
     c.readback_visible[slot] = c.visible_capacity;
     m_streamer->after_cull(cmd, slot, frame_index);
 }
@@ -6715,38 +6741,83 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     const Mat4 view_proj = view_projection(frame.view, aspect);
     const Mat4 view = view_from_orientation(frame.view.orientation);
     const geometry::Frustum frustum = geometry::frustum_from_view_projection(view_proj);
-    // Glass's passes only with an instance of glass whose bounds are in the view.
-    m_glass_in_view = false;
-    if (frame.settings.glass && frame.settings.debug_view == DebugView::lit) {
-        const auto glass_of = [&](u32 material) { return material < frame.materials.size() && frame.materials[material].glass; };
-        const auto glass_one = [&](u32 i) {
-            const Instance& in = frame.instances[i];
-            if (m_glass_in_view || !glass_of(in.material)) return;
-            const geometry::ClusterMesh* m = mesh(in.mesh);
-            if (m == nullptr) return;
-            const Skin* skin = m_meshes[in.mesh].skin.get();
-            const geometry::Sphere& b = skin != nullptr ? skin->bounds : m->bounds;
-            const Vec3 c = to_camera_relative(in.position, frame.view.position) +
-                           rotate(in.rotation, Vec3{b.center.x * in.scale.x, b.center.y * in.scale.y, b.center.z * in.scale.z});
-            const float s = std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)});
-            m_glass_in_view = geometry::sphere_in_frustum(frustum, c, b.radius * s);
+    // Each instance of a material `wanted` to `each`, until it says stop (a cell drawn whole with none is passed over).
+    const auto each_wanted = [&](auto&& wanted, auto&& each) {
+        if (std::none_of(frame.materials.begin(), frame.materials.end(), wanted)) return;
+        bool going = true;
+        const auto is = [&](u32 material) { return material < frame.materials.size() && wanted(frame.materials[material]); };
+        const auto pass_on = [&](u32 i) {
+            if (going && is(frame.instances[i].material) && mesh(frame.instances[i].mesh) != nullptr) going = each(frame.instances[i]);
         };
-        // (Cells drawn whole with no glass are passed over; the first glass in view ends the looking.)
         each_valid(
             [&](const DrawnCell& c) {
                 bool any = false;
-                std::array<bool, CellLook::k_kept> glass{}; // by the look's materials
+                std::array<bool, CellLook::k_kept> kept{}; // by the look's materials
                 for (u32 g = 0; g < c.look->material_count; ++g) {
-                    glass[g] = glass_of(c.look->materials[g]);
-                    any = any || glass[g];
+                    kept[g] = is(c.look->materials[g]);
+                    any = any || kept[g];
                 }
-                for (u32 at = c.at; any && !m_glass_in_view && at < c.at + c.drawn; ++at) {
+                for (u32 at = c.at; any && going && at < c.at + c.drawn; ++at) {
                     const u32 i = m_valid[at];
-                    if (glass[c.look->material_of[i - c.look->first]]) glass_one(i);
+                    if (kept[c.look->material_of[i - c.look->first]]) pass_on(i);
                 }
             },
-            glass_one);
+            pass_on);
+    };
+    const auto seen_sphere = [&](const Instance& in, const geometry::Sphere& b) {
+        const Vec3 c = to_camera_relative(in.position, frame.view.position) +
+                       rotate(in.rotation, Vec3{b.center.x * in.scale.x, b.center.y * in.scale.y, b.center.z * in.scale.z});
+        return geometry::Sphere{c, b.radius * std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)})};
+    };
+    // Glass's passes only with an instance of glass whose bounds are in the view.
+    m_glass_in_view = false;
+    if (frame.settings.glass && frame.settings.debug_view == DebugView::lit) {
+        each_wanted([](const Material& m) { return m.glass; },
+                    [&](const Instance& in) {
+                        const Skin* skin = m_meshes[in.mesh].skin.get();
+                        const geometry::Sphere s = seen_sphere(in, skin != nullptr ? skin->bounds : mesh(in.mesh)->bounds);
+                        m_glass_in_view = geometry::sphere_in_frustum(frustum, s.center, s.radius);
+                        return !m_glass_in_view;
+                    });
     }
+    // Where on the screen people are (skin, eyes, hair cards): the squares ps_people shades. One
+    // outside them is shaded as a plain thing, so all that may move a pixel of theirs past their bounds counts: skin's
+    // relief (0.75 of them and its map's depth), wind in what has no pose, far things' growing in pixels; and with a
+    // pose both the one set and the one drawn.
+    const auto people = [&](const Material& m) {
+        return m.skin_look < frame.skin_looks.size() || m.eye_look < frame.eye_looks.size() || m.hair_card_look < frame.hair_card_looks.size();
+    };
+    ScreenCells people_cells(m_width, m_height);
+    const float grown = 1.0f + 2.0f * (frame.settings.grow_pixels > 0.0f ? std::min(frame.settings.grow_pixels, 2.0f) : 0.0f);
+    const auto show = [&](const geometry::Sphere& s, float further) {
+        constexpr float k_wider = 1.8f;
+        const float radius = s.radius * k_wider + further;
+        if (geometry::sphere_in_frustum(frustum, s.center, radius)) {
+            const Vec4 at = view * Vec4{s.center.x, s.center.y, s.center.z, 1.0f};
+            ScreenBox box;
+            box.add({at.x, at.y, at.z}, radius, focal / aspect, focal, near_plane);
+            people_cells.mark(box, grown);
+        }
+    };
+    each_wanted(people, [&](const Instance& in) {
+        const u32 look = frame.materials[in.material].skin_look;
+        const float depth = look < frame.skin_looks.size() ? std::fabs(frame.skin_looks[look].displacement_depth) : 0.0f;
+        float further = depth < 1.0f ? depth * std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)}) : 0.0f;
+        if (const Skin* skin = m_meshes[in.mesh].skin.get(); skin != nullptr) {
+            show(seen_sphere(in, skin->bounds), further);
+            show(seen_sphere(in, skin->posed_bounds), further);
+        } else {
+            further += wind_reach(frame, in, m_meshes[in.mesh].top);
+            show(seen_sphere(in, mesh(in.mesh)->bounds), further);
+        }
+        return !people_cells.all();
+    });
+    // (Plants the GPU grows are never looked at here: one of such a material, and it is the whole screen.)
+    for (const FoliageKind& f : m_foliage_kinds) {
+        if (f.material < frame.materials.size() && people(frame.materials[f.material])) people_cells.mark_all();
+    }
+    people_cells.rects(true, m_people_rects);
+    people_cells.rects(false, m_plain_rects);
     gpu::FrameConstants k{};
     std::memcpy(k.view_proj, view_proj.m, sizeof(k.view_proj));
     float view_rows[12];
@@ -6991,6 +7062,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     data.grime_seam = false;
     data.grime_wear = false;
     data.grime_streaks = false;
+    data.grime_left = false;
     for (usize i = 0; i < material_limit; ++i) {
         // (The ground creeping up it: in its flags, terrain.slang's pass reads no table for it.)
         if (const u32 seam = frame.settings.grime ? seam_bits(frame.materials[i], m_gpu_materials[i].flags) : 0u; seam != 0u) {
@@ -7003,7 +7075,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                     m_gpu_grime.back().ground > 0.0f || m_gpu_grime.back().glass_wear != 0u || m_gpu_grime.back().wear != 0u;
         data.grime_ground = data.grime_ground || m_gpu_grime.back().ground > 0.0f || (m_gpu_grime.back().wear >> 8u) != 0u;
         data.grime_wear = data.grime_wear || m_gpu_grime.back().wear != 0u;
-        data.grime_streaks = data.grime_streaks || (m_gpu_grime.back().wear & 255u) != 0u;
+        data.grime_left = data.grime_left || (m_gpu_grime.back().wear >> 16u) != 0u;
+        data.grime_streaks = data.grime_streaks || (m_gpu_grime.back().wear & 255u) != 0u || data.grime_left;
     }
     m_gpu_grime.push_back(gpu::MaterialGrime{});
     data.grime = any_grime ? cmd.upload(bytes_of(m_gpu_grime)) : rhi::TransientMemory{};
@@ -7924,13 +7997,15 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // material this frame): shading sets it aside into m_subsurface[0].
     // (Its kernel uploaded first: once shading has set the light aside, the
     // pass must run.)
+    // (With none of it in the view neither, but its targets stay: she only looked away.)
     rhi::TransientMemory spread_kernel{};
-    if (settings.subsurface_scattering && lit_view && data.spread && ensure_subsurface()) {
+    const bool spreads = settings.subsurface_scattering && lit_view && data.spread && ensure_subsurface();
+    if (spreads && !m_people_rects.empty()) {
         spread_kernel =
             cmd.upload({reinterpret_cast<const u8*>(m_subsurface_kernel.data()), sizeof(m_subsurface_kernel)});
     }
     const bool spread = spread_kernel.data != nullptr;
-    m_subsurface_idle = spread ? 0u : m_subsurface_idle + 1u;
+    m_subsurface_idle = spreads ? 0u : m_subsurface_idle + 1u;
     constexpr u32 k_subsurface_idle_frames = 600;
     if (m_subsurface[0].valid() && m_subsurface_idle > k_subsurface_idle_frames) {
         for (rhi::TextureHandle& t : m_subsurface) {
@@ -8004,6 +8079,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     push.tile_rows = data.tile_rows;
     push.specular_aa = settings.specular_antialiasing ? 1u : 0u;
     gpu::ResolveExtras extras{};
+    m_stats.people_pass = !m_people_rects.empty();
+    m_stats.people_pixels = 0;
+    for (const ScreenCells::Rect& r : m_people_rects) m_stats.people_pixels += r[2] * r[3];
     extras.frost_map = m_device.read_descriptor(m_frost_map); // (frost on glass: glass_wear)
     if (data.glow.data != nullptr) {
         extras.glow = data.glow.descriptor;
@@ -8020,7 +8098,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         extras.grime = data.grime.descriptor;
         extras.grime_offset = static_cast<u32>(data.grime.offset);
         extras.grime_count = data.material_count;
-        extras.grime_on = 1u;
+        extras.grime_on = data.grime_left ? 5u : 1u;
     }
     {
         // (Whatever is on: the water's foam is patterned by this place where there is no sky to give it one. Read
@@ -8520,11 +8598,20 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     cmd.begin_timing("shading"); // (after the mirror's own)
     cmd.begin_render_pass(pass);
-    cmd.set_pipeline(screen_reflections ? (spread ? m_resolve_spread : m_resolve)
-                                        : (spread ? m_resolve_direct_spread : m_resolve_direct));
-    cmd.push(push);
-    cmd.draw(3);
-    ++m_stats.draws;
+    // (Skin, eyes and hair cards are in one of the two shaders alone, for the squares they may be in. Not
+    // in a draw over the other's that leaves its pixels: 4K full of people took 3 ms more so.)
+    const auto shade = [&](rhi::PipelineHandle pipeline, const std::vector<std::array<u32, 4>>& rects) {
+        if (rects.empty()) return;
+        cmd.set_pipeline(pipeline);
+        cmd.push(push);
+        for (const ScreenCells::Rect& r : rects) {
+            cmd.set_scissor(r[0], r[1], r[2], r[3]);
+            cmd.draw(3);
+            ++m_stats.draws;
+        }
+    };
+    shade(screen_reflections ? (spread ? m_resolve_spread : m_resolve) : (spread ? m_resolve_direct_spread : m_resolve_direct), m_plain_rects);
+    shade(screen_reflections ? (spread ? m_people_spread : m_people) : (spread ? m_people_direct_spread : m_people_direct), m_people_rects);
     cmd.end_render_pass();
     // (With glass to come, after it: glass's textures are asked for by its own pass.)
     const bool glass_feedback = feedback && m_glass_drawn && frame.settings.debug_view == DebugView::lit;

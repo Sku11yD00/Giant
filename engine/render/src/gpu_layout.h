@@ -190,7 +190,7 @@ struct MaterialGrime {
     // Glass's own wear (render::Material::glass_smudges and on), 8 bits each from the lowest:
     // smudges, prints, dust, spots (0 to 255 for 0 to 1). Read by ps_glass alone.
     u32 glass_wear;
-    u32 wear; // rain streaks and algae (render::Material::grime_streaks, grime_algae), 8 bits each from the lowest
+    u32 wear; // rain streaks, algae, how abandoned (render::Material::grime_streaks and on), 8 bits each from the lowest
 };
 // A road's section by material (render::Material::road_repeat and the rest): resolve.slang's
 // road_shape. Repeat 0: not a road's mesh (a slab thrown off one keeps its `dry`).
@@ -889,7 +889,7 @@ struct ResolveExtras {
     float shore_sea;
     float shore_swash;
     // Grime by material (MaterialGrime each, grime_count of them then the default; grime_on 0: no
-    // material has any this frame, and none is read).
+    // material has any this frame, and none is read; its bits: shading_extras.slang).
     u32 grime;
     u32 grime_offset;
     u32 grime_count;

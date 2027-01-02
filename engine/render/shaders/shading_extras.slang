@@ -114,7 +114,7 @@ struct Extras {
     float shore_sea;   // the sea's still level, as the map's levels are; with
     float shore_swash; // how far over it the map's sea stands for its swash (0: none; under 0: for its swell, no swash)
     // Grime by material (gpu::MaterialGrime, grime_count then the default; grime_on bit 0: there are some; bit 1: there
-    // is no sky, but sky_params hold the cover map).
+    // is no sky, but sky_params hold the cover map; bit 2: something is abandoned).
     uint grime;
     uint grime_offset;
     uint grime_count;
@@ -623,8 +623,10 @@ float3 lamps_on_ball(Extras e, Frame f, float2 position, float3 p, float view_z,
 }
 
 // What falls in front of `color`, the drops in the sun's shadow and lit by the lamps (under_sky_lit).
-float3 drops_lit(Sky s, Extras e, Frame f, float3 color, float3 dir, float distance, uint2 pixel) {
+// `keep`: how much of `color` is in what is returned (the rest is the drops' and the sand's own light).
+float3 drops_lit(Sky s, Extras e, Frame f, float3 color, float3 dir, float distance, uint2 pixel, out float keep) {
     const Falling drops = falling_drops(s, color, dir, distance);
+    keep = drops.keep;
     if (drops.seen <= 1.0 / 512.0) {
         return drops.color;
     }
@@ -659,20 +661,26 @@ float3 under_sky_lit(Sky s, Extras e, Frame f, float3 color, float3 dir, float d
         color = rainbow(s, color, dir, min(distance, s.zone_count > 0u ? cloud_end : first)); // (as in under_sky)
         color += bolt_glow(s, dir, distance, first, cloud_end, cloud_through);
     }
-    return drops_lit(s, e, f, color, dir, distance, pixel);
+    float keep;
+    return drops_lit(s, e, f, color, dir, distance, pixel, keep);
 }
 
-// Over two colours at once, what costs the most of it (the clouds, the fog and the air) looked up once.
+// Over two colours at once, all that costs looked up once: the clouds, the fog and the air, and what falls. (The drops
+// before `other` are the very drops before `color`, as dark or as light: taken for each, they were also two thirds of
+// the water's shader, three times through with the one-colour form beside it.)
 void under_sky_lit(Sky s, Extras e, Frame f, inout float3 color, inout float3 other, float3 dir, float distance, uint2 pixel, out float through) {
     float first;
     float cloud_end;
     float cloud_through;
     const AirOver air = clouds_and_fog(s, dir, distance, pixel, through, first, cloud_end, cloud_through);
     const float3 glow = bolt_glow(s, dir, distance, first, cloud_end, cloud_through);
-    color = rainbow(s, air.over(color), dir, min(distance, first)) + glow;
-    other = rainbow(s, air.over(other), dir, min(distance, first)) + glow;
-    color = drops_lit(s, e, f, color, dir, distance, pixel);
-    other = drops_lit(s, e, f, other, dir, distance, pixel);
+    const float bow_to = min(distance, s.zone_count > 0u ? cloud_end : first); // (as in under_sky)
+    color = rainbow(s, air.over(color), dir, bow_to) + glow;
+    other = rainbow(s, air.over(other), dir, bow_to) + glow;
+    float keep;
+    const float3 lit = drops_lit(s, e, f, color, dir, distance, pixel, keep);
+    other = lit - (color - other) * keep;
+    color = lit;
 }
 
 // Dust in the air: soft balls (gpu::GpuDustPuff, centres camera-relative)

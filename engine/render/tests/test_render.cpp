@@ -2,6 +2,7 @@
 
 #include "giant/geometry/mesh.h"
 #include "giant/render/renderer.h"
+#include "giant/render/wet_soles.h"
 
 #include "giant_test.h"
 #include "gpu_layout.h"
@@ -841,6 +842,7 @@ GIANT_TEST("render: skin spreads its light in a pass of its own after shading, w
     std::vector<Instance> instances(1);
     instances[0].mesh = s.renderer->builtin(BuiltinMesh::sphere);
     instances[0].position = {0.0, 0.0, -5.0};
+    instances[0].material = 1;
     std::vector<Material> materials(2);
     materials[1].skin_look = 0;
     std::vector<SkinLook> looks(1);
@@ -888,6 +890,13 @@ GIANT_TEST("render: skin spreads its light in a pass of its own after shading, w
     materials[1].skin_look = 0;
     s.draw(frame);
     GIANT_CHECK(s.renderer->last_stats().subsurface_scattering);
+    // None of it in the view: no pass.
+    instances[0].position = {0.0, 0.0, 50.0};
+    s.draw(frame);
+    GIANT_CHECK(!s.renderer->last_stats().subsurface_scattering && !s.renderer->last_stats().people_pass);
+    instances[0].position = {0.0, 0.0, -5.0};
+    s.draw(frame);
+    GIANT_CHECK(s.renderer->last_stats().subsurface_scattering && s.renderer->last_stats().people_pass);
     // A look that spreads nothing (strength 0): two lobes, no pass.
     looks[0].strength = 0.0f;
     s.draw(frame);
@@ -1482,8 +1491,14 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
         }
     }
     // A wet sole on its front, toes down: behind its ball the outer side of the arch is wet, the inner dry (toward
-    // +X, here the right, a left foot's outer side).
-    for (const bool gpu : {false, true}) {
+    // +X, here the right, a left foot's outer side); as its outline, and through a bare foot's print.
+    rhi::TextureDesc sole_desc;
+    const std::vector<u8> sole_bytes = wet_sole_picture(WetSole::bare, sole_desc);
+    const TextureId sole_map = renderer->add_texture(sole_desc, sole_bytes);
+    GIANT_CHECK(sole_map != k_no_texture);
+    for (const u32 way : {0u, 1u, 2u, 3u}) {
+        const bool gpu = (way & 1u) != 0;
+        const TextureId picture = (way & 2u) != 0 ? sole_map : k_no_texture;
         for (const i8 foot : {i8{1}, i8{-1}}) {
             decals[0] = Decal{};
             decals[0].position = camera + DVec3{0.0, 0.0, -2.0};
@@ -1492,6 +1507,7 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
             decals[0].shape = DecalShape::wet;
             decals[0].patch = true;
             decals[0].foot = foot;
+            decals[0].height_map = picture;
             frame.decals = decals;
             const auto wet = draw(gpu, false, false);
             if (wet.size() != k_w * k_h * 4 || pixels.size() != wet.size()) continue;
@@ -1506,6 +1522,7 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
             GIANT_CHECK(foot > 0 ? to_right > to_left : to_left > to_right);
         }
     }
+    renderer->remove_texture(sole_map);
     // A picture decal on the sphere's front: its colour image shows (green
     // on the grey sphere), nothing where the image's alpha is 0, and none of
     // it past its reach.
@@ -12315,7 +12332,7 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
     materials[0].base_color = {0.3f, 0.3f, 0.3f};
     materials[1].base_color = {0.6f, 0.6f, 0.6f};
     materials[1].roughness = 0.9f;
-    std::vector<Instance> instances(3);
+    std::vector<Instance> instances(6);
     instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
     instances[0].position = foot;
     instances[0].scale = {40.0f, 1.0f, 40.0f};
@@ -12323,7 +12340,11 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
     instances[1].scale = {8.0f, 4.0f, 1.0f};
     instances[1].material = 1;
     instances[2].mesh = renderer->builtin(BuiltinMesh::cube);
-    instances[2].scale = {14.0f, 0.6f, 14.0f};
+    // (A room's other three walls, 0.2 m thick: far off but where asked for.)
+    for (usize k = 3; k < 6; ++k) {
+        instances[k].mesh = renderer->builtin(BuiltinMesh::cube);
+        instances[k].scale = k == 5 ? Vec3{8.4f, 4.0f, 0.2f} : Vec3{0.2f, 4.0f, 6.0f};
+    }
     FrameInput frame;
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
@@ -12347,6 +12368,7 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
     struct Given {
         float streaks = 0.0f, algae = 0.0f, ground = 0.0f;
         bool roof = false;
+        bool room = false; // closed in: walls all round, a slab over it no wider than they stand
         float tall = 4.0f; // the wall
         Blotches blotches = Blotches::world;
         float seam = 0.0f;
@@ -12359,7 +12381,12 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
         instances[1].blotches = g.blotches;
         instances[1].position = foot + DVec3{0.0, g.tall * 0.5, 0.0};
         instances[1].scale.y = g.tall;
-        instances[2].position = foot + (g.roof ? DVec3{0.0, 4.5, 0.0} : DVec3{0.0, 4.5, 60.0});
+        instances[2].position = foot + (g.room ? DVec3{0.0, 4.15, -3.1} : DVec3{0.0, 4.5, g.roof ? 0.0 : 60.0});
+        instances[2].scale = g.room ? Vec3{8.4f, 0.3f, 7.2f} : Vec3{14.0f, 0.6f, 14.0f};
+        const double away = g.room ? 0.0 : 60.0;
+        instances[3].position = foot + DVec3{-4.1, 2.0, -3.5 + away};
+        instances[4].position = foot + DVec3{4.1, 2.0, -3.5 + away};
+        instances[5].position = foot + DVec3{0.0, 2.0, -6.6 + away};
         frame.materials = materials;
         frame.instances = instances;
         for (int i = 0; i < 16; ++i) {
@@ -12420,6 +12447,33 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
     GIANT_CHECK(damp.green >= 5 && dry.green == 0 && dry.darker == 0);
     GIANT_CHECK(splashed.darker >= 80);
     GIANT_CHECK(roofed.darker == 0 && roofed.green == 0 && moving.darker == 0);
+    // A closed room's inside wall, seen from within: as clean, down to its foot.
+    const auto bare_room = draw({.room = true});
+    const Seen inside = look(draw({.streaks = 1.0f, .algae = 1.0f, .ground = 1.0f, .room = true}), bare_room, 0.0, 3.6);
+    std::printf("in a closed room: darker %d green %d\n", inside.darker, inside.green);
+    GIANT_CHECK(inside.darker == 0 && inside.green == 0);
+    // Abandoned, the same wall under the same roof is dirty all over, and its floor dusty: outdoors rain keeps that off.
+    materials[1].grime_abandoned = 1.0f;
+    const Seen empty = look(draw({.ground = 0.5f, .roof = true}), bare_under, 0.1, 3.6);
+    materials[1].grime_abandoned = 0.0f;
+    const Quat level = frame.view.orientation;
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    const auto floor = [&](float abandoned, bool roof) { // (the mean of the ground plate's red, seen from over it)
+        materials[0].grime_abandoned = abandoned;
+        const auto p = draw({.roof = roof});
+        materials[0].grime_abandoned = 0.0f;
+        double sum = 0.0;
+        for (usize i = 0; i + 3 < p.size(); i += 4) sum += p[i];
+        return p.empty() ? 0.0 : sum / (static_cast<double>(p.size()) / 4.0);
+    };
+    materials[0].base_color = {0.02f, 0.02f, 0.02f};
+    const double swept = floor(0.0f, true), dusty = floor(1.0f, true), rained = floor(1.0f, false), open_floor = floor(0.0f, false);
+    materials[0].base_color = {0.3f, 0.3f, 0.3f};
+    frame.view.orientation = level;
+    std::printf("abandoned: its wall under a roof darker %d; a dark floor %.1f, dusty %.1f; in the open %.1f, %.1f\n", empty.darker, swept,
+                dusty, open_floor, rained);
+    GIANT_CHECK(empty.darker >= 60);
+    GIANT_CHECK(dusty > swept + 20.0 && rained < open_floor + 5.0);
     // With no map to tell a roof by: the ground's dirt as ever, nothing of what rain brings.
     frame.settings.weather_cover = false;
     const auto blind = draw({.streaks = 1.0f, .algae = 1.0f});
@@ -12433,11 +12487,11 @@ GIANT_TEST("render: d3d12 rain streaks, algae and the ground's dirt lie on a wal
         const RenderStats alone = renderer->last_stats();
         const auto plain_under = draw({.roof = true});
         const auto worn_under = draw({.streaks = 1.0f, .algae = 1.0f, .ground = 1.0f, .roof = true});
-        const Seen up_high = look(worn, plain, 2.4, 3.6), at_foot = look(worn, plain, 0.1, 0.5), inside = look(worn_under, plain_under, 0.1, 3.6);
+        const Seen up_high = look(worn, plain, 2.4, 3.6), at_foot = look(worn, plain, 0.1, 0.5), indoors = look(worn_under, plain_under, 0.1, 3.6);
         std::printf("the same with no sky: streaks darken %d, algae greens %d; under a roof darker %d green %d\n", up_high.darker, at_foot.green,
-                    inside.darker, inside.green);
+                    indoors.darker, indoors.green);
         GIANT_CHECK(alone.weather_cover && !alone.sky);
-        GIANT_CHECK(up_high.darker >= 5 && at_foot.green >= 5 && inside.darker == 0 && inside.green == 0);
+        GIANT_CHECK(up_high.darker >= 5 && at_foot.green >= 5 && indoors.darker == 0 && indoors.green == 0);
         // (The ground's soil alone, no other grime in the scene: none under a roof either.)
         frame.plain_ground.emplace().base_color = {0.05f, 0.05f, 0.05f};
         const Seen soil = look(draw({.seam = 0.5f}), plain, 0.0, 0.2), soil_under = look(draw({.roof = true, .seam = 0.5f}), plain_under, 0.0, 0.5);
@@ -15946,6 +16000,87 @@ GIANT_TEST("render: d3d12 an eye: a black pupil in a coloured iris with a dark r
             frame.view.position = from;
             GIANT_CHECK(!draw().empty());
         }
+        // (Two shaders share the screen, ps_people where skin and eyes may be and ps_main for the rest: a plain thing
+        // is the same in either, and neither leaves a pixel out.)
+        looks[0].tear_line = 0.0f;
+        frame.view.position = {300.0, 0.5, 0.0};
+        materials[1].base_color = {0.4f, 0.4f, 0.4f};
+        frame.lighting.background = {1.0f, 0.0f, 1.0f};
+        const RenderSettings before = frame.settings;
+        for (const int kind : {0, 1, 2, 3}) { // (2 and 3 with every target shading has: gloss, reflections, skin's light set aside)
+            const bool eye = (kind & 1) == 0;
+            const bool all = kind >= 2;
+            frame.settings.reflections = all;
+            frame.settings.screen_space_reflections = all;
+            frame.settings.subsurface_scattering = all;
+            materials[0].eye_look = eye ? 0u : k_no_eye_look;
+            instances[1].position = DVec3{300.0, 0.005, 50.0};
+            const std::vector<u8> alone = draw();
+            GIANT_CHECK(renderer->last_stats().people_pass == eye);
+            instances[1].position = DVec3{300.0, 0.005, 0.25 + 0.5};
+            materials[1].skin_look = k_no_skin_look;
+            const std::vector<u8> by_plain = draw();
+            materials[1].skin_look = 0;
+            const std::vector<u8> by_skin = draw();
+            GIANT_CHECK(renderer->last_stats().people_pass);
+            int shared = 0; // pixels of the thing under the lid
+            int other = 0;  // of those, not the same by skin as by a plain lid
+            int lid = 0;
+            int empty = 0; // background shown through
+            for (u32 y = 1; y + 1 < k_h; ++y) {
+                for (u32 x = 0; x < k_w; ++x) {
+                    const auto far_off = [&](const std::vector<u8>& image, u32 row) {
+                        const auto was = at(alone, x, row);
+                        const auto now = at(image, x, row);
+                        return std::max({std::abs(was[0] - now[0]), std::abs(was[1] - now[1]), std::abs(was[2] - now[2])}) > (all ? 8 : 1); // (reflections of the lid itself)
+                    };
+                    const auto p = at(by_skin, x, y);
+                    empty += p[0] > 200 && p[1] < 30 && p[2] > 200 ? 1 : 0;
+                    if (far_off(by_plain, y - 1) || far_off(by_plain, y) || far_off(by_plain, y + 1)) {
+                        ++lid;
+                    } else {
+                        ++shared;
+                        other += far_off(by_skin, y) ? 1 : 0;
+                    }
+                }
+            }
+            std::printf("    %s beside skin%s: %d pixels, %d not as beside a plain thing; lid %d, background through %d\n",
+                        eye ? "an eye" : "a plain thing", all ? " (all targets)" : "", shared, other, lid, empty);
+            GIANT_CHECK(shared > 500 && lid > 100 && other == 0 && empty == 0);
+        }
+        // (A speck of skin over a plain thing: a few squares of the screen are the other shader's, and the thing is the
+        // same across their edges.)
+        materials[0].eye_look = k_no_eye_look;
+        for (const bool all : {false, true}) {
+            frame.settings.reflections = all;
+            frame.settings.screen_space_reflections = all;
+            frame.settings.subsurface_scattering = all;
+            instances[1].scale = {0.02f, 0.02f, 0.02f};
+            instances[1].position = DVec3{300.0, 0.005, 50.0};
+            const std::vector<u8> alone = draw();
+            GIANT_CHECK(!renderer->last_stats().people_pass);
+            instances[1].position = DVec3{300.1, 0.005, 0.1};
+            const std::vector<u8> speck = draw();
+            const u32 squares = renderer->last_stats().people_pixels;
+            int changed = 0;
+            int by_edges = 0; // of those, along the squares' edges or past them
+            for (u32 y = 0; y < k_h; ++y) {
+                for (u32 x = 0; x < k_w; ++x) {
+                    const auto was = at(alone, x, y);
+                    const auto now = at(speck, x, y);
+                    const int one = std::max({std::abs(was[0] - now[0]), std::abs(was[1] - now[1]), std::abs(was[2] - now[2])}) > 2 ? 1 : 0;
+                    changed += one;
+                    by_edges += (x % 8 == 0 || x % 8 == 7) || (y % 8 == 0 || y % 8 == 7) ? one : 0;
+                }
+            }
+            std::printf("    a speck of skin%s: %u of %u pixels by people's shader, %d changed, %d by the squares' edges\n", all ? " (all targets)" : "", squares, k_w * k_h, changed, by_edges);
+            GIANT_CHECK(squares >= 64 && squares < k_w * k_h / 2);
+            GIANT_CHECK(changed < 30 && by_edges == 0);
+        }
+        instances[1].scale = {1.0f, 1.0f, 1.0f};
+        materials[0].eye_look = 0;
+        frame.lighting.background = {};
+        frame.settings = before;
         instances.pop_back();
         materials.pop_back();
         frame.skin_looks = {};

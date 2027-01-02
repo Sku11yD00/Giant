@@ -1590,6 +1590,8 @@ Json render_settings_json(const EditorState& state) {
               {"near_light", s.near_light},
               {"half_size_bounce", s.half_size_bounce},
               {"sun_pass", s.sun_pass},
+              {"people_pass", s.people_pass},
+              {"people_pixels", s.people_pixels},
               {"open_pass", s.open_pass},
               {"edge_pass", s.edge_pass},
               {"edge_room", s.edge_room},
@@ -2272,7 +2274,10 @@ CommandResult make_breakable(const Json& args, EditorState& state, CommandContex
         for (u32 n = 2; taken(out); ++n) out = name + " " + std::to_string(n);
         return out;
     };
-    const auto make = [&](const Entity& e, Kind& kind) {
+    const auto make = [&](const Entity& placed, Kind& kind) {
+        // (How abandoned it is stays the placement's own to change: written into its pieces, theirs would win.)
+        Entity e = placed;
+        e.material.grime.abandoned.reset();
         world::Kit kit;
         kit.breakable = true;
         // (What carries a mirror or is drawn as glass is of glass unless it says otherwise.)
@@ -2412,9 +2417,14 @@ CommandResult make_breakable(const Json& args, EditorState& state, CommandContex
         // (A floor every house of a street stands on would make them one building.)
         if (all && std::min(size.x, size.z) > 20.0f && size.y < 0.25f * std::min(size.x, size.z)) { skip("the ground"); continue; }
         std::vector<usize>& like = by_mesh[mesh];
+        // (However abandoned each is: its placement's, not its kit's.)
+        const auto alike = [](world::Material a, const world::Material& b) {
+            a.grime.abandoned = b.grime.abandoned;
+            return a == b;
+        };
         const auto same = std::find_if(like.begin(), like.end(), [&](usize k) {
             const Entity& first = *kinds[k].first;
-            return first.shape == e->shape && first.material == e->material && first.mirror.on == e->mirror.on && first.parts == e->parts && (e->shape == world::Shape::mesh || first.transform.scale == e->transform.scale);
+            return first.shape == e->shape && alike(first.material, e->material) && first.mirror.on == e->mirror.on && first.parts == e->parts && (e->shape == world::Shape::mesh || first.transform.scale == e->transform.scale);
         });
         usize at = 0;
         if (same != like.end()) {
@@ -3059,6 +3069,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              kit.cuts = args.value("cut_ways", kit.cuts);
              kit.in_turn = cut_before != nullptr ? cut_before->in_turn : cut_how.has_value();
              std::vector<EntityId> sources;
+             std::optional<float> abandoned; // (the placement's, of the sources' own)
              DVec3 origin{};
              if (precut) {
                  kit.pieces = std::move(*precut);
@@ -3118,6 +3129,14 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                      p.transform.position = p.transform.position - origin;
                      kit.pieces.push_back(std::move(p));
                  }
+                 // How abandoned they all are is the placement's to say and to change: in its pieces, theirs would win.
+                 // (Where they differ each keeps its own.)
+                 abandoned = kit.pieces.front().material.grime.abandoned;
+                 if (std::all_of(kit.pieces.begin(), kit.pieces.end(), [&](const world::KitPiece& p) { return p.material.grime.abandoned == abandoned; })) {
+                     for (world::KitPiece& p : kit.pieces) p.material.grime.abandoned.reset();
+                 } else {
+                     abandoned.reset();
+                 }
              }
              auto change = std::make_shared<KitChange>();
              change->name = name;
@@ -3133,6 +3152,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                  placed->shape = world::Shape::kit;
                  placed->kit = name;
                  placed->transform.position = origin;
+                 placed->material.grime.abandoned = abandoned;
                  const EntityId id = state.scene.add(*placed);
                  if (id == 0) {
                      change->apply(state.scene, false);

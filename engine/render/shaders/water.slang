@@ -3818,11 +3818,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // (Over both at once where what lies under the water shows, `air` being what is taken off that: the clouds and
     // the fog looked up twice over were half a millisecond and more of a screen of water, PC water_cost2, water_mouthcost1.)
     if (sky_on && (parts_off & k_off_air) == 0u) {
-        [branch] if (shows_through) {
-            under_sky_lit(sky, e, f, color, air, v, distance, uint2(pixel), through);
-        } else {
-            color = under_sky_lit(sky, e, f, color, v, distance, uint2(pixel), through);
-        }
+        under_sky_lit(sky, e, f, color, air, v, distance, uint2(pixel), through);
     }
     if (have && (parts_off & k_off_air) == 0u) {
         float unused = 1.0;
