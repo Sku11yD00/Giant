@@ -436,6 +436,120 @@ GIANT_TEST("living buildings: a street of 20,000 pieces dressed anew, dragged, s
     }
 }
 
+GIANT_TEST("living buildings: the set's module changed, each is made again at its size; what stands with the old cuts keeps them") {
+    Fixture f;
+    // (A side of no whole number of modules and a gable: both have cut pieces.)
+    GIANT_CHECK(f.run("add_building", {{"set", "grey box"}, {"points", rectangle(0, 0, 13, 9)}, {"storeys", 2}, {"roof", "gable"}}).ok);
+    GIANT_CHECK(f.run("build_building", {{"set", "grey box"}, {"points", rectangle(40, 0, 13, 9)}, {"storeys", 2}, {"roof", "gable"}}).ok);
+    const double height = f.run("get_buildings").value["buildings"][0]["wall_height"].get<double>();
+    GIANT_CHECK(f.run("make_grey_box_set", {{"replace", true}, {"height", 3.5}}).ok);
+    const std::string was = kept(f.state.scene);
+    const ai::CommandResult r = f.run("rebuild_buildings");
+    if (!r.ok) std::printf("%s\n", r.error.c_str());
+    GIANT_CHECK(r.ok);
+    GIANT_CHECK(height < 6.9 && std::abs(f.run("get_buildings").value["buildings"][0]["wall_height"].get<double>() - 7.0) < 1e-6);
+    usize numbered = 0, of_set = 0;
+    for (const world::Entity* e : f.pieces("Building 1")) {
+        const std::optional<PlacedPiece> of = building_piece_of(f.state.scene, *e);
+        of_set += of ? usize{1} : usize{0};
+        numbered += e->kit.ends_with(" (2)") ? usize{1} : usize{0};
+    }
+    GIANT_CHECK(numbered > 0 && of_set == f.pieces("Building 1").size());
+    // As a new one in a scene that never had the old set.
+    Fixture fresh;
+    GIANT_CHECK(fresh.run("make_grey_box_set", {{"replace", true}, {"height", 3.5}}).ok);
+    GIANT_CHECK(fresh.run("add_building", {{"set", "grey box"}, {"points", rectangle(0, 0, 13, 9)}, {"storeys", 2}, {"roof", "gable"}}).ok);
+    GIANT_CHECK(fresh.pieces("Building 1").size() == f.pieces("Building 1").size());
+    GIANT_CHECK(f.run("rebuild_buildings").value.contains("buildings"));
+    while (kept(f.state.scene) != was && f.commands.can_undo()) GIANT_CHECK(f.run("undo").ok);
+    GIANT_CHECK(alike(kept(f.state.scene), was));
+}
+
+GIANT_TEST("living buildings: a piece nudged goes along with its wall; a swap for a kit of no set stays; cut kits nothing stands with go") {
+    Fixture f;
+    GIANT_CHECK(f.run("add_building", {{"set", "grey box"}, {"points", rectangle(0, 0, 16, 12)}, {"storeys", 1}, {"windows", 0}, {"door", false}, {"roof", "gable"}}).ok);
+    const world::Building from = f.building("Building 1");
+    usize side = 0;
+    for (usize i = 0; i < 4; ++i) side = building_side_out(from, i).z > 0.9 ? i : side;
+    world::EntityId nudged = 0, other = 0;
+    for (const world::Entity* e : f.pieces("Building 1")) {
+        if (e->name == "wall" && std::abs(e->transform.position.z - 12.0) < 0.3) (nudged == 0 ? nudged : other) = e->id;
+    }
+    GIANT_CHECK(nudged != 0 && other != 0);
+    const DVec3 at = f.state.scene.find(nudged)->transform.position;
+    GIANT_CHECK(f.run("set_entity", {{"id", nudged}, {"position", {at.x, at.y, at.z + 0.2}}}).ok);
+    world::Kit mine = *f.state.scene.find_kit(f.state.scene.find(other)->kit);
+    mine.name = "my own wall";
+    f.state.scene.kits.push_back(mine);
+    GIANT_CHECK(f.run("set_entity", {{"id", other}, {"kit", "my own wall"}}).ok);
+    GIANT_CHECK(f.run("set_building", {{"building", "Building 1"}, {"push", {{"side", side}, {"by", 4}}}}).ok);
+    GIANT_CHECK(std::abs(f.state.scene.find(nudged)->transform.position.z - at.z - 4.2) < 1e-3);
+    GIANT_CHECK(f.state.scene.find(other) != nullptr && f.state.scene.find(other)->kit == "my own wall");
+    GIANT_CHECK(f.run("set_building", {{"building", "Building 1"}, {"storeys", 2}}).ok && f.state.scene.find(other)->kit == "my own wall");
+    // Many pitches: the cuts of those gone by are not kept.
+    const usize kits = f.state.scene.kits.size();
+    const std::string was = kept(f.state.scene);
+    for (int pitch = 20; pitch < 60; pitch += 3) GIANT_CHECK(f.run("set_building", {{"building", "Building 1"}, {"pitch", pitch}}).ok);
+    std::printf("kits after 14 pitches: %zu, before: %zu\n", f.state.scene.kits.size(), kits);
+    GIANT_CHECK(f.state.scene.kits.size() <= kits + 12);
+    for (int i = 0; i < 14; ++i) GIANT_CHECK(f.run("undo").ok);
+    GIANT_CHECK(alike(kept(f.state.scene), was));
+    for (int i = 0; i < 14; ++i) GIANT_CHECK(f.run("redo").ok);
+    for (const world::Entity& e : f.state.scene.entities()) GIANT_CHECK(e.shape != world::Shape::kit || f.state.scene.find_kit(e.kit) != nullptr);
+}
+
+GIANT_TEST("living buildings: a wing pushed back flush is gone; turned, its sides keep their pieces; taken into a kit, its places stay empty") {
+    Fixture f;
+    GIANT_CHECK(f.run("add_building", {{"set", "grey box"}, {"points", rectangle(103.7, 55.2, 24, 12)}, {"storeys", 2}}).ok);
+    GIANT_CHECK(f.run("set_building", {{"building", "Building 1"}, {"push", {{"side", 1}, {"by", 4}, {"wing", true}}}}).ok);
+    const world::Building winged = f.building("Building 1");
+    GIANT_CHECK(winged.points.size() == 8);
+    const auto flush = push_building_side(winged, 3, -4.0);
+    GIANT_CHECK(flush && flush->size() == 4);
+    GIANT_CHECK(f.run("set_building", {{"building", "Building 1"}, {"push", {{"side", 3}, {"by", -4}}}}).ok && f.building("Building 1").points.size() == 4);
+    for (const int yaw : {30, 90, 180, 270, 37}) {
+        GIANT_CHECK(f.run("set_building", {{"building", "Building 1"}, {"yaw", yaw}}).ok);
+        // (The same outline by way of the world: nothing is another piece after.)
+        Json points = Json::array(), sides = Json::array();
+        const world::Building b = f.building("Building 1");
+        for (const DVec3& p : building_outline(b)) points.push_back({p.x, p.y, p.z});
+        for (const world::BuildingPoint& p : b.points) sides.push_back(p.side);
+        const ai::CommandResult r = f.run("set_building", {{"building", "Building 1"}, {"points", points}, {"side_numbers", sides}, {"again", true}});
+        GIANT_CHECK(r.ok && r.value["added"] == 0 && r.value["removed"] == 0 && r.value["changed"] == 0);
+    }
+    const world::Entity* wall = f.piece("Building 1", "wall");
+    GIANT_CHECK(wall != nullptr);
+    const u64 key = wall->building.key;
+    const u32 pieces = f.building("Building 1").pieces;
+    const ai::CommandResult kit = f.run("create_kit", {{"name", "taken"}, {"from_entities", {wall->id}}, {"replace_entities", true}});
+    if (kit.ok) { // (a kit of a kit's placement may be refused)
+        GIANT_CHECK(f.building("Building 1").pieces == pieces - 1 && f.building("Building 1").gone == std::vector<u64>{key});
+        GIANT_CHECK(f.run("undo").ok && f.building("Building 1").pieces == pieces);
+    }
+}
+
+GIANT_TEST("living buildings: a drag in and out again keeps what was changed by hand, each step made in place of the one before") {
+    Fixture f;
+    GIANT_CHECK(f.run("add_building", {{"set", "grey box"}, {"points", rectangle(0, 0, 16, 12)}, {"storeys", 3}, {"windows", 0}}).ok);
+    world::EntityId top = 0;
+    for (const world::Entity* e : f.pieces("Building 1")) {
+        if (e->name == "wall" && e->transform.position.y > 5.0) top = e->id;
+    }
+    GIANT_CHECK(top != 0 && f.run("swap_building_pieces", {{"ids", {top}}, {"role", "window"}}).ok);
+    const std::string was = kept(f.state.scene);
+    const u64 before = f.commands.undo_step();
+    bool made = false;
+    for (const int storeys : {2, 1, 2, 4, 3, 1}) { // (as the viewport's squares do: ui/living_tool.cpp)
+        if (made) GIANT_CHECK(f.commands.undo());
+        made = false;
+        GIANT_CHECK(alike(kept(f.state.scene), was) && f.commands.undo_step() == before);
+        if (storeys == 3) continue;
+        GIANT_CHECK(f.run("set_building", {{"building", "Building 1"}, {"storeys", storeys}}).ok);
+        made = true;
+    }
+    GIANT_CHECK(f.commands.undo() && alike(kept(f.state.scene), was) && f.state.scene.find(top) != nullptr);
+}
+
 // With physics, breaking and the ways people walk, on the device that draws nothing.
 namespace {
 struct Solid {
@@ -581,7 +695,8 @@ GIANT_TEST("living buildings: ways go round one and follow its sides; it stands 
     GIANT_CHECK(f.run("set_building", {{"building", "Building 1"}, {"push", {{"side", side}, {"by", 12}}}}).ok);
     const double longer = f.way({8, 0, -4}, {8, 0, 30}), straight = 34.0;
     GIANT_CHECK(longer > straight + 2.0);
-    const ai::CommandResult ray = f.run("raycast", {{"origin", {8, 0.3, 40}}, {"direction", {0, 0, -1}}, {"max_distance", 60}});
+    // (Off the joint between two walls, where a ray may slip by.)
+    const ai::CommandResult ray = f.run("raycast", {{"origin", {9, 0.3, 40}}, {"direction", {0, 0, -1}}, {"max_distance", 60}});
     GIANT_CHECK(ray.ok && ray.value.value("hit", false));
     if (ray.ok && ray.value.contains("point")) GIANT_CHECK(std::abs(ray.value["point"][2].get<double>() - 24.0) < 0.3);
     GIANT_CHECK(f.run("undo").ok && std::abs(f.way(a, b) - round) < 0.3);

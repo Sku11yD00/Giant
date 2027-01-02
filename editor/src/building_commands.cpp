@@ -1703,7 +1703,7 @@ struct KitMaker {
     const BuildingSet& set;
     std::vector<world::Kit> made;
     std::unordered_map<const BuildingPiece*, std::string> kit_of;
-    std::unordered_set<std::string> cuts_done; // cut kits checked or made in this step
+    std::unordered_map<std::string, std::string> cuts_done; // cut kits checked or made in this step: the kit by the cut's name
     bool any_cut = false; // a file was cut to break in this step (its cuts are let go with the maker)
     Fetch* fetch = nullptr; // where its files come from (none: read here). One on its way: its kit's name is ""
     std::unordered_set<std::string> cuts_waiting{};
@@ -1881,7 +1881,7 @@ struct KitMaker {
         if (by.y == 1.0f && by.z == 1.0f) std::snprintf(tail, sizeof tail, " cut %.4f%s", static_cast<double>(by.x), end_of_row);
         else std::snprintf(tail, sizeof tail, " cut %.4f %.4f %.4f%s", static_cast<double>(by.x), static_cast<double>(by.y), static_cast<double>(by.z), end_of_row);
         const std::string cut_name = clipped(name, world::k_max_name_bytes - std::strlen(tail)) + tail;
-        if (cuts_done.contains(cut_name)) return cut_name;
+        if (const auto done = cuts_done.find(cut_name); done != cuts_done.end()) return done->second;
         if (name.empty() || cuts_waiting.contains(cut_name)) return std::string(); // (its files are on their way)
         const world::Kit* source = state.scene.find_kit(name);
         if (source == nullptr) {
@@ -2018,18 +2018,30 @@ struct KitMaker {
             }
             return had == like;
         };
-        const world::Kit* had = state.scene.find_kit(cut_name);
-        if (had == nullptr) {
-            const auto m = std::find_if(made.begin(), made.end(), [&](const world::Kit& k) { return k.name == cut_name; });
-            if (m != made.end()) had = &*m;
-        }
-        if (had != nullptr) {
-            // (One a scene made before holds its pieces scaled: it stands as it is, its buildings with it.)
-            if (!same(*had, cut) && !same(*had, scaled)) {
+        // (One a scene made before holds its pieces scaled: it stands as it is, its buildings with it. One cut from the kit
+        // as it was before, its set's module since changed, stays what stands with it: this one is numbered "(2)" up.)
+        const world::Kit* had = nullptr;
+        for (usize number = 1;; ++number) {
+            if (number > 99) {
                 why = "a kit named \"" + cut_name + "\" is something else: rename it";
                 return std::nullopt;
             }
-        } else {
+            if (number > 1) {
+                const std::string digits = " (" + std::to_string(number) + ")";
+                cut.name = clipped(name, world::k_max_name_bytes - std::strlen(tail) - digits.size()) + tail + digits;
+            }
+            had = state.scene.find_kit(cut.name);
+            if (had == nullptr) {
+                const auto m = std::find_if(made.begin(), made.end(), [&](const world::Kit& k) { return k.name == cut.name; });
+                if (m != made.end()) had = &*m;
+            }
+            if (had == nullptr) break;
+            world::Kit like = cut, like_scaled = scaled;
+            like_scaled.name = cut.name;
+            if (same(*had, like) || same(*had, like_scaled)) break;
+        }
+        const std::string kit_name = cut.name;
+        if (had == nullptr) {
             // The stretched meshes now, while editing (a file is read for them); playing, or where one cannot
             // be made, the piece is scaled.
             const bool editing = state.meshes != nullptr && (state.play == nullptr || !state.play->playing());
@@ -2061,8 +2073,8 @@ struct KitMaker {
             }
             made.push_back(std::move(cut));
         }
-        cuts_done.insert(cut_name);
-        return cut_name;
+        cuts_done.emplace(cut_name, kit_name);
+        return kit_name;
     }
 };
 
@@ -2249,11 +2261,17 @@ std::optional<PlacedPiece> building_piece_of(const world::Scene& scene, const wo
     const usize at = e.kit.rfind(" cut ");
     if (at == std::string::npos) return std::nullopt;
     const std::string base = e.kit.substr(0, at);
-    const char* tail = e.kit.c_str() + at + 5;
+    // (Less the number of one cut beside an older kit's: "... cut 0.5000 (2)".)
+    std::string cut_kit = e.kit;
+    if (const usize open = cut_kit.rfind(" ("); open != std::string::npos && open > at && cut_kit.back() == ')' && open + 3 < cut_kit.size() &&
+                                                std::all_of(cut_kit.begin() + static_cast<std::ptrdiff_t>(open) + 2, cut_kit.end() - 1, [](char c) { return c >= '0' && c <= '9'; })) {
+        cut_kit.resize(open);
+    }
+    const char* tail = cut_kit.c_str() + at + 5;
     // One factor or three, spaced, and nothing after but a hip's " far" (the round trip below checks the spelling).
     float x = 0.0f, y = 1.0f, z = 1.0f;
-    const bool far_end = e.kit.ends_with(" far");
-    const char* end = e.kit.c_str() + e.kit.size() - (far_end ? 4 : 0);
+    const bool far_end = cut_kit.ends_with(" far");
+    const char* end = cut_kit.c_str() + cut_kit.size() - (far_end ? 4 : 0);
     int n = 0;
     const char* at_number = tail;
     for (float* v : {&x, &y, &z}) {

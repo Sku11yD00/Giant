@@ -64,8 +64,18 @@ struct Pen {
         return w ? std::optional<ImVec2>(ImVec2(w->x, w->y)) : std::nullopt;
     }
     void line(const DVec3& a, const DVec3& b, ImU32 colour, float thick) const {
-        const auto pa = at(a), pb = at(b);
-        if (pa && pb) draw->AddLine(*pa, *pb, colour, thick * ui);
+        auto pa = at(a), pb = at(b);
+        if (!pa && !pb) return;
+        if (!pa || !pb) { // (one end behind the camera: as far as can be seen)
+            DVec3 seen = pa ? a : b, behind = pa ? b : a;
+            for (int i = 0; i < 20; ++i) {
+                const DVec3 half = (seen + behind) * 0.5;
+                (at(half) ? seen : behind) = half;
+            }
+            (pa ? pb : pa) = at(seen);
+            if (!pa || !pb) return;
+        }
+        draw->AddLine(*pa, *pb, colour, thick * ui);
     }
     // A box's twelve edges: corner i lies high along x, y, z by its bits 1, 2, 4.
     void edges(const std::array<DVec3, 8>& c, ImU32 colour, float thick) const {

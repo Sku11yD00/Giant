@@ -85,7 +85,7 @@ std::vector<u64> place_numbers(const Building& b, const BuildingSet& set, const 
         } else {
             h = mix(2, static_cast<u64>(p.role));
             for (const double v : {p.at.x, p.at.y, p.at.z}) h = mix(h, static_cast<u64>(std::llround(v * 50.0)));
-            h = mix(h, static_cast<u64>(std::llround(static_cast<double>(p.yaw))));
+            h = mix(h, static_cast<u64>((std::llround(static_cast<double>(p.yaw)) % 360 + 360) % 360)); // (half a turn is half a turn either way)
         }
         u64 key = as_number(h);
         while (!taken.insert(key).second) key = as_number(mix(h = mix(h, 3), key));
@@ -122,7 +122,17 @@ std::vector<const world::Entity*> pieces_of_building(const world::Scene& scene, 
 std::string not_here(const EditorState& state, const Building& b, usize found) {
     if (found >= b.pieces || state.world == nullptr || !state.world->active(state.scene_generation) || state.world->all_loaded()) return {};
     return "\"" + b.name + "\" is not all loaded (" + std::to_string(b.pieces - found) + " of its " + std::to_string(b.pieces) +
-           " pieces are in parts of the world further off): go nearer first";
+           " pieces are in parts of the world further off): go nearer first, or load further (set_world_streaming load_radius)";
+}
+
+// Where a piece moved by hand goes when its place does: off the new one as it was off the old (each in its building).
+void carry_by_hand(const Frame& was, const Frame& now, const world::BuildingLink& from, const world::BuildingLink& to, world::Transform& t) {
+    const Quat back{-from.turn.x, -from.turn.y, -from.turn.z, from.turn.w}; // (the old place's turn undone)
+    const Quat turned = normalize(to.turn * back);
+    const DVec3 off = was.to_own(t.position) - DVec3{from.at.x, from.at.y, from.at.z};
+    const Vec3 o = rotate(turned, Vec3{static_cast<float>(off.x), static_cast<float>(off.y), static_cast<float>(off.z)});
+    t.position = now.to_world(DVec3{to.at.x, to.at.y, to.at.z} + DVec3{o.x, o.y, o.z});
+    t.rotation = now.to_world(normalize(turned * was.to_own(t.rotation)));
 }
 
 bool moved_by_hand(const Frame& frame, const world::Entity& e) {
@@ -141,10 +151,11 @@ bool same_shape(const Building& a, const Building& b) {
 // `after` in place of `before` (none: a new one): `again` makes it anew even where nothing of it changed (its set did),
 // `forget` lets go of what was changed by hand. Ok with nothing to say (the step is then whole), a failure, or what it
 // waits for.
-CommandResult plan_step(EditorState& state, const std::optional<Building>& before, Building after, bool again, bool forget, bool background, Step& step) {
+CommandResult plan_step(EditorState& state, const std::optional<Building>& before, Building after, bool again, bool forget, bool background, Step& step,
+                        const std::vector<const world::Entity*>* pieces = nullptr) {
     if (const std::string bad = world::building_problem(after); !bad.empty()) return CommandResult::failure(bad);
     if (const std::string bad = outline_problem(after.points); !bad.empty()) return CommandResult::failure(bad);
-    const std::vector<const world::Entity*> had = before ? pieces_of_building(state.scene, before->id) : std::vector<const world::Entity*>{};
+    const std::vector<const world::Entity*> had = pieces != nullptr ? *pieces : before ? pieces_of_building(state.scene, before->id) : std::vector<const world::Entity*>{};
     if (before) {
         if (const std::string why = not_here(state, *before, had.size()); !why.empty()) return CommandResult::failure(why);
     }
@@ -156,8 +167,7 @@ CommandResult plan_step(EditorState& state, const std::optional<Building>& befor
         for (const world::Entity* e : had) {
             world::Entity to = *e;
             if (moved_by_hand(was, *e)) {
-                to.transform.position = now.to_world(was.to_own(e->transform.position));
-                to.transform.rotation = now.to_world(was.to_own(e->transform.rotation));
+                carry_by_hand(was, now, e->building, e->building, to.transform);
             } else {
                 to.transform.position = now.to_world(DVec3{e->building.at.x, e->building.at.y, e->building.at.z});
                 to.transform.rotation = now.to_world(e->building.turn);
@@ -179,7 +189,9 @@ CommandResult plan_step(EditorState& state, const std::optional<Building>& befor
     by_number.reserve(had.size());
     for (const world::Entity* e : had) by_number.emplace(e->building.key, e);
     std::vector<u64> numbers;
-    std::vector<u8> by_hand; // another piece there by hand
+    // Another piece there by hand: of this set (taken into the plan, cut as its place is), or whatever it was made, left so.
+    enum class Hand : u8 { none, of_set, as_is };
+    std::vector<Hand> by_hand;
     PieceLookup lookup;
     PreparedBuilding made;
     const CommandResult planned = prepare_building(
@@ -191,16 +203,22 @@ CommandResult plan_step(EditorState& state, const std::optional<Building>& befor
                 const u64 number = all[i];
                 if (std::binary_search(after.gone.begin(), after.gone.end(), number)) continue;
                 PiecePlace p = std::move(places[i]);
-                u8 hand = 0;
+                Hand hand = Hand::none;
                 const auto at = by_number.find(number);
-                if (!forget && at != by_number.end() && name_number(at->second->kit) != at->second->building.kit) {
+                if (!forget && at != by_number.end() && (at->second->shape != world::Shape::kit || name_number(at->second->kit) != at->second->building.kit)) {
+                    hand = Hand::as_is;
                     // Swapped by hand: what it was swapped for, where the set has that (its variant where it is still that set).
                     if (const std::optional<PlacedPiece> of = building_piece_of(state.scene, *at->second, &lookup)) {
-                        const bool may = of->role == p.role || (wall_kind(of->role) && wall_kind(p.role));
-                        if (may && !world::pieces_of(set, of->role).empty()) {
-                            if (of->set == &set) p.variant = of->variant;
-                            hand = of->role != p.role || of->set == &set;
+                        // (A roof edge's length is its own: it stays as the swap laid it.)
+                        const bool may = of->role != BuildingRole::roof_edge && (of->role == p.role || (wall_kind(of->role) && wall_kind(p.role)));
+                        if (may && of->set == &set) {
+                            p.variant = of->variant;
                             p.role = of->role;
+                            hand = Hand::of_set;
+                        } else if (may && before && before->look.set != after.look.set && of->set->name == before->look.set && !world::pieces_of(set, of->role).empty()) {
+                            // (Another set for the whole: a window put in by hand is one of the new set's.)
+                            p.role = of->role;
+                            hand = Hand::of_set;
                         }
                     }
                 }
@@ -219,7 +237,7 @@ CommandResult plan_step(EditorState& state, const std::optional<Building>& befor
     used.reserve(had.size());
     for (usize i = 0; i < made.pieces.size(); ++i) {
         world::Entity& piece = made.pieces[i];
-        const world::BuildingLink link{after.id, numbers[i], by_hand[i] != 0 ? u64{0} : name_number(piece.kit),
+        const world::BuildingLink link{after.id, numbers[i], by_hand[i] != Hand::none ? u64{0} : name_number(piece.kit),
                                        {static_cast<float>(piece.transform.position.x), static_cast<float>(piece.transform.position.y), static_cast<float>(piece.transform.position.z)},
                                        piece.transform.rotation};
         world::Transform place;
@@ -235,13 +253,14 @@ CommandResult plan_step(EditorState& state, const std::optional<Building>& befor
         const world::Entity& e = *at->second;
         used.insert(e.id);
         world::Entity to = e;
-        to.kit = piece.kit;
-        to.shape = world::Shape::kit;
+        if (by_hand[i] != Hand::as_is) {
+            to.kit = piece.kit;
+            to.shape = world::Shape::kit;
+        }
         to.building = link;
-        if (world::building_role_from_string(e.name)) to.name = piece.name; // (one named by hand keeps its name)
+        if (by_hand[i] != Hand::as_is && world::building_role_from_string(e.name)) to.name = piece.name; // (one named by hand keeps its name)
         if (!forget && moved_by_hand(was, e)) {
-            to.transform.position = now.to_world(was.to_own(e.transform.position));
-            to.transform.rotation = now.to_world(was.to_own(e.transform.rotation));
+            carry_by_hand(was, now, e.building, link, to.transform);
         } else {
             to.transform = place;
         }
@@ -274,6 +293,38 @@ u64 picked_id(const EditorState& state) {
     return e != nullptr ? e->building.building : 0;
 }
 
+// Takes away the cut kits the step's pieces stood with and nothing stands with now (each new pitch or length cuts its
+// own: they would pile up in the scene). By their places, lowest first.
+std::vector<std::pair<usize, world::Kit>> drop_unused_cuts(EditorState& state, const Step& step, const std::vector<world::Scene::Removed>& away) {
+    std::vector<std::pair<usize, world::Kit>> out;
+    // (A world's cells not loaded may stand with them; a broken piece's damage names how it was cut.)
+    if (state.world != nullptr && state.world->active(state.scene_generation)) return out;
+    if (!state.scene.damage().empty() || !state.scene.game_damage().empty()) return out;
+    std::unordered_set<std::string> maybe;
+    const auto note = [&](const world::Entity& e) {
+        if (e.shape == world::Shape::kit && e.kit.find(" cut ") != std::string::npos) maybe.insert(e.kit);
+    };
+    for (const auto& [from, to] : step.changed) {
+        if (from.kit != to.kit) note(from);
+    }
+    for (const world::Scene::Removed& r : away) note(r.entity);
+    if (maybe.empty()) return out;
+    for (const world::Entity& e : state.scene.entities()) {
+        if (e.shape == world::Shape::kit && maybe.erase(e.kit) != 0 && maybe.empty()) return out;
+    }
+    for (const BuildingSet& s : state.scene.building_sets) {
+        for (const world::BuildingPiece& p : s.pieces) maybe.erase(p.kit);
+    }
+    for (const world::Prefab& p : state.scene.prefabs) {
+        for (const world::Entity& e : p.parts) maybe.erase(e.kit);
+    }
+    for (usize i = 0; i < state.scene.kits.size(); ++i) {
+        if (maybe.contains(state.scene.kits[i].name)) out.emplace_back(i, state.scene.kits[i]);
+    }
+    std::erase_if(state.scene.kits, [&](const world::Kit& k) { return maybe.contains(k.name); });
+    return out;
+}
+
 // Puts a step into the scene (one undo step with what else the command records).
 bool make_step(EditorState& state, CommandContext& context, Step step_in) {
     struct Kept {
@@ -281,6 +332,7 @@ bool make_step(EditorState& state, CommandContext& context, Step step_in) {
         std::vector<EntityId> added;
         std::vector<world::Scene::Removed> away; // what is out of the scene now: those gone, or (undone) those added
         usize place = 0; // the building's in the list
+        std::vector<std::pair<usize, world::Kit>> unused; // cut kits nothing stands with any more, by place
     };
     auto kept = std::make_shared<Kept>();
     kept->step = std::move(step_in);
@@ -325,6 +377,7 @@ bool make_step(EditorState& state, CommandContext& context, Step step_in) {
         }
     };
     put_building(step.before, step.after);
+    kept->unused = drop_unused_cuts(state, step, kept->away);
     keep_picked(state, picked);
     const auto swap_away = [&state, kept](const std::vector<EntityId>& out) {
         std::vector<world::Scene::Removed> back = std::move(kept->away);
@@ -335,6 +388,9 @@ bool make_step(EditorState& state, CommandContext& context, Step step_in) {
         state,
         [&state, kept, put, put_building, swap_away] {
             const u64 was_picked = picked_id(state);
+            for (const auto& [place, kit] : kept->unused) {
+                state.scene.kits.insert(state.scene.kits.begin() + static_cast<std::ptrdiff_t>(std::min(place, state.scene.kits.size())), kit);
+            }
             for (const auto& [from, to] : kept->step.changed) put(from);
             swap_away(kept->added);
             put_building(kept->step.after, kept->step.before);
@@ -351,6 +407,7 @@ bool make_step(EditorState& state, CommandContext& context, Step step_in) {
             swap_away(kept->step.gone);
             for (const auto& [from, to] : kept->step.changed) put(to);
             put_building(kept->step.before, kept->step.after);
+            for (const auto& [place, kit] : kept->unused) std::erase_if(state.scene.kits, [&](const world::Kit& k) { return k.name == kit.name; });
             keep_picked(state, was_picked);
         }));
     return true;
@@ -369,10 +426,11 @@ std::string free_name(const world::Scene& scene) {
     }
 }
 u64 free_id(const world::Scene& scene) {
-    u64 most = 0;
-    for (const Building& b : scene.buildings) most = std::max(most, b.id);
-    for (const world::Entity& e : scene.entities()) most = std::max(most, e.building.building);
-    return most + 1;
+    // (The scene's next entity's number: its pieces take that and more, so no later building gets it again, whether this
+    // one is undone, deleted or has its pieces in cells not loaded.)
+    u64 id = std::max<u64>(scene.next_id(), 1);
+    for (const Building& b : scene.buildings) id = std::max(id, b.id + 1);
+    return id;
 }
 
 Json building_json(const world::Scene& scene, const Building& b) {
@@ -532,6 +590,12 @@ const Building* picked_building(const EditorState& state) {
     return e != nullptr ? building_of(state.scene, *e) : nullptr;
 }
 
+bool building_waits(const EditorState& state, const std::string& name) {
+    return state.building_loads != nullptr && std::any_of(state.building_loads->asks.begin(), state.building_loads->asks.end(), [&](const BuildingLoads::Ask& ask) {
+        return ask.args.contains("building") && ask.args["building"] == name;
+    });
+}
+
 BuildingSet module_of(const world::Scene& scene, const Building& b) {
     const auto at = std::find_if(scene.building_sets.begin(), scene.building_sets.end(), [&](const BuildingSet& s) { return s.name == b.look.set; });
     if (at == scene.building_sets.end()) return {};
@@ -597,6 +661,21 @@ std::optional<std::vector<BuildingPoint>> push_building_side(const Building& b, 
             points.push_back(b.points[i]);
         }
     }
+    // A side pushed flush with the next ones: the steps between them are gone, and what is in one line is one side.
+    bool gone = false;
+    for (usize i = 0; i < points.size() && points.size() > 3;) {
+        if (length_of(less(points[(i + 1) % points.size()], points[i])) < 1e-4) {
+            points.erase(points.begin() + static_cast<std::ptrdiff_t>(i));
+            gone = true;
+        } else {
+            ++i;
+        }
+    }
+    for (usize i = 0; gone && i < points.size() && points.size() > 3;) {
+        const BuildingPoint in = less(points[i], points[(i + points.size() - 1) % points.size()]), on = less(points[(i + 1) % points.size()], points[i]);
+        if (std::abs(cross_of(in, on)) < 1e-6 * length_of(in) * length_of(on) && in.x * on.x + in.z * on.z > 0.0) points.erase(points.begin() + static_cast<std::ptrdiff_t>(i));
+        else ++i;
+    }
     // (Side 0's far end is point 1, the last side's point 0: in order either way, the steps beside them too.)
     for (usize i = 0; i < points.size(); ++i) {
         const auto had = std::find_if(b.points.begin(), b.points.end(), [&](const BuildingPoint& p) { return p.side == points[i].side; });
@@ -639,6 +718,13 @@ std::string outline_problem(const std::vector<BuildingPoint>& points) {
         }
     }
     return {};
+}
+
+void forget_building_pieces(EditorState& state, CommandContext& context, const std::vector<EntityId>& going) {
+    std::optional<std::vector<Building>> before = forget_building_pieces(state.scene, going);
+    if (!before) return;
+    context.record(scene_change(
+        state, [&state, was = std::move(*before)] { state.scene.buildings = was; }, [&state, after = state.scene.buildings] { state.scene.buildings = after; }));
 }
 
 std::optional<std::vector<Building>> forget_building_pieces(world::Scene& scene, const std::vector<EntityId>& going) {
@@ -757,7 +843,12 @@ void register_living_building_commands(ai::CommandRegistry& registry, EditorStat
                  std::vector<BuildingPoint> points;
                  for (const Json& p : args["points"]) {
                      const DVec3 own = frame.to_own(DVec3{p[0].get<double>(), p[1].get<double>(), p[2].get<double>()});
-                     points.push_back({own.x, own.z, 0});
+                     // (One that was there is there to the bit: sums to the world and back must not make it another place.)
+                     BuildingPoint point{own.x, own.z, 0};
+                     for (const BuildingPoint& h : b.points) {
+                         if (std::abs(h.x - point.x) < 1e-5 && std::abs(h.z - point.z) < 1e-5) point = {h.x, h.z, 0};
+                     }
+                     points.push_back(point);
                  }
                  if (args.contains("side_numbers")) {
                      const Json& numbers = args["side_numbers"];
@@ -809,9 +900,15 @@ void register_living_building_commands(ai::CommandRegistry& registry, EditorStat
     const auto make_all = [&state](const std::vector<std::pair<Building, Building>>& all, bool again, bool background, CommandContext& context) {
         std::vector<Step> steps;
         Json waiting = Json::array();
+        std::unordered_map<u64, std::vector<const world::Entity*>> pieces; // (each one's, in one look over the scene)
+        for (const auto& [before, after] : all) pieces.emplace(before.id, std::vector<const world::Entity*>{});
+        for (const world::Entity& e : state.scene.entities()) {
+            if (e.building.building == 0 || e.person != 0) continue;
+            if (const auto at = pieces.find(e.building.building); at != pieces.end()) at->second.push_back(&e);
+        }
         for (const auto& [before, after] : all) {
             Step step;
-            const CommandResult r = plan_step(state, before, after, again, false, background, step);
+            const CommandResult r = plan_step(state, before, after, again, false, background, step, &pieces[before.id]);
             if (!r.ok) return CommandResult::failure(before.name + ": " + r.error);
             if (r.value.contains("loading")) {
                 for (const Json& m : r.value["meshes"]) {

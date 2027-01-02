@@ -40,7 +40,12 @@ void add_living_building_card(ai::CommandRegistry& commands, EditorState& state)
          .draw = [s, &commands, naming](const world::Entity& e, DetailsEdit& edit) {
              const world::Building* of = building_of(s->scene, e);
              if (of == nullptr) return;
-             const world::Building b = *of; // (a command below may change it while the card is drawn)
+             // (A command below may change either while the card is drawn.)
+             const world::Building b = *of;
+             const world::EntityId picked = e.id;
+             const bool waits = building_waits(*s, b.name);
+             if (waits) ImGui::TextDisabled("Loading its pieces...");
+             ImGui::BeginDisabled(waits);
              const auto run = [&](const char* command, Json args) {
                  if (s->play != nullptr && s->play->playing()) edit.run(command, std::move(args));
                  else build_next_frame(commands, *s, command, std::move(args));
@@ -93,7 +98,7 @@ void add_living_building_card(ai::CommandRegistry& commands, EditorState& state)
              tick("Stairs between storeys", "stairs", b.look.stairs, "Stairs, and the holes they come through.");
              float yaw = b.yaw;
              if (held_edit("Turn", yaw, [](float& v) { ImGui::SliderFloat("Turn", &v, -180.0f, 180.0f, "%.0f degrees", ImGuiSliderFlags_AlwaysClamp); })) set("yaw", yaw);
-             item_help("Turn", "Turns the whole building about its first corner.");
+             item_help("Turn", "Turns the whole building.");
              if (ImGui::Button("New variation")) set("seed", other_building_seed(b.seed));
              item_help("New variation", "Another mix of the set's variants in the same shape.", "V");
              ImGui::SameLine();
@@ -108,7 +113,7 @@ void add_living_building_card(ai::CommandRegistry& commands, EditorState& state)
              }
              ImGui::EndDisabled();
              item_help("Paste look", "Gives it the look copied from another; its shape stays.");
-             bool alone = s->building_part == e.id;
+             bool alone = s->building_part == picked;
              if (ImGui::Checkbox("This piece alone", &alone)) edit.run("pick_building_part", {{"alone", alone}});
              item_help("This piece alone", "Move, swap or delete only the picked piece (or double click it). What you change by hand stays when the building is made again.");
              if (ImGui::Button("Forget changes by hand")) run("set_building", {{"building", b.name}, {"forget", true}});
@@ -116,6 +121,7 @@ void add_living_building_card(ai::CommandRegistry& commands, EditorState& state)
              ImGui::SameLine();
              if (ImGui::Button("Let go")) edit.run("release_building", {{"building", b.name}});
              item_help("Let go", "Its pieces stay as plain placed pieces and no longer follow.");
+             ImGui::EndDisabled();
          }});
     GIANT_ASSERT(added, "a Details card named Living building already");
 }

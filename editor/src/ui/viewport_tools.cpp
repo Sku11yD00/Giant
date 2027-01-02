@@ -49,6 +49,7 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
     ImGuizmo::BeginFrame();
     if (playing(m_state) || m_state.game_mode) {
         m_dragging = false;
+        m_living_do = LivingDo::nothing;
         m_drop.valid = false;
         m_state.nav_view.drawn = 0;
         m_state.nav_view.lines = 0;
@@ -71,6 +72,7 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
     }
     const ImVec2 at = ImGui::GetIO().MousePos;
     // (A living building's squares with the Build tool too, until a point is down: a new one is shaped at once.)
+    if (blocking) m_living_do = LivingDo::nothing;
     const bool living = !blocking && m_build_points.empty() &&
                         draw_living(at.x >= view_min_x && at.y >= view_min_y && at.x < view_max_x && at.y < view_max_y && over_viewport());
     if (!building && !blocking) {
@@ -85,7 +87,7 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
     const ImGuiIO& io = ImGui::GetIO();
     const ImVec2 mouse = io.MousePos;
     const bool in_view = mouse.x >= view_min_x && mouse.y >= view_min_y && mouse.x < view_max_x && mouse.y < view_max_y && over_viewport();
-    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !living) {
         m_pressed_in_view = in_view && !m_state.mouse_tool_active();
         m_pressed_on_handles = ImGuizmo::IsOver() || ImGuizmo::IsUsing();
         m_press_x = mouse.x;
@@ -230,6 +232,7 @@ void ViewportTools::draw_build(bool in_view) {
     const float ui = ImGui::GetFontSize() / 13.0f;
     ImDrawList* draw = ImGui::GetBackgroundDrawList();
     const auto say = [&](const std::string& text, ImU32 colour) {
+        if (m_living_over) return; // (a living building's square says what it does)
         const ImVec2 at(mouse.x + ImGui::GetFontSize() * 1.2f, mouse.y - ImGui::GetFontSize() * 1.6f);
         const ImVec2 size = ImGui::CalcTextSize(text.c_str());
         const float pad = ImGui::GetStyle().FramePadding.x;
@@ -430,7 +433,7 @@ void ViewportTools::draw_waiting() {
     if (m_state.building_loads == nullptr || m_state.building_loads->asks.empty()) return;
     const ImGuiIO& io = ImGui::GetIO();
     // (With the Build tool in hand Esc takes its points first: draw_build.)
-    if (m_state.tool.kind != ViewportTool::Kind::build && m_state.tool.kind != ViewportTool::Kind::blockout && !m_escape_taken && !io.WantTextInput && over_viewport() && !m_state.mouse_tool_active() && ImGui::IsKeyPressed(ImGuiKey_Escape)) (void)drop_waiting_build(m_state);
+    if (m_state.tool.kind != ViewportTool::Kind::build && m_state.tool.kind != ViewportTool::Kind::blockout && !m_escape_taken && m_living_do == LivingDo::nothing && !io.WantTextInput && over_viewport() && !m_state.mouse_tool_active() && ImGui::IsKeyPressed(ImGuiKey_Escape)) (void)drop_waiting_build(m_state);
     ImDrawList* const draw = ImGui::GetBackgroundDrawList();
     const float ui = ImGui::GetFontSize() / 13.0f;
     const float width = io.DisplaySize.x;

@@ -20,8 +20,12 @@ std::string building_problem(const Building& b) {
         return "points must be 3 to " + std::to_string(k_max_building_points) + " corners";
     }
     for (const BuildingPoint& p : b.points) {
-        if (!std::isfinite(p.x) || !std::isfinite(p.z)) return "points must be finite";
+        if (!(std::abs(p.x) <= 1e6) || !(std::abs(p.z) <= 1e6)) return "points must be within 1,000 km of its place";
     }
+    for (const double v : {b.position.x, b.position.y, b.position.z}) {
+        if (!(std::abs(v) <= 1e8)) return "position must be within 100,000 km";
+    }
+    if (!(std::abs(b.yaw) <= 360.0f)) return "yaw must be -360 to 360";
     std::vector<u32> sides;
     for (const BuildingPoint& p : b.points) sides.push_back(p.side);
     std::sort(sides.begin(), sides.end());

@@ -209,11 +209,22 @@ private:
     world::Building m_living_from;
     double m_living_along_from = 0.0;
     DVec3 m_living_ground_from{};
-    double m_living_by = 0.0, m_living_made = 0.0; // how far it is dragged, and as far as it was made again
-    DVec3 m_living_moved{}, m_living_moved_made{};
+    double m_living_by = 0.0;    // how far its side or storeys are dragged
+    DVec3 m_living_moved{};      // how far the whole
+    bool m_living_screen = false; // seen nearly along its line: the pointer's way up and down the screen counts
+    float m_living_per_point = 0.0f, m_living_press_y = 0.0f;
+    double m_living_reach = 0.0; // the furthest one drag goes: a few times how far off it was taken hold of
+    world::Building m_living_shown; // what the drag makes of it (the last that could be)
+    world::Building m_living_stands; // what stands now
+    bool m_living_refused = false;
+    u64 m_living_step = 0; // the undo step this drag made (0: none yet): each of its steps is made in place of the one before
+    u64 m_living_before = 0; // the undo step before it
+    f64 m_living_again = 0.0; // when to ask again for one whose files are not read yet
     std::string m_living_note;  // why the last was refused, beside the pointer until the next press
     float m_living_ms = 0.0f;   // how long making it again took: a dear one is made when let go
-    u64 m_living_drag = 0;
+    bool m_living_over = false; // the pointer is on a square
+    // Makes the drag's shape in place of its step before; false: not yet (its files are on their way) or refused.
+    bool living_make(const world::Building& to, bool wing, bool last);
     // Modeling: the entity, what is picked (by points, edges or faces), the handles' kind, and an edit being
     // dragged out before it is made (its preview a copy of the model with the edit done).
     enum class ModelPick : u8 { points, edges, faces };
