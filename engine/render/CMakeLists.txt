@@ -21,6 +21,7 @@ giant_module(render
     src/voxel_light.cpp
     src/voxel_bodies.cpp
     src/voxel_lamps.cpp
+    src/glow_lights.cpp
     src/voxel_ground.cpp
     src/bolt_shape.cpp
     src/exposure.cpp
@@ -231,6 +232,7 @@ giant_module_tests(render
     tests/test_voxel_light.cpp
     tests/test_voxel_bodies.cpp
     tests/test_voxel_lamps.cpp
+    tests/test_glow_lights.cpp
     tests/test_voxel_ground.cpp
     tests/test_instance_store.cpp
     tests/test_foliage.cpp
