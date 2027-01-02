@@ -29,9 +29,11 @@
 // reload. Undo and redo read nothing.
 #pragma once
 
+#include "bent_mesh.h"
 #include "cluster_cache.h"
 #include "face_wrinkles.h"
 #include "giant/anim/player.h"
+#include "giant/core/jobs.h"
 #include "giant/core/types.h"
 #include "giant/geometry/clusters.h"
 #include "giant/geometry/fracture.h"
@@ -347,8 +349,10 @@ public:
         float width = 1.0f, from = 0.0f, to = 1.0f, depth = 1.0f; // metres
         bool mapped = false;
         std::array<double, 6> uv{}; // a b c d e f
+        bool sawn = false;          // "@wedge/sawn-...": a tile's at a slanting wall, made and let go of as the wall is moved
     };
     static constexpr std::string_view k_wedge_prefix = "@wedge/";
+    static constexpr std::string_view k_sawn = "sawn-"; // (after that)
     // A mesh stretched along its own axes with its picture kept the size it has on the mesh unstretched:
     // "<mesh>#by=<x>x<y>x<z>[@<x>_<y>_<z>]", the factors in whole ten-thousandths (a file, or an object of one).
     // Its corners are moved as a scale would move them; each corner's uv moves on by the picture's own run
@@ -362,6 +366,10 @@ public:
         std::string mesh;
         Vec3 by{1.0f, 1.0f, 1.0f};
         Vec3 about{};
+        // Then laid as a roof's tiles, then bent (bent_mesh.h: "<mesh>[#by=...][#laid=...][#bend=...]"): `by` all 1
+        // when it is only those.
+        std::optional<LaidTiles> laid = std::nullopt;
+        std::optional<Bend> bend = std::nullopt;
     };
     // (Factors 0.0001 to 10000; all 1: the mesh's own name. A mesh already stretched is not stretched again: nullopt.)
     static std::optional<std::string> stretched_path(std::string_view mesh, Vec3 by, Vec3 about = {});
@@ -443,7 +451,16 @@ public:
     // likely), then let go when nothing of `scene` draws it, so hundreds of edits to one piece leave a few
     // shapes behind and not hundreds. Whoever goes back to one loads it again. Main thread.
     static constexpr usize k_spare_made = 64;
+    // (A piece bent to its roof or a section of tiles too, bent_mesh.h: each brush stroke on a roof leaves its pieces' behind.)
     void superseded(const std::string& path, const world::Scene& scene);
+    void superseded(std::span<const std::string> paths, const world::Scene& scene);
+    // load_made for many at once, those of no file ("@...") made on `jobs`' threads too, which this waits for: a roof's dozens
+    // in the time of a few. What could not be made is not there afterwards (load_made says why).
+    void load_made_all(std::span<const std::string> paths, JobSystem* jobs);
+    // Asked for in the background (load_later) and not wanted any more: those not there yet are not made, the others are superseded.
+    void not_wanted(std::span<const std::string> paths, const world::Scene& scene);
+    // What those two and load_made are for: named by all it is made of, and let go of when nothing draws it.
+    static bool comes_and_goes(std::string_view path);
     // load, of a made shape that only what is changed in this same frame draws (the piece an edit gives it to):
     // told of by made_version() and not by version(), at which everything in the scene is looked through again,
     // a tenth of a second where 100,000 things stand. A file, or one on its way: as load.
@@ -632,7 +649,9 @@ private:
     std::chrono::steady_clock::time_point m_handed_over{}; // when the last background loads went into the library
     std::vector<std::unique_ptr<Mesh>> m_meshes; // stable addresses
     std::unordered_map<std::string, Mesh*> m_by_path;
-    std::vector<std::string> m_superseded; // superseded()'s, each once, oldest first (at most twice k_spare_made)
+    std::vector<std::string> m_superseded; // superseded()'s, each once, oldest first (at most twice k_spare_made,
+    // or the last three callings' all: what one undo or redo brings back is never let go in part)
+    std::vector<usize> m_superseded_counts; // of those callings, the newest last
     std::unordered_map<std::string, geometry::ImportResult> m_read_objects; // read_file_objects': "file|object"
     u64 m_version = 0;
     u64 m_made_version = 0;

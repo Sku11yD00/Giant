@@ -9,7 +9,9 @@
 #include "../src/explosives.h"
 #include "../src/physics_state.h"
 #include "../src/play_state.h"
+#include "../src/living_building.h"
 #include "../src/mesh_library.h"
+#include "../src/roof_shape.h"
 #include "../src/scene_render.h"
 #include "../src/viewport_pick.h"
 
@@ -24,6 +26,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <set>
 #include <thread>
 #include <string>
@@ -3961,6 +3964,122 @@ GIANT_TEST("building roof edges stress: a town of 300 gables and flat roofs with
     GIANT_CHECK(kits.size() <= usize{40});
 }
 
+GIANT_TEST("building floors at slanting walls: triangles sawn from a tile end them at the walls, one picture over them and the flat roof") {
+    Fixture f;
+    write_box(f.folder / "Wall.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
+    write_mapped(f.folder / "Floor.glb", {0, -0.25f, 0}, {4, 0, 4}, true, 4.0f, 4.0f / 3.0f);
+    write_mapped(f.folder / "Roof.glb", {0, -0.15f, 0}, {4, 0, 4}, true, 2.0f, 4.0f);
+    GIANT_CHECK(f.run("make_building_set", {{"name", "s"}, {"folder", path_to_utf8(f.folder)}}).ok);
+    // (Corners off the module's lines, slants both ways, one of them long and flat.)
+    const std::vector<std::vector<DVec3>> outlines = {{{0, 0, 0}, {12, 0, 0}, {12, 0, 6}, {8, 0, 9.5}, {6, 0, 9.5}, {6, 0, 13}, {0, 0, 13}},
+                                                      {{0, 0, 0}, {16, 0, 0}, {19, 0, 10}, {-5, 0, 12}}};
+    double x0 = 0.0;
+    for (const std::vector<DVec3>& outline : outlines) {
+        x0 += 60.0;
+        Json points = Json::array();
+        double area = 0.0;
+        for (usize i = 0; i < outline.size(); ++i) {
+            const DVec3 &a = outline[i], &b = outline[(i + 1) % outline.size()];
+            points.push_back(at(x0 + a.x, 0, a.z));
+            area += 0.5 * (a.x * b.z - b.x * a.z);
+        }
+        const ai::CommandResult r = f.run("build_building", {{"set", "s"}, {"points", points}, {"storeys", 2}, {"roof", "flat"}});
+        GIANT_CHECK(r.ok);
+        if (!r.ok) continue;
+        double floor = 0.0, worst = 0.0, out = 0.0;
+        usize sawn = 0, looked = 0;
+        for (const Json& id : r.value["ids"]) {
+            const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+            const bool is_floor = e.name == "floor", is_roof = e.name == "roof" || e.name == "roof_hip";
+            if (!is_floor && !is_roof) continue;
+            const world::Kit& kit = *f.state.scene.find_kit(e.kit);
+            sawn += e.kit.find(" sawn ") != std::string::npos ? usize{1} : usize{0};
+            const std::optional<PlacedPiece> of = building_piece_of(f.state.scene, e);
+            const world::KitPiece& p = kit.pieces.front();
+            const std::optional<MeshLibrary::Wedge> wedge = MeshLibrary::wedge_size(p.mesh);
+            if (is_floor && e.transform.position.y < 1.0) {
+                floor += wedge ? 0.5 * static_cast<double>(wedge->width) * static_cast<double>(wedge->from) : of ? 16.0 * static_cast<double>(of->by.x) * static_cast<double>(of->by.z) : 0.0;
+            }
+            const MeshLibrary::Mesh* drawn = f.state.meshes->find(p.mesh);
+            GIANT_CHECK(drawn != nullptr);
+            const std::optional<geometry::ImportResult> made = MeshLibrary::made_import(p.mesh);
+            if (!made) continue; // (a whole tile, the file's own)
+            for (const geometry::Vertex& v : made->mesh.vertices) {
+                if (std::abs(rotate(p.transform.rotation, v.normal).y) < 0.9f) continue;
+                const Vec3 in_kit = rotate(p.transform.rotation, v.position);
+                const Vec3 t = rotate(e.transform.rotation, Vec3{static_cast<float>(p.transform.position.x) + in_kit.x, 0.0f, static_cast<float>(p.transform.position.z) + in_kit.z});
+                const double x = e.transform.position.x + static_cast<double>(t.x) - x0, z = e.transform.position.z + static_cast<double>(t.z);
+                const double du = static_cast<double>(v.uv.u) - x / (is_floor ? 4.0 : 2.0), dv = static_cast<double>(v.uv.v) - z / (is_floor ? 4.0 / 3.0 : 4.0);
+                worst = std::max({worst, std::abs(du - std::round(du)), std::abs(dv - std::round(dv))});
+                ++looked;
+                for (usize i = 0; i < outline.size() && is_floor; ++i) { // (outside a side, and beside it)
+                    const DVec3 &a = outline[i], &b = outline[(i + 1) % outline.size()];
+                    const double n = std::hypot(b.x - a.x, b.z - a.z), along = ((x - a.x) * (b.x - a.x) + (z - a.z) * (b.z - a.z)) / n;
+                    const double past = ((z - a.z) * (b.x - a.x) - (x - a.x) * (b.z - a.z)) / -n;
+                    if (along > 0.01 && along < n - 0.01 && past < 2.0) out = std::max(out, past);
+                }
+            }
+        }
+        std::printf("  %zu sawn, %zu corners, picture off %.4f, floor %.2f of %.2f m2, past the walls %.4f m\n", sawn, looked, worst, floor, area, out);
+        GIANT_CHECK(sawn >= 4 && looked > 50);
+        for (const Json& id : r.value["ids"]) { // (a triangle looks as its tile, and is as strong)
+            const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+            if (e.name != "floor" || !sawn_kit(e.kit)) continue;
+            const world::Kit &kit = *f.state.scene.find_kit(e.kit), &tile = *f.state.scene.find_kit("s: floor Floor");
+            GIANT_CHECK(kit.pieces.front().material == tile.pieces.front().material && kit.strength == tile.strength && kit.breakable == tile.breakable);
+        }
+        GIANT_CHECK(worst < 0.01);
+        GIANT_CHECK_NEAR(floor, area, 0.02);
+        GIANT_CHECK(out < 0.01);
+        // Built again the same: no kit made anew. And undone with its kits.
+        const usize kits = f.state.scene.kits.size();
+        GIANT_CHECK(f.run("build_building", {{"set", "s"}, {"points", points}, {"storeys", 2}, {"roof", "flat"}}).value["kits_made"].empty());
+        GIANT_CHECK(f.state.scene.kits.size() == kits);
+    }
+    while (f.commands.undo()) {}
+    GIANT_CHECK(f.state.scene.entities().empty() && f.state.scene.kits.empty());
+}
+
+GIANT_TEST("building floors at slanting walls: a house that holds a whole tile keeps its stairs, and no floor goes back to tiles through the walls") {
+    world::BuildingSet set;
+    set.name = "set";
+    set.pieces = {{BuildingRole::wall, "", "wall", 1.0f}, {BuildingRole::floor, "", "floor", 1.0f}, {BuildingRole::roof, "", "roof", 1.0f}, {BuildingRole::stairs, "", "stairs", 1.0f}};
+    struct Case {
+        const char* what;
+        std::vector<DVec3> points;
+    };
+    const Case cases[] = {{"a corner beside the whole tile", {{0, 0, 0}, {8, 0, 0}, {8, 0, 3}, {0, 0, 7}}},
+                          {"an L of half modules", {{0, 0, 0}, {8, 0, 0}, {8, 0, 2}, {4, 0, 2}, {4, 0, 6}, {0, 0, 6}}},
+                          {"turned 30 degrees, to the centimetre", {{0, 0, 0}, {6.93, 0, 4.00}, {4.93, 0, 7.46}, {-2.00, 0, 3.46}}},
+                          {"a start past half a tile", {{0, 0, 0}, {8, 0, 0}, {8, 0, 4}, {2.5, 0, 4}}},
+                          {"a bent front", {{0, 0, 0}, {8, 0, -1}, {48, 0, 0}, {48, 0, 24}, {0, 0, 24}}},
+                          {"a long flat slant", {{0, 0, 0}, {90, 0, 0}, {90, 0, 8}, {0, 0, 20}}},
+                          {"a corner a hand short of a line", {{0, 0, 0}, {12, 0, 0}, {12, 0, 3.9}, {8, 0, 8.2}, {0, 0, 8.2}}},
+                          {"a tile long off the line", {{0, 0, 0}, {12, 0, 0}, {12, 0, 0.2}, {10, 0, 4.2}, {0, 0, 4.2}}}};
+    for (const Case& c : cases) {
+        double area = 0.0;
+        for (usize i = 0; i < c.points.size(); ++i) {
+            const DVec3 &a = c.points[i], &b = c.points[(i + 1) % c.points.size()];
+            area += 0.5 * (a.x * b.z - b.x * a.z);
+        }
+        const BuildingPlan p = plan_building(set, c.points, 2, true, RoofKind::none, 35.0f, 20000, 0.0, 0, false, true, true, 0.15, 0.4);
+        double ground = 0.0;
+        usize stairs = 0, tiles = 0;
+        float longest = 0.0f;
+        for (const PiecePlace& t : p.places) {
+            stairs += t.role == BuildingRole::stairs ? usize{1} : usize{0};
+            if (t.role != BuildingRole::floor || t.at.y > 1.0) continue;
+            ++tiles;
+            longest = t.sawn ? longest : std::max({longest, t.stretch, t.stretch_z});
+            ground += 16.0 * static_cast<double>(t.stretch) * static_cast<double>(t.stretch_z) * (t.sawn ? 0.5 : 1.0);
+        }
+        std::printf("  %s: %zu tiles, %.2f of %.2f m2, longest %.3f, %zu stairs\n", c.what, tiles, ground, std::abs(area), static_cast<double>(longest), stairs);
+        GIANT_CHECK(p.problem.empty() && stairs >= 1);
+        GIANT_CHECK_NEAR(ground, std::abs(area), 0.1);
+        GIANT_CHECK(longest < 1.13f);
+    }
+}
+
 GIANT_TEST("building flat roofs: with an edge the walls' tops are covered to their faces at skewed, sharp and slotted outlines, and random ones") {
     world::BuildingSet set;
     set.name = "plain";
@@ -5002,4 +5121,50 @@ GIANT_TEST("building sets break in different ways: a wall cut to length in an ol
     away.state.tool.kind = ViewportTool::Kind::position;
     building_frame(away.commands, away.state);
     GIANT_CHECK(away.state.building_loads->warm_mb < 1e-6 && away.state.building_loads->warm_made.empty());
+}
+
+GIANT_TEST("building pieces break: a roof file exported anew on a sagging house: its pieces stay where the bent roof is") {
+    BreakFixture f;
+    register_living_building_commands(f.commands, f.state);
+    fs::create_directories(f.folder / "bent");
+    const auto write = [&](float thick) {
+        write_boxes(f.folder / "bent" / "Wall.glb", {{{0, 0, -0.1f}, {4, 3, 0.1f}}});
+        write_boxes(f.folder / "bent" / "Floor.glb", {{{0, -0.2f, 0}, {4, 0, 4}}});
+        write_boxes(f.folder / "bent" / "Roof.glb", {{{0, 0, 0}, {4, thick, 4}}});
+    };
+    write(0.15f);
+    GIANT_CHECK(f.run("make_building_set", {{"name", "bent"}, {"files", {f.file("bent/Wall.glb"), f.file("bent/Floor.glb"), f.file("bent/Roof.glb")}}, {"width", 4}, {"height", 3}}).ok);
+    const ai::CommandResult r = f.run("add_building", {{"set", "bent"}, {"points", {at(0, 0, 0), at(0, 0, 8), at(12, 0, 8), at(12, 0, 0)}}, {"storeys", 1}, {"roof", "gable"}, {"roof_tiles", false}, {"sag", 0.9}});
+    if (!r.ok) std::printf("  add_building: %s\n", r.error.c_str());
+    GIANT_CHECK(r.ok);
+    std::map<std::string, world::Kit> before;
+    for (const world::Kit& k : f.state.scene.kits) {
+        if (made_for_a_roof(k.name) && k.name.find("Roof") != std::string::npos && k.pieces.size() > 1 && k.pieces[0].whole) before.emplace(k.name, k);
+    }
+    std::printf("  %zu bent roof kits cut to break\n", before.size());
+    GIANT_CHECK(before.size() >= 3);
+    const std::string scene = f.file("bent.giantscene");
+    GIANT_CHECK(f.run("save_scene", {{"path", scene}}).ok);
+    write(0.16f);
+    const ai::CommandResult loaded = f.run("load_scene", {{"path", scene}});
+    GIANT_CHECK(loaded.ok && loaded.value.contains("kits_cut_again"));
+    double worst = 0.0, sunk = 0.0;
+    for (const auto& [name, was] : before) {
+        const world::Kit* now = f.state.scene.find_kit(name);
+        GIANT_CHECK(now != nullptr && now->pieces[0].mesh == was.pieces[0].mesh && f.state.meshes->find(now->pieces[0].mesh) != nullptr);
+        if (now == nullptr) continue;
+        // (Cut a little otherwise: each piece has one of before near it, no lower and no higher than that.)
+        for (const world::KitPiece& p : now->pieces) {
+            if (p.whole) continue;
+            double nearest = 1e9, off = 1e9;
+            for (const world::KitPiece& q : was.pieces) {
+                const double level = std::hypot(p.transform.position.x - q.transform.position.x, p.transform.position.z - q.transform.position.z);
+                if (!q.whole && level < nearest) nearest = level, off = std::abs(p.transform.position.y - q.transform.position.y);
+            }
+            worst = std::max(worst, off - 0.4 * nearest); // (the roof hangs that steeply at its ends)
+        }
+        for (const world::KitPiece& q : was.pieces) sunk = std::max(sunk, q.whole ? 0.0 : std::abs(q.transform.position.y));
+    }
+    std::printf("  pieces up to %.3f m off the roof as it was; the roof hangs by up to %.3f m there\n", worst, sunk);
+    GIANT_CHECK(worst < 0.05 && sunk > 0.4);
 }

@@ -67,6 +67,8 @@ bool ViewportTools::living_make(const world::Building& to, bool wing, bool last)
         args = outline_args(to);
     } else if (m_living_do == LivingDo::top) {
         args["storeys"] = to.storeys;
+    } else if (m_living_do == LivingDo::sculpt) {
+        args["roof_shape"] = Json(to.roof_shape);
     } else {
         args["position"] = {to.position.x, to.position.y, to.position.z};
     }
@@ -82,6 +84,8 @@ bool ViewportTools::living_make(const world::Building& to, bool wing, bool last)
     }
     args["background"] = true;
     const ai::CommandResult r = m_commands.execute("set_building", args, {});
+    m_living_asked.reset();
+    if (!last && m_living_do == LivingDo::sculpt && r.ok && r.value.contains("loading")) m_living_asked = to;
     if (r.ok && !r.value.contains("loading")) {
         m_living_step = m_commands.undo_step() != m_living_before ? m_commands.undo_step() : 0;
         m_living_stands = to;
@@ -195,11 +199,23 @@ bool ViewportTools::draw_living(bool in_view) {
             m_living_shown = std::move(next);
             text = metres_text(m_living_moved.x) + ", " + metres_text(m_living_moved.z) + " m";
             break;
+        case LivingDo::sculpt: {
+            next.roof_shape = m_living_shown.roof_shape;
+            const double by = m_roof_kind == RoofBrushSettings::Kind::grab ? measured(m_roof_grabbed, DVec3{0.0, 1.0, 0.0}) : 0.0;
+            m_living_by = std::clamp(by, -10.0, 10.0);
+            sculpt(next, m_living_by);
+            m_living_shown = std::move(next);
+            if (m_roof_kind == RoofBrushSettings::Kind::grab) text = (m_living_by >= 0.0 ? "+" : "") + metres_text(m_living_by) + " m";
+            break;
+        }
         case LivingDo::nothing: break;
         }
     }
     const bool refused = dragging && m_living_refused && !wing;
     const world::Building& shown = dragging ? m_living_shown : *b;
+
+    // With a brush in hand the roof is the mouse's: no squares.
+    const bool brushing = dragging ? m_living_do == LivingDo::sculpt : m_state.roof_brush.kind != RoofBrushSettings::Kind::none && roof_brush_ready(*b);
 
     // Its outline at the foot and round the top, its sides' lengths and squares.
     const std::vector<DVec3> foot = building_outline(shown);
@@ -237,6 +253,11 @@ bool ViewportTools::draw_living(bool in_view) {
             reach(p, LivingDo::side, i);
         }
     }
+    if (brushing) {
+        over = LivingDo::nothing;
+        best = 0.0f; // (none is reached)
+        if (dragging) draw_roof_net();
+    }
     const auto top = pen.at(middle + up), ring = pen.at(middle);
     reach(top, LivingDo::top, 0);
     reach(ring, LivingDo::move, 0);
@@ -245,8 +266,13 @@ bool ViewportTools::draw_living(bool in_view) {
         // (A change of it waits for its files: no other before that one is made.)
         const bool waits = building_waits(m_state, b->name);
         if (!in_view || flying || waits) over = LivingDo::nothing;
+        if (brushing && !waits) {
+            draw_roof_brush(*b, in_view && !flying);
+            if (m_roof_over) over = LivingDo::sculpt;
+            if (!m_escape_taken && ImGui::IsKeyPressed(ImGuiKey_Escape)) run("set_roof_brush", {{"brush", "none"}});
+        }
         m_living_over = over != LivingDo::nothing;
-        if (!waits) {
+        if (!waits && !brushing) {
             for (const auto& [i, p] : squares) pen.square(p, over == LivingDo::side && over_side == i);
             if (top) pen.square(*top, over == LivingDo::top);
             if (ring) pen.draw->AddCircle(*ring, 7.0f * pen.ui, over == LivingDo::move ? k_pushing : IM_COL32(240, 240, 245, 230), 0, 3.0f * pen.ui);
@@ -257,6 +283,7 @@ bool ViewportTools::draw_living(bool in_view) {
             pen.label(beside,
                       over == LivingDo::side  ? "Drag: push or pull this side   Shift: a wing   Ctrl: any length"
                       : over == LivingDo::top ? "Drag: storeys"
+                      : over == LivingDo::sculpt ? (m_state.roof_brush.kind == RoofBrushSettings::Kind::grab ? "Drag: the roof up or down here" : m_state.roof_brush.kind == RoofBrushSettings::Kind::raise ? "Hold: push up   Ctrl: pull down" : "Hold: smooth")
                                               : "Drag: move the building",
                       k_quiet);
         }
@@ -268,6 +295,7 @@ bool ViewportTools::draw_living(bool in_view) {
         m_living_from = m_living_shown = m_living_stands = *b;
         m_living_by = m_living_shown_by = 0.0;
         m_living_failed.reset();
+        m_living_asked.reset();
         m_living_moved = {};
         m_living_refused = false;
         m_living_step = 0;
@@ -276,7 +304,7 @@ bool ViewportTools::draw_living(bool in_view) {
         m_press_x = mouse.x;
         m_press_y = mouse.y;
         const DVec3 out = over == LivingDo::side ? building_side_out(*b, over_side) : DVec3{0.0, 1.0, 0.0};
-        const DVec3 at = over == LivingDo::side ? (foot[over_side] + foot[(over_side + 1) % n]) * 0.5 + up * 0.5 : over == LivingDo::top ? middle + up : middle;
+        const DVec3 at = over == LivingDo::side ? (foot[over_side] + foot[(over_side + 1) % n]) * 0.5 + up * 0.5 : over == LivingDo::top ? middle + up : over == LivingDo::sculpt ? m_roof.at(m_roof_along, m_roof_across) : middle;
         const DVec3 off = at - camera.position;
         const double distance = std::max(std::sqrt(off.x * off.x + off.y * off.y + off.z * off.z), 0.5);
         m_living_reach = distance * 4.0 + 50.0;
@@ -288,9 +316,10 @@ bool ViewportTools::draw_living(bool in_view) {
         m_living_along_from = along.value_or(0.0);
         m_pressed_on_handles = false;
         m_living_ground_from = on_level(camera, dir, b->position.y).value_or(middle);
+        if (over == LivingDo::sculpt) begin_sculpt(*b);
         return true;
     }
-    pen.label(beside, text, refused ? k_pushing : k_drawing);
+    if (!text.empty()) pen.label(beside, text, refused ? k_pushing : k_drawing);
 
     if (!m_escape_taken && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
         // Dropped: as it was when the drag began.
@@ -300,7 +329,7 @@ bool ViewportTools::draw_living(bool in_view) {
         return true;
     }
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-        const bool clicked = std::abs(mouse.x - m_press_x) + std::abs(mouse.y - m_press_y) < 4.0f && m_living_step == 0;
+        const bool clicked = std::abs(mouse.x - m_press_x) + std::abs(mouse.y - m_press_y) < 4.0f && m_living_step == 0 && (!brushing || m_living_shown == m_living_from);
         if (!clicked && !flying && (wing || !(m_living_shown == m_living_stands))) (void)living_make(m_living_shown, wing, true);
         else if (refused) m_living_note = "That far the side would pass another: left where it was last";
         m_living_do = LivingDo::nothing;
@@ -308,7 +337,17 @@ bool ViewportTools::draw_living(bool in_view) {
         m_pressed_in_view = clicked && in_view;
         return !clicked;
     }
-    if (!free && !wing && m_living_ms < k_live_ms && !(m_living_shown == m_living_stands) && ImGui::GetTime() >= m_living_again && !(m_living_failed && *m_living_failed == m_living_shown)) (void)living_make(m_living_shown, false, false);
+    if ((!free || brushing) && !wing && m_living_ms < k_live_ms && !(m_living_shown == m_living_stands) && ImGui::GetTime() >= m_living_again && !(m_living_failed && *m_living_failed == m_living_shown)) {
+        // (Of a set's files the brush's newest shape takes a moment to make: the one being made is finished and shown, then the next.)
+        if (m_living_asked && m_state.meshes != nullptr) {
+            const auto asked = m_state.roof_meshes_asked.find(m_living);
+            if (asked != m_state.roof_meshes_asked.end() &&
+                std::any_of(asked->second.begin(), asked->second.end(), [&](const std::string& mesh) { return m_state.meshes->is_loading(mesh); })) return true;
+        }
+        (void)living_make(m_living_asked ? world::Building(*m_living_asked) : m_living_shown, false, false);
+        // (A brush changes it every frame: made again with room between for the frames themselves.)
+        if (brushing) m_living_again = std::max(m_living_again, ImGui::GetTime() + static_cast<double>(m_living_ms) * 0.003);
+    }
     return true;
 }
 

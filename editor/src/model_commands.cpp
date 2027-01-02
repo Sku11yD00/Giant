@@ -5,6 +5,8 @@
 #include "blockout.h"
 #include "editor_commands.h"
 #include "mesh_library.h"
+#include "play_state.h"
+#include "roof_shape.h"
 
 #include "giant/core/assert.h"
 #include "giant/core/text.h"
@@ -15,6 +17,7 @@
 #include <cctype>
 #include <filesystem>
 #include <memory>
+#include <unordered_set>
 
 namespace giant::editor {
 
@@ -275,7 +278,23 @@ void models_as_now(world::Scene& scene) {
 void follow_made_meshes(EditorState& state) {
     if (state.meshes == nullptr) return;
     std::vector<EntityId> stale;
+    // (A roof's bent pieces and tiles: all a kit is drawn and breaks with. One of a file's is read in the background.)
+    std::unordered_set<std::string_view> kits;
+    std::vector<std::string> at_once;
     const auto look = [&](const Entity& e) {
+        if (e.shape == world::Shape::kit && made_for_a_roof(e.kit) && kits.insert(e.kit).second) {
+            const world::Kit* kit = state.scene.find_kit(e.kit);
+            if (kit == nullptr) return;
+            for (const world::KitPiece& p : kit->pieces) {
+                if (p.shape != world::Shape::mesh || !MeshLibrary::comes_and_goes(p.mesh) || state.meshes->find_normalized(p.mesh) != nullptr) continue;
+                if (p.mesh.starts_with('@')) {
+                    at_once.push_back(p.mesh);
+                } else if (!state.meshes->load_later(p.mesh).done) {
+                    state.made_meshes_coming.push_back(p.mesh);
+                }
+            }
+            return;
+        }
         if (e.shape != world::Shape::mesh || !e.mesh.starts_with('@')) return;
         if (const Model* m = model_of(state.scene, e); m != nullptr && model_path(*m) != e.mesh) {
             stale.push_back(e.id);
@@ -292,6 +311,15 @@ void follow_made_meshes(EditorState& state) {
         for (const EntityId id : changed.ids) {
             if (const Entity* e = state.scene.find(id)) look(*e);
         }
+    }
+    if (!at_once.empty()) state.meshes->load_made_all(at_once, edit_jobs(state));
+    // (In play nothing read in the background is handed over: what is still on its way is waited for, once.)
+    if (!state.made_meshes_coming.empty()) {
+        const bool playing = state.play != nullptr && state.play->playing();
+        std::erase_if(state.made_meshes_coming, [&](const std::string& mesh) {
+            if (playing && state.meshes->is_loading(mesh)) (void)state.meshes->load_made(mesh);
+            return !state.meshes->is_loading(mesh);
+        });
     }
     // (A copy from a part of the world that was not loaded when its model was edited: as the model is now.)
     for (const EntityId id : stale) {

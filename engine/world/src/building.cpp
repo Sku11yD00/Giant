@@ -33,6 +33,11 @@ std::string building_problem(const Building& b) {
         return "each side must have a number of its own, from 1 up";
     }
     if (b.storeys < 1 || b.storeys > k_max_building_storeys) return "storeys must be 1 to " + std::to_string(k_max_building_storeys);
+    if (!(b.look.sag >= 0.0f && b.look.sag <= k_max_roof_sag)) return "sag must be 0 to 3 metres";
+    if (!b.roof_shape.empty() && b.roof_shape.size() != k_roof_shape_points) return "roof_shape must be " + std::to_string(k_roof_shape_points) + " heights";
+    for (const i16 h : b.roof_shape) {
+        if (h < -k_most_roof_shape || h > k_most_roof_shape) return "roof_shape must be -10000 to 10000 millimetres each";
+    }
     if (b.gone.size() > k_max_building_gone) return "too many places left empty";
     if (!std::is_sorted(b.gone.begin(), b.gone.end())) return "gone must be in order";
     return {};

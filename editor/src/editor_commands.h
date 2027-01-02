@@ -493,6 +493,14 @@ struct Placing {
 
 struct BuildingLoads; // building_commands.h
 
+// The brush that sculpts a living building's roof in the viewport (set_roof_brush; ui/roof_brush.cpp).
+struct RoofBrushSettings {
+    enum class Kind : u8 { none, grab, raise, smooth };
+    Kind kind = Kind::none;
+    float radius = 2.5f;   // metres
+    float strength = 0.4f; // raise: metres a second; smooth: how fast
+};
+
 struct EditorState {
     // The computer's RAM in bytes (platform::physical_memory; 0: not known, as in tests): ground
     // that would fill half of it is refused (terrain_commands.cpp).
@@ -535,6 +543,7 @@ struct EditorState {
     // A living building's piece picked stands for its whole building, unless it is this one (picked alone: a double
     // click, or its card). View state.
     world::EntityId building_part = 0;
+    RoofBrushSettings roof_brush; // what the mouse does to the picked building's roof. View state.
     std::optional<world::BuildingLook> building_look; // the look copied from a building's card, to paste on others
     // The editor window's panels, Add menu, layouts and UI size (editor_layout.h): view state.
     EditorLayout layout;
@@ -561,6 +570,10 @@ struct EditorState {
     std::vector<std::shared_ptr<Placing>> placing;
     // What was asked of building sets whose files are on their way (building_frame, each frame). Null: nothing yet.
     std::shared_ptr<BuildingLoads> building_loads;
+    // By building: the bent pieces of its roof on their way, for the shape it was last asked to take (living_building.cpp).
+    std::unordered_map<u64, std::vector<std::string>> roof_meshes_asked;
+    // What an undo brought back and is read in the background (follow_made_meshes).
+    std::vector<std::string> made_meshes_coming;
     // Why the last file scatter_asset read in the background could not be strewn ("": it was, or none was asked for
     // since): the Scatter panel says it.
     std::string strew_failed;
@@ -864,6 +877,8 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
 // the library does not have are made: let go since (MeshLibrary::superseded) and brought back by any command's
 // undo, or come with a part of the world (model_commands.cpp).
 void follow_made_meshes(EditorState& state);
+// The threads a big edit is spread over, made when first asked for (terrain_commands.cpp); none in tests of the commands alone.
+JobSystem* edit_jobs(EditorState& state);
 // A scene just read: what names another version of a model than the scene has draws the one it has.
 void models_as_now(world::Scene& scene);
 // The scene, lighting and camera commands (scene_commands.cpp).

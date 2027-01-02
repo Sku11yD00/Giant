@@ -1,6 +1,7 @@
 #include "living_building.h"
 
 #include "building_commands.h"
+#include "play_state.h"
 #include "world_streaming.h"
 
 #include "giant/core/assert.h"
@@ -145,7 +146,7 @@ bool moved_by_hand(const Frame& frame, const world::Entity& e) {
 }
 
 bool same_shape(const Building& a, const Building& b) {
-    return a.points == b.points && a.storeys == b.storeys && a.look == b.look && a.seed == b.seed && a.gone == b.gone;
+    return a.points == b.points && a.storeys == b.storeys && a.look == b.look && a.seed == b.seed && a.gone == b.gone && a.roof_shape == b.roof_shape;
 }
 
 // How long empty most of a building's pieces stand (set_building_abandoned): what is added to it stands as long.
@@ -162,6 +163,118 @@ std::optional<float> common_abandoned(const std::vector<const world::Entity*>& p
         if (n > count || (n == count && most && amount < *most)) most = amount, count = n;
     }
     return most;
+}
+
+// A mesh's box without its file being read where its name says it: what bend_kit asks for.
+bool box_of_mesh(EditorState& state, const std::string& mesh, Vec3& lo, Vec3& hi) {
+    if (const std::optional<Vec3> size = MeshLibrary::box_size(mesh)) {
+        lo = *size * -0.5f;
+        hi = *size * 0.5f;
+        return true;
+    }
+    if (const std::optional<MeshLibrary::Wedge> w = MeshLibrary::wedge_size(mesh)) {
+        lo = {0.0f, 0.0f, w->depth * -0.5f};
+        hi = {w->width, std::max(w->from, w->to), w->depth * 0.5f};
+        return true;
+    }
+    const MeshLibrary::Mesh* m = state.meshes != nullptr ? state.meshes->find(mesh) : nullptr;
+    // (A section of tiles let go of while its kit came back with an undo.)
+    if (m == nullptr && state.meshes != nullptr && MeshLibrary::comes_and_goes(mesh)) m = state.meshes->load_made(mesh).mesh;
+    if (m == nullptr || m->box_min.x > m->box_max.x) return false;
+    lo = m->box_min;
+    hi = m->box_max;
+    return true;
+}
+
+// Its roof's pieces, its gables and the tops of its highest walls made to follow its sag and what was sculpted.
+// `later`: those of files are made in the background; the paths of those not there yet are given (its kits are then not to be used).
+// What was asked for its last shape and is not for this one is let go of: a brush asks anew many times a second.
+std::vector<std::string> bend_to_roof(EditorState& state, const Building& b, PreparedBuilding& made, bool later) {
+    std::vector<std::string> waiting;
+    std::unordered_set<std::string> asked;
+    const auto end = [&] {
+        std::vector<std::string>& before = state.roof_meshes_asked[b.id];
+        std::erase_if(before, [&](const std::string& mesh) { return asked.contains(mesh); });
+        if (state.meshes != nullptr && !before.empty()) state.meshes->not_wanted(before, state.scene);
+        before.assign(asked.begin(), asked.end());
+        if (waiting.empty()) state.roof_meshes_asked.erase(b.id);
+        return waiting;
+    };
+    const RoofField field(made.frame, b.look.sag, b.roof_shape);
+    if (field.flat() || state.meshes == nullptr) return end();
+    std::vector<std::string> now; // made at the end, all at once
+    const auto get = [&](const std::string& mesh) -> MeshLibrary::Loaded {
+        if (!later) return state.meshes->load_made(mesh);
+        if (MeshLibrary::comes_and_goes(mesh)) asked.insert(mesh);
+        const MeshLibrary::Loading on = state.meshes->load_later(mesh);
+        if (!on.done) waiting.push_back(mesh);
+        return on.loaded;
+    };
+    std::unordered_map<std::string, usize> kits; // (where each made one is)
+    for (usize i = 0; i < made.kits.size(); ++i) kits.emplace(made.kits[i].name, i);
+    const auto box = [&state](const std::string& mesh, Vec3& lo, Vec3& hi) { return box_of_mesh(state, mesh, lo, hi); };
+    for (usize i = 0; i < made.pieces.size() && i < made.places.size(); ++i) {
+        const PiecePlace& place = made.places[i];
+        world::Entity& piece = made.pieces[i];
+        const bool upright = wall_kind(place.role) || place.role == BuildingRole::gable || place.role == BuildingRole::corner || place.role == BuildingRole::inner_corner ||
+                             place.role == BuildingRole::pillar;
+        if (!place.on_roof && (!upright || piece.transform.position.y < made.frame.top - made.frame.storey * 1.01)) continue;
+        const auto at = kits.find(piece.kit);
+        const world::Kit* kit = at != kits.end() ? &made.kits[at->second] : state.scene.find_kit(piece.kit);
+        if (kit == nullptr) continue;
+        // (Its look's box is its mesh's: one a loaded scene stands with may still be on its way.)
+        const usize waited = waiting.size();
+        for (const world::KitPiece& p : kit->pieces) {
+            if (p.shape == world::Shape::mesh && (p.whole || p.hull.empty()) && !p.mesh.starts_with('@') && state.meshes->find(p.mesh) == nullptr) (void)get(p.mesh);
+        }
+        if (waiting.size() != waited) continue;
+        std::optional<world::Kit> bent = bend_kit(*kit, piece.transform.position, piece.transform.rotation, field, upright, box);
+        if (!bent) continue;
+        // (One there already is this one, unless the kit it is bent from was changed since: another then, by another number.)
+        bool there = false;
+        for (usize number = 2;; ++number) {
+            const auto had = kits.find(bent->name);
+            const world::Kit* same = had != kits.end() ? &made.kits[had->second] : state.scene.find_kit(bent->name);
+            there = same != nullptr && made_alike(*same, *bent);
+            if (same == nullptr || there) break;
+            bent->name = numbered_by(kit->name, " bent ", bent->name + "#" + std::to_string(number));
+        }
+        piece.kit = bent->name;
+        if (there) continue;
+        // (Made now: small, and no file is read for them that is not read already.)
+        for (const world::KitPiece& p : bent->pieces) {
+            if (p.mesh.find(k_bend_marker) == std::string::npos) continue;
+            if (p.mesh.starts_with('@')) {
+                now.push_back(p.mesh);
+                continue;
+            }
+            const usize before = waiting.size();
+            const MeshLibrary::Loaded l = get(p.mesh);
+            if (l.mesh == nullptr && waiting.size() == before) log_warning("editor", "a roof piece cannot be bent: " + l.error);
+        }
+        kits.emplace(bent->name, made.kits.size());
+        made.kits.push_back(std::move(*bent));
+    }
+    if (waiting.empty()) {
+        state.meshes->load_made_all(now, edit_jobs(state));
+        for (const std::string& mesh : now) {
+            if (state.meshes->find(mesh) == nullptr) log_warning("editor", "a roof piece cannot be bent: " + mesh.substr(0, mesh.find(k_bend_marker)));
+        }
+    }
+    return end();
+}
+
+// What only these kits drew, now they are out of the scene: let go of after a while (each brush stroke makes its own).
+void let_go_of(EditorState& state, std::span<const world::Kit> kits) {
+    if (state.meshes == nullptr) return;
+    std::vector<std::string> meshes;
+    for (const world::Kit& k : kits) {
+        if (!made_for_a_roof(k.name)) continue;
+        for (const world::KitPiece& p : k.pieces) {
+            if (p.shape == world::Shape::mesh) meshes.push_back(p.mesh);
+        }
+    }
+    state.meshes->superseded(meshes, state.scene);
 }
 
 // `after` in place of `before` (none: a new one): `again` makes it anew even where nothing of it changed (its set did),
@@ -200,7 +313,7 @@ CommandResult plan_step(EditorState& state, const std::optional<Building>& befor
     for (const BuildingPoint& p : after.points) own.push_back({p.x, 0.0, p.z});
     Json args{{"set", after.look.set}, {"points", points_json(own)}, {"storeys", after.storeys}, {"roof", after.look.roof}, {"pitch", after.look.pitch},
                     {"overhang", after.look.overhang}, {"roof_edges", after.look.roof_edges}, {"floors", after.look.floors}, {"windows", after.look.windows},
-                    {"door", after.look.door}, {"stairs", after.look.stairs}, {"background", background}};
+                    {"door", after.look.door}, {"stairs", after.look.stairs}, {"roof_tiles", after.look.roof_tiles}, {"background", background}};
     std::unordered_map<u64, const world::Entity*> by_number;
     by_number.reserve(had.size());
     for (const world::Entity* e : had) by_number.emplace(e->building.key, e);
@@ -257,6 +370,12 @@ CommandResult plan_step(EditorState& state, const std::optional<Building>& befor
     }
     if (!planned.ok || planned.value.contains("loading")) return planned;
     step.notes = planned.value;
+    const bool later = background && (state.play == nullptr || !state.play->playing());
+    if (const std::vector<std::string> waiting = bend_to_roof(state, after, made, later); !waiting.empty()) {
+        Json meshes = Json::array();
+        for (const std::string& path : waiting) meshes.push_back({{"path", path}});
+        return CommandResult::success({{"loading", true}, {"meshes", std::move(meshes)}});
+    }
     step.kits = std::move(made.kits);
     std::unordered_set<EntityId> used;
     used.reserve(had.size());
@@ -298,11 +417,12 @@ CommandResult plan_step(EditorState& state, const std::optional<Building>& befor
     for (const world::Entity* e : had) {
         if (!used.contains(e->id)) step.gone.push_back(e->id);
     }
-    // (A piece left as it was swapped stands in a place a kit was cut for: that cut has no use.)
+    // (A piece left as it was swapped stands in a place a kit was cut for, and one bent stands for the one it was made of:
+    // those have no use.)
     std::unordered_set<std::string_view> stand;
     for (const world::Entity& e : step.added) stand.insert(e.kit);
     for (const auto& [from, to] : step.changed) stand.insert(to.kit);
-    std::erase_if(step.kits, [&](const world::Kit& k) { return k.name.find(" cut ") != std::string::npos && !stand.contains(k.name); });
+    std::erase_if(step.kits, [&](const world::Kit& k) { return (k.name.find(" cut ") != std::string::npos || made_for_a_roof(k.name)) && !stand.contains(k.name); });
     after.pieces = static_cast<u32>(made.pieces.size());
     step.after = std::move(after);
     return CommandResult::success(Json::object());
@@ -330,8 +450,18 @@ u64 picked_id(const EditorState& state) {
 void note_cuts(const EditorState& state, const Step& step, std::unordered_set<std::string>& maybe) {
     std::unordered_set<std::string> seen;
     PieceLookup lookup;
+    // (A building further off in a world, not all loaded, may stand with the same bent kits, where its roof has the same shape.)
+    const bool shared = step.before && state.world != nullptr && state.world->active(state.scene_generation) &&
+                        std::any_of(state.scene.buildings.begin(), state.scene.buildings.end(), [&](const Building& b) {
+                            return b.id != step.before->id && b.look.sag == step.before->look.sag && b.roof_shape == step.before->roof_shape;
+                        });
     const auto note = [&](const world::Entity& e) {
-        if (e.shape != world::Shape::kit || e.kit.find(" cut ") == std::string::npos || !seen.insert(e.kit).second) return;
+        if (e.shape != world::Shape::kit || !seen.insert(e.kit).second) return;
+        if (made_for_a_roof(e.kit)) {
+            if (!shared) maybe.insert(e.kit);
+            return;
+        }
+        if (e.kit.find(" cut ") == std::string::npos) return;
         const std::optional<PlacedPiece> of = building_piece_of(state.scene, e, &lookup);
         if (of && (of->far_end || !(of->by == Vec3{1.0f, 1.0f, 1.0f}))) maybe.insert(e.kit);
     };
@@ -348,8 +478,14 @@ void note_cuts(const EditorState& state, const Step& step, std::unordered_set<st
 // building is made, since each was planned with the kits the scene had.
 void drop_unused_cuts(EditorState& state, CommandContext& context, std::unordered_set<std::string> maybe) {
     // (A world's cells not loaded may stand with them; a broken piece's damage names how it was cut.)
-    if (maybe.empty() || (state.world != nullptr && state.world->active(state.scene_generation))) return;
-    if (!state.scene.damage().empty() || !state.scene.game_damage().empty()) return;
+    // (What is bent is its own building's, which is all here: note_cuts.)
+    if (state.world != nullptr && state.world->active(state.scene_generation)) std::erase_if(maybe, [](const std::string& kit) { return kit.find(" bent ") == std::string::npos; });
+    for (const world::Damage* damage : {&state.scene.damage(), &state.scene.game_damage()}) {
+        for (const auto& [cell, of] : *damage) {
+            for (const world::KeptKit& k : of.kits) maybe.erase(k.kit);
+        }
+    }
+    if (maybe.empty()) return;
     for (const world::Entity& e : state.scene.entities()) {
         if (e.shape == world::Shape::kit && maybe.erase(e.kit) != 0 && maybe.empty()) return;
     }
@@ -372,7 +508,14 @@ void drop_unused_cuts(EditorState& state, CommandContext& context, std::unordere
     }
     if (out.empty()) return;
     const auto kept = std::make_shared<const std::vector<std::pair<usize, world::Kit>>>(std::move(out));
-    const auto drop = [&state, names = std::move(maybe)] { std::erase_if(state.scene.kits, [&](const world::Kit& k) { return names.contains(k.name); }); };
+    const auto drop = [&state, kept, names = std::move(maybe)] {
+        std::erase_if(state.scene.kits, [&](const world::Kit& k) { return names.contains(k.name); });
+        std::vector<world::Kit> gone;
+        for (const auto& [place, kit] : *kept) {
+            if (made_for_a_roof(kit.name)) gone.push_back(kit);
+        }
+        let_go_of(state, gone);
+    };
     drop();
     context.record(scene_change(
         state,
@@ -452,6 +595,7 @@ bool make_step(EditorState& state, CommandContext& context, Step step_in, std::u
             for (const world::Kit& k : kept->step.kits) {
                 std::erase_if(state.scene.kits, [&](const world::Kit& had) { return had.name == k.name; });
             }
+            let_go_of(state, kept->step.kits);
             keep_picked(state, was_picked);
         },
         [&state, kept, put, put_building, swap_away] {
@@ -509,6 +653,9 @@ Json building_json(const world::Scene& scene, const Building& b) {
             {"windows", b.look.windows},
             {"door", b.look.door},
             {"stairs", b.look.stairs},
+            {"roof_tiles", b.look.roof_tiles},
+            {"sag", b.look.sag},
+            {"sculpted", !b.roof_shape.empty()},
             {"seed", b.seed},
             {"pieces", b.pieces},
             {"left_empty", b.gone.size()}};
@@ -543,6 +690,8 @@ void add_look_schema(Json& properties) {
     properties["windows"] = whole_schema(0, 16);
     properties["door"] = yes_no;
     properties["stairs"] = yes_no;
+    properties["roof_tiles"] = yes_no;
+    properties["sag"] = number_schema(0, static_cast<double>(world::k_max_roof_sag));
     properties["seed"] = whole_schema(0, 1000000000);
     properties["background"] = yes_no;
 }
@@ -557,6 +706,8 @@ void take_look(const Json& args, Building& b) {
     b.look.windows = args.value("windows", b.look.windows);
     b.look.door = args.value("door", b.look.door);
     b.look.stairs = args.value("stairs", b.look.stairs);
+    b.look.roof_tiles = args.value("roof_tiles", b.look.roof_tiles);
+    b.look.sag = args.value("sag", b.look.sag);
     b.seed = args.value("seed", b.seed);
 }
 
@@ -648,6 +799,34 @@ bool building_waits(const EditorState& state, const std::string& name) {
     return state.building_loads != nullptr && std::any_of(state.building_loads->asks.begin(), state.building_loads->asks.end(), [&](const BuildingLoads::Ask& ask) {
         return ask.args.contains("building") && ask.args["building"] == name;
     });
+}
+
+std::optional<RoofFrame> roof_frame_of(EditorState& state, const Building& b) {
+    std::vector<DVec3> own;
+    for (const BuildingPoint& p : b.points) own.push_back({p.x, 0.0, p.z});
+    const RoofFrame frame = plan_roof_frame(state, b.look.set, own, b.storeys, b.look.roof, b.look.pitch, static_cast<double>(b.look.overhang));
+    return frame.there() ? std::optional(frame) : std::nullopt;
+}
+
+LivingRoof::LivingRoof(EditorState& state, const Building& b) : m_position(b.position) {
+    if (const std::optional<RoofFrame> frame = roof_frame_of(state, b)) m_frame = *frame;
+    const Frame own(b);
+    m_cos = own.c;
+    m_sin = own.s;
+    follow(b);
+}
+
+DVec3 LivingRoof::at(double along, double across) const {
+    const DVec3 p = m_field.at(along, across);
+    return m_position + DVec3{p.x * m_cos + p.z * m_sin, p.y, p.z * m_cos - p.x * m_sin};
+}
+
+bool LivingRoof::hit(const DVec3& from, const Vec3& dir, double& along, double& across) const {
+    const auto turned = [this](const DVec3& d) { return DVec3{d.x * m_cos - d.z * m_sin, d.y, d.x * m_sin + d.z * m_cos}; };
+    const std::optional<DVec3> at = m_field.hit(turned(from - m_position), turned(DVec3{static_cast<double>(dir.x), static_cast<double>(dir.y), static_cast<double>(dir.z)}));
+    if (!at) return false;
+    m_field.place(*at, along, across);
+    return true;
 }
 
 BuildingSet module_of(const world::Scene& scene, const Building& b) {
@@ -819,7 +998,7 @@ void register_living_building_commands(ai::CommandRegistry& registry, EditorStat
          "`floors`, `windows`, `door`, `stairs`), but it keeps its outline and its look, so it can be reshaped and restyled at any time and its "
          "pieces follow (set_building, or its handles in the viewport), as procedural building tools do from a rough shape. The outline's sides "
          "may not cross. Which of the set's variants stands where comes from `seed` (default one of its own) and each place, so it looks the same "
-         "however often it is made again. Its pieces are ordinary breakable kits. Picks it. One undo step. Returns it as get_buildings does, with "
+         "however often it is made again. `roof_tiles` (default true) covers a gable or hip roof with separate tiles in rows, when the set has a roof_tile piece or is a grey box; `sag` is how many metres the ridge hangs in its middle. Its pieces are ordinary breakable kits. Picks it. One undo step. Returns it as get_buildings does, with "
          "`roof_made`, walls_cut and what build_building notes (`background` too).",
          Json{{"type", "object"}, {"additionalProperties", false}, {"required", {"set", "points"}}, {"properties", shape}},
          false,
@@ -867,7 +1046,12 @@ void register_living_building_commands(ai::CommandRegistry& registry, EditorStat
                 {"push", {{"type", "object"}, {"additionalProperties", false}, {"required", {"side", "by"}},
                           {"properties", {{"side", whole_schema(0, world::k_max_building_points - 1)}, {"by", number_schema(-10000, 10000)}, {"wing", {{"type", "boolean"}}}}}}},
                 {"again", {{"type", "boolean"}}},
-                {"forget", {{"type", "boolean"}}}};
+                {"forget", {{"type", "boolean"}}},
+                {"roof_shape", {{"type", "array"}, {"maxItems", world::k_roof_shape_points}, {"items", whole_schema(-world::k_most_roof_shape, world::k_most_roof_shape)}}},
+                {"sculpt", {{"type", "array"}, {"minItems", 1}, {"maxItems", 4096},
+                            {"items", {{"type", "object"}, {"additionalProperties", false}, {"required", {"at", "by"}},
+                                       {"properties", {{"at", {{"type", "array"}, {"minItems", 3}, {"maxItems", 3}, {"items", number_schema(-1e8, 1e8)}}},
+                                                       {"radius", number_schema(0.1, 100)}, {"by", number_schema(-10, 10)}, {"smooth", {{"type", "boolean"}}}}}}}}}};
     add_look_schema(change);
     add({"set_building",
          "Changes a living building (`building`, by name) and makes it again where it stands, in one undo step: its look (`set`, `roof`, `pitch`, "
@@ -876,7 +1060,7 @@ void register_living_building_commands(ai::CommandRegistry& registry, EditorStat
          "sides beside it following; with `wing` the middle of the side, about half its modules, is pulled out as a wing) and its place (`position` of its first point's "
          "level and `yaw` degrees, which turn and move it whole). Only pieces that change are changed: the others keep their entities. What was changed "
          "by hand stays: a piece swapped (swap_building_pieces) for another of the set, one moved or turned keeps how it was moved, one deleted stays "
-         "away, while its place is there; `forget` true lets go of all that. `again` true makes it again though nothing of it "
+         "away, while its place is there; `forget` true lets go of all that. `sculpt` shapes a gable or hip roof with dabs of a brush: each `at` a point of the world over it, `radius` metres (default 2), `by` metres up (under 0 down), or with `smooth` evened out (`by` 0 to 1 how much); `roof_shape` sets the whole map (heights in millimetres, 25 along the ridge times 13 across; [] none). Its tiles, slabs, ridge, boards, gutters, gables and the tops of its walls follow, and the map is kept when the building is resized. `again` true makes it again though nothing of it "
          "changed (its set did). Refused, nothing changed: an outline whose sides cross, a side pushed through another, a world's building not all loaded. "
          "A gable or hip on a shape it does not fit is made flat until it fits (`roof_note`). Returns what add_building does, with how many pieces were `added`, `changed` and `removed` (`background` too).",
          Json{{"type", "object"}, {"additionalProperties", false}, {"required", {"building"}}, {"properties", change}},
@@ -924,6 +1108,27 @@ void register_living_building_commands(ai::CommandRegistry& registry, EditorStat
                  if (!points) return CommandResult::failure(why);
                  b.points = *points;
              }
+             if (args.contains("roof_shape")) {
+                 const Json& heights = args["roof_shape"];
+                 if (!heights.empty() && heights.size() != world::k_roof_shape_points) {
+                     return CommandResult::failure("roof_shape takes " + std::to_string(world::k_roof_shape_points) + " heights, or none");
+                 }
+                 b.roof_shape.clear();
+                 for (const Json& v : heights) b.roof_shape.push_back(static_cast<i16>(v.get<i32>()));
+                 if (std::all_of(b.roof_shape.begin(), b.roof_shape.end(), [](i16 v) { return v == 0; })) b.roof_shape.clear();
+             }
+             if (args.contains("sculpt")) {
+                 const std::optional<RoofFrame> roof = roof_frame_of(state, b);
+                 if (!roof) return CommandResult::failure("only a gable or hip roof is sculpted");
+                 const RoofField field(*roof, 0.0f, {});
+                 const Frame frame(b);
+                 for (const Json& dab : args["sculpt"]) {
+                     double along = 0.0, across = 0.0;
+                     field.place(frame.to_own(DVec3{dab["at"][0].get<double>(), dab["at"][1].get<double>(), dab["at"][2].get<double>()}), along, across);
+                     b.roof_shape = brushed(*roof, b.roof_shape, dab.value("smooth", false) ? RoofBrush::smooth : RoofBrush::raise, along, across,
+                                            dab.value("radius", 2.0), dab["by"].get<double>());
+                 }
+             }
              if (args.contains("position")) b.position = {args["position"][0].get<double>(), args["position"][1].get<double>(), args["position"][2].get<double>()};
              if (args.contains("yaw")) b.yaw = args["yaw"].get<float>();
              Step step;
@@ -944,7 +1149,7 @@ void register_living_building_commands(ai::CommandRegistry& registry, EditorStat
 
     add({"get_buildings",
          "Lists the scene's living buildings (add_building): each one's name, place, outline (`points`, where it stands), its `sides`' lengths in order, "
-         "storeys, look, seed, how many pieces it has and how many of its places were left empty by hand.",
+         "storeys, look, seed, how many pieces it has how many of its places were left empty by hand and whether its roof was `sculpted`.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,
          [&state](const Json&, CommandContext&) {
@@ -1120,6 +1325,23 @@ void register_living_building_commands(ai::CommandRegistry& registry, EditorStat
              (void)make_step(state, context, std::move(step), cuts);
              drop_unused_cuts(state, context, std::move(cuts));
              return CommandResult::success({{"released", n}});
+         }});
+    add({"set_roof_brush",
+         "The brush that sculpts the picked living building's gable or hip roof in the viewport: `brush` grab (drag the roof up or down where it is taken hold of), "
+         "raise (pushes up while held, Ctrl pulls down), smooth, or none; `radius` metres; `strength` 0 to 1. View state: not undoable (set_building `sculpt` does it by command).",
+         Json{{"type", "object"}, {"additionalProperties", false},
+              {"properties", {{"brush", {{"type", "string"}, {"enum", {"none", "grab", "raise", "smooth"}}}}, {"radius", number_schema(0.3, 30)}, {"strength", number_schema(0.01, 1)}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             RoofBrushSettings& brush = state.roof_brush;
+             if (args.contains("brush")) {
+                 const std::string& to = args["brush"].get_ref<const std::string&>();
+                 brush.kind = to == "grab" ? RoofBrushSettings::Kind::grab : to == "raise" ? RoofBrushSettings::Kind::raise : to == "smooth" ? RoofBrushSettings::Kind::smooth : RoofBrushSettings::Kind::none;
+             }
+             brush.radius = args.value("radius", brush.radius);
+             brush.strength = args.value("strength", brush.strength);
+             constexpr const char* k_names[] = {"none", "grab", "raise", "smooth"};
+             return CommandResult::success({{"brush", k_names[static_cast<usize>(brush.kind)]}, {"radius", brush.radius}, {"strength", brush.strength}});
          }});
     add({"pick_building_part",
          "With a living building picked, whether the picked piece is meant alone (`alone` true: its own handles, Delete and V are the piece's) or stands for the whole "

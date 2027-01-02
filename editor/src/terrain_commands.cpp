@@ -94,6 +94,8 @@ struct TileState {
 };
 using TileStates = std::vector<TileState>;
 
+} // namespace
+
 // The workers big edits are spread over (with the calling thread): their
 // own, made at the first big edit, all the machine's threads but two (the
 // terrain meshes' two are busy building, oldest first, and a waiting
@@ -107,6 +109,8 @@ JobSystem* edit_jobs(EditorState& state) {
     }
     return state.edit_jobs.get();
 }
+
+namespace {
 
 // Work over many tiles (64 and more) is spread over `jobs`; fewer are done here.
 constexpr usize k_parallel_tiles = 64;

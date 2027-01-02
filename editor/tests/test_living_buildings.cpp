@@ -132,7 +132,9 @@ GIANT_TEST("living buildings: one is made as build_building makes it, kept in th
 
     // The grey box has one variant a role: the plain command builds the very same.
     Fixture plain;
-    GIANT_CHECK(plain.run("build_building", shape).ok);
+    Json tiled = shape;
+    tiled["roof_tiles"] = true;
+    GIANT_CHECK(plain.run("build_building", tiled).ok);
     std::vector<const world::Entity*> all;
     for (const world::Entity& e : plain.state.scene.entities()) all.push_back(&e);
     GIANT_CHECK(standing(all) == standing(f.pieces("Building 1")));
@@ -461,7 +463,7 @@ GIANT_TEST("living buildings: the set's module changed, each is made again at it
     usize numbered = 0, of_set = 0;
     for (const world::Entity* e : f.pieces("Building 1")) {
         const std::optional<PlacedPiece> of = building_piece_of(f.state.scene, *e);
-        of_set += of ? usize{1} : usize{0};
+        of_set += of || e->name == "roof_tile" ? usize{1} : usize{0}; // (a grey box's tiles are made: of no piece of it)
         numbered += e->kit.ends_with(" (2)") ? usize{1} : usize{0};
     }
     GIANT_CHECK(numbered > 0 && of_set == f.pieces("Building 1").size());
@@ -703,7 +705,9 @@ GIANT_TEST("living buildings break as plain ones do: a blast, Reset, a broken on
         f.frames(300);
     };
     Solid plain, f;
-    GIANT_CHECK(plain.run("build_building", shape).ok && f.run("add_building", shape).ok);
+    Json tiled = shape;
+    tiled["roof_tiles"] = true;
+    GIANT_CHECK(plain.run("build_building", tiled).ok && f.run("add_building", shape).ok);
     const std::string was = kept(f.state.scene);
     blast(plain);
     blast(f);
@@ -754,6 +758,42 @@ GIANT_TEST("living buildings break as plain ones do: a blast, Reset, a broken on
     GIANT_CHECK(f.run("set_building", {{"building", "Building 1"}, {"again", true}}).ok && down() == lying);
     GIANT_CHECK(f.run("set_building", {{"building", "Building 1"}, {"position", {40.0, 0.0, 0.0}}}).ok && down() == 0);
     GIANT_CHECK(f.run("undo").ok && down() == lying);
+}
+
+GIANT_TEST("living buildings: a sagging, sculpted roof of tiles stands, breaks where it is struck, is sculpted while broken, and is put back") {
+    for (const char* roof : {"gable", "hip"}) {
+        Solid f;
+        GIANT_CHECK(f.run("add_building", {{"set", "grey box"}, {"points", rectangle(0, 0, 16, 12)}, {"storeys", 2}, {"roof", roof}, {"sag", 0.4}}).ok);
+        GIANT_CHECK(f.run("set_building", {{"building", "Building 1"}, {"sculpt", {{{"at", {0, 8, 0}}, {"radius", 4}, {"by", 0.6}}, {{"at", {8, 8, 3}}, {"radius", 3}, {"by", -0.4}}}}}).ok);
+        const std::string was = kept(f.state.scene);
+        usize tiles = 0;
+        for (const world::Entity& e : f.state.scene.entities()) tiles += e.name == "roof_tile" ? usize{1} : usize{0};
+        GIANT_CHECK(tiles > 10);
+        // Left alone it stands, every piece of it.
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+        f.frames(200);
+        usize loose = 0;
+        GIANT_CHECK(f.broken(loose).empty() && loose == 0);
+        // A small charge on the roof: tiles there go, not all.
+        const world::Building& b = f.state.scene.buildings.front();
+        const LivingRoof on(f.state, b);
+        GIANT_CHECK(on.there());
+        const DVec3 at = on.at(0.3, 0.25) + DVec3{0.0, 0.4, 0.0};
+        GIANT_CHECK(f.run("explode", {{"position", {at.x, at.y, at.z}}, {"kilograms", 3}}).ok);
+        f.frames(200);
+        const auto of = f.broken(loose);
+        const usize gone = of.contains("roof_tile") ? of.at("roof_tile") : 0;
+        std::printf("%s: a 3 kg charge on the roof: %zu of %zu sections of tiles broken, %zu pieces loose\n", roof, gone, tiles, loose);
+        GIANT_CHECK(gone > 0 && gone < tiles);
+        // Sculpted while broken, undone, and put back.
+        GIANT_CHECK(f.run("set_building", {{"building", "Building 1"}, {"sculpt", {{{"at", {14, 8, 10}}, {"radius", 3}, {"by", 0.5}}}}}).ok);
+        f.frames(60);
+        GIANT_CHECK(f.run("undo").ok);
+        f.frames(20);
+        GIANT_CHECK(f.run("simulate", {{"on", false}}).ok && alike(kept(f.state.scene), was));
+        (void)f.broken(loose);
+        GIANT_CHECK(loose == 0);
+    }
 }
 
 GIANT_TEST("living buildings: ways go round one and follow its sides; it stands on what its walls are, hit by rays where they are") {
