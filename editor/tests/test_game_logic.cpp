@@ -6,6 +6,7 @@
 #include "../src/game_menus.h"
 #include "../src/game_saves.h"
 #include "../src/game_ui.h"
+#include "../src/mesh_library.h"
 #include "../src/physics_state.h"
 #include "../src/play_state.h"
 #include "../src/ui/world_game.h"
@@ -709,6 +710,46 @@ GIANT_TEST("game logic: a person's step on several things, one of them the game'
     const DVec3 p = s.at(3).transform.position;
     GIANT_CHECK(s.state.scene.find(made) == nullptr && p.x == 8.0 && p.y < 3.0 && p.z != -5.0);
     GIANT_CHECK(s.run("undo").ok && s.at(3).transform.position == DVec3(8.0, 1.0, -5.0) && !s.run("undo").ok);
+}
+
+GIANT_TEST("game logic: blocks and models a game makes or reshapes are as they were after it, and a person's work on them stays") {
+    Stage s;
+    MeshLibrary meshes{nullptr};
+    s.state.meshes = &meshes;
+    const auto block = [&](double x) {
+        const ai::CommandResult r = s.run("add_block", {{"shape", "box"}, {"size", {2.0, 2.0, 2.0}}, {"position", {x, 0.0, 10.0}}});
+        GIANT_CHECK(r.ok);
+        return r.ok ? r.value["id"].get<world::EntityId>() : world::EntityId{0};
+    };
+    const world::EntityId plain = block(0.0), model = block(10.0), both = block(20.0);
+    GIANT_CHECK(s.run("make_model", {{"id", model}}).ok && s.run("make_model", {{"id", both}}).ok && s.state.scene.models.size() == 2);
+    const auto raise = [](world::EntityId id, double by) {
+        return Json{{"id", id}, {"op", "transform"}, {"points", {0, 1}}, {"offset", {0.0, by, 0.0}}};
+    };
+    const std::string before = s.level();
+    // The game alone.
+    GIANT_CHECK(s.run("play").ok);
+    s.frames(3);
+    GIANT_CHECK(s.game("set_block", {{"id", plain}, {"push", {{"face", "+y"}, {"by", 1.0}}}}).ok);
+    ai::CommandResult r = s.game("edit_model", raise(model, 0.5));
+    if (!r.ok) std::printf("    %s\n", r.error.c_str());
+    GIANT_CHECK(r.ok && s.game("make_model", {{"id", plain}}).ok && s.game("add_block", {{"shape", "ramp"}, {"position", {-5.0, 0.0, 10.0}}}).ok);
+    s.frames(3);
+    GIANT_CHECK(s.level() != before && s.state.scene.models.size() == 3);
+    GIANT_CHECK(s.run("play", {{"on", false}}).ok);
+    s.frames(2);
+    GIANT_CHECK(s.level() == before);
+    // The person's work meanwhile, on one the game reshapes too, is what it would have been without the game.
+    GIANT_CHECK(s.run("edit_model", raise(both, 0.25)).ok);
+    const std::string wanted = s.level();
+    GIANT_CHECK(s.run("undo").ok && s.level() == before && s.run("play").ok);
+    s.frames(3);
+    GIANT_CHECK(s.game("edit_model", raise(both, 1.0)).ok && s.run("edit_model", raise(both, 0.25)).ok && s.game("edit_model", raise(model, 1.0)).ok);
+    GIANT_CHECK(s.run("play", {{"on", false}}).ok);
+    s.frames(2);
+    GIANT_CHECK(s.level() == wanted);
+    GIANT_CHECK(s.run("undo").ok && s.level() == before);
+    s.state.meshes = nullptr;
 }
 
 GIANT_TEST("game logic: a world is opened while a game plays without asking about what only the game changed") {
