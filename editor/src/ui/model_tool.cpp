@@ -26,7 +26,6 @@ namespace giant::editor {
 
 namespace {
 
-constexpr u64 k_model_groups = 0x6c00000000000000ull;
 constexpr ImU32 k_wire = IM_COL32(20, 22, 28, 200);
 constexpr ImU32 k_picked = IM_COL32(255, 160, 40, 255);
 constexpr ImU32 k_hover = IM_COL32(255, 235, 140, 230);
