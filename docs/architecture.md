@@ -3426,6 +3426,34 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     multiplied in. It is one number, eased: no image history, so nothing
     smears. The light it measures is before exposure, so it never measures
     itself.
+  - **Local exposure** (`local_exposure`, default off until judged on
+    the owner's PC; `local_exposure_highlights` 0.25,
+    `local_exposure_shadows` 0.1). As the eye does, a bright place in the
+    view (a window or doorway seen from inside) is brought down and a dark
+    one up, each by its own mean brightness, while the detail inside each
+    stays. post.slang builds a bilateral grid (Chen, Paris and Durand 2007;
+    Unreal's local exposure works the same way) from this frame's exposed
+    light: cells of 32 x 32 pixels, 16 bins a stop apart from -12 to +4
+    stops, each bin the mean stops of the cell's lit pixels in it and their
+    share, each pixel shared between its two nearest bins so one crossing
+    between them changes nothing at once (one group a cell, shared-memory
+    sums: `cs_local_grid`), spread by a 5 x 5 tent over cells and 3 over
+    bins (`cs_local_blur`), with the cells' mean over all bins beside it.
+    The image's pass reads it trilinearly at the pixel's place and its own
+    brightness (before depth of field and bloom mix in, as the grid was
+    made), so a window and the dark wall beside it keep their own means
+    and no halo forms at the edge between them; where few pixels round it
+    are as bright (a lamp, a thin window) the cells' overall mean is eased
+    in instead. That mean's stops over where global exposure put the view's
+    mean (middle grey by day; under it where exposure holds a night or a
+    wood dark, so those stay dark) times `highlights` are taken back
+    (under it, times `shadows` given), at most 3 stops down and 2 up.
+    Known: the cells are 32 of the frame's pixels, so with supersampling
+    they cover fewer screen pixels. Rebuilt each frame from
+    this frame's light: nothing from earlier frames, so nothing smears or
+    trails. The background (alpha 0) and debug views are left as they are.
+    Two small dispatches (a 4K grid is 1920 x 68 texels) and 8 loads a
+    pixel in the image's pass.
   - **Bloom** (`bloom`, default on). The light halves six times (Jimenez's
     13-tap filter; on the first, each texel held to 64 times white once
     exposed, so a lone blazing pixel cannot flicker it, and only lit pixels
@@ -3551,7 +3579,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   (about 2.7 MB of extra targets at 1440p). The light stays in the
   engine's relative units (the sun about 3); auto exposure makes the
   absolute scale not matter, and real units (lux, EV100 cameras) are not
-  done. Not yet: lens flare, local exposure.
+  done. Not yet: lens flare.
 - **Rain, snow and wet ground (N3 part 8).** `world::falling` splits the
   weather's precipitation into rain and snow by temperature;
   `world::weather_ground` steps the ground's wetness and snow cover
@@ -6490,6 +6518,16 @@ much of its highlights and reflections the skin keeps in the second channel,
 where other materials have metal (`render::SkinLook::shine` says so to the
 shader; skin is no metal). So it takes no texture, no memory and no sample
 more. Where it is wet the film fills the pores and the mask gives way.
+The pink inner corners of the eyes are wet always: Character Creator's tear
+line shell lies over them too, and it is no part here. `cc_eye_corners`
+finds them by it on import: the pieces of the head's uvs that lie whole by
+a shell (a fifth of its size; in the two exports measured the corners reach
+a tenth, the sockets two fifths). They are kept as boxes of the uvs
+(`SkinShine::wet_spots`), and the cook takes the roughness there down by
+the shell's strength, to what the skin's gloss leaves, with its bumps
+levelled for the roughening a finer normal map brings
+(`level_under_water`; the normal map drawn keeps them): they glint as the
+shell does, for nothing.
 
 Skin at giant sizes. A giant's skin is a person's drawn hundreds of times
 larger: her pores grow with her, and a camera near her shin sees the

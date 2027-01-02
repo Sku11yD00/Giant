@@ -1340,6 +1340,12 @@ void write_wind(Json& material, const Material& m) {
                 }
                 shine["areas"] = std::move(areas);
             }
+            if (!s.shine.wet_spots.empty()) {
+                Json spots = Json::array();
+                for (const std::array<float, 4>& w : s.shine.wet_spots) spots.push_back(Json::array({w[0], w[1], w[2], w[3]}));
+                shine["wet_spots"] = std::move(spots);
+                shine["wet"] = s.shine.wet;
+            }
             skin["shine"] = std::move(shine);
         }
         material["skin"] = std::move(skin);
@@ -4629,6 +4635,22 @@ void read_skin(Reader& r, const std::string& path, std::optional<SkinLook>& out,
                         if (ar.ok()) s.shine.areas.push_back(std::move(a));
                     }
                 }
+            }
+            hr.number("wet", s.shine.wet, 0, 1);
+            if (const Json* spots = hr.get("wet_spots", false); spots != nullptr && hr.ok()) {
+                bool good = spots->is_array() && spots->size() <= k_max_skin_wet_spots;
+                for (usize i = 0; good && i < spots->size(); ++i) {
+                    const Json& given = (*spots)[i];
+                    std::array<float, 4> w{};
+                    good = given.is_array() && given.size() == 4;
+                    for (usize c = 0; good && c < 4; ++c) {
+                        const double at = given[c].is_number() ? given[c].get<double>() : -1.0;
+                        good = at >= 0.0 && at <= 1.0;
+                        if (good) w[c] = static_cast<float>(at);
+                    }
+                    if (good) s.shine.wet_spots.push_back(w);
+                }
+                if (!good) hr.fail("wet_spots", "must be a list of at most 4, each four numbers from 0 to 1");
             }
             hr.finish();
         }
