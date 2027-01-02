@@ -228,6 +228,7 @@ giant_module_tests(render
     tests/test_frost_map.cpp
     tests/test_local_shadows.cpp
     tests/test_streaming.cpp
+    tests/test_streaming_stress.cpp
     tests/test_voxel_scene.cpp
     tests/test_shadow_pages.cpp
     tests/test_voxel_light.cpp
