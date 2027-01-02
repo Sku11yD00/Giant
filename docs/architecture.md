@@ -14894,7 +14894,7 @@ and load, settings), which also route the real mouse and keys to screens.
   commands may load scripts unasked, only a command loads them). They are
   unloaded, or the question withdrawn, when the world goes. Its paths lie in the
   working folder (`game_rules_problem`): a world made by a stranger names no
-  other place, here or on a server. In an exported game `game.json` names the scripts.
+  script, sound or file of another place, here or on a server. In an exported game `game.json` names the scripts.
 - **.NET in the export.** `package_game` takes the runtime along (`dotnet/`:
   host, hostfxr and the newest Microsoft.NETCore.App 10, with its licence and
   notices: MIT, about 75 MB), and a program with a `dotnet/` beside it starts

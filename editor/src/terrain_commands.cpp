@@ -229,11 +229,41 @@ std::optional<std::string> ground_not_loaded(const EditorState& state, const std
     return std::nullopt;
 }
 
+// What a change to the ground puts back (Change::kept): the tiles, each with the samples a side it had.
+struct KeptGround {
+    std::shared_ptr<TileStates> tiles;
+    u32 samples = 0;
+    std::unordered_set<CellCoord, world::CellCoordHash> cells;
+};
+
+// A change that keeps whole tiles: done by the command again where a game has changed the ground too. Those
+// a game makes join the one before, which takes the tiles it had not (`same_samples`: neither changes them).
+ai::Change ground_change(EditorState& state, std::shared_ptr<TileStates> tiles, bool same_samples, std::function<void()> undo,
+                         std::function<void()> redo) {
+    ai::Change change = again_change(state, std::move(undo), std::move(redo));
+    change.part = "ground";
+    if (!same_samples || tiles == nullptr) return change;
+    auto kept = std::make_shared<KeptGround>();
+    for (const TileState& s : *tiles) kept->cells.insert(s.cell);
+    kept->tiles = std::move(tiles);
+    kept->samples = state.scene.terrain.samples();
+    change.kept = std::move(kept);
+    change.join = [](void* earlier, void* later) {
+        KeptGround& to = *static_cast<KeptGround*>(earlier);
+        KeptGround& from = *static_cast<KeptGround*>(later);
+        if (to.samples != from.samples) return false;
+        for (TileState& s : *from.tiles)
+            if (to.cells.insert(s.cell).second) to.tiles->push_back(std::move(s));
+        return true;
+    };
+    return change;
+}
+
 // Records `before` -> `after` (with the sample spacing each side had).
-void record(EditorState& state, CommandContext& context, std::shared_ptr<const TileStates> before,
+void record(EditorState& state, CommandContext& context, std::shared_ptr<TileStates> before,
             std::shared_ptr<const TileStates> after, u32 samples_before, u32 samples_after) {
-    context.record(scene_change(
-        state,
+    context.record(ground_change(
+        state, before, samples_before == samples_after,
         [&state, before, samples_before] {
             put_back(state.scene.terrain, *before, edit_jobs(state));
             if (state.scene.terrain.empty()) state.scene.terrain.set_samples(samples_before);
@@ -249,11 +279,11 @@ void record(EditorState& state, CommandContext& context, std::shared_ptr<const T
 // Records a step whose `after` is the terrain as the command left it: taken only when the step
 // is undone (undo runs only on the state after the step), so a big command makes no second
 // copy of the ground it has just made.
-void record_from(EditorState& state, CommandContext& context, std::shared_ptr<const TileStates> before,
+void record_from(EditorState& state, CommandContext& context, std::shared_ptr<TileStates> before,
                  u32 samples_before, u32 samples_after) {
     auto after = std::make_shared<std::shared_ptr<const TileStates>>();
-    context.record(scene_change(
-        state,
+    context.record(ground_change(
+        state, before, samples_before == samples_after,
         [&state, before, after, samples_before] {
             std::vector<CellCoord> cells;
             cells.reserve(before->size());
@@ -587,8 +617,8 @@ CommandResult stroke_step(EditorState& state, CommandContext& context, std::shar
         // The step's one change: undo keeps the tiles as they are
         // then for redo (undo runs only on the state after the step).
         std::shared_ptr<SculptStroke> step = stroke;
-        context.record(scene_change(
-            state,
+        context.record(ground_change(
+            state, std::shared_ptr<TileStates>(step, &step->before), true,
             [&state, step] {
                 std::vector<CellCoord> cells;
                 cells.reserve(step->before.size());
@@ -1810,7 +1840,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                         !acting(on_tile(old_lies, c, first), old_acts);
              });
              std::sort(cells.begin(), cells.end(), [](CellCoord a, CellCoord b) { return a.z != b.z ? a.z < b.z : a.x < b.x; });
-             std::shared_ptr<const TileStates> before = keep(state, snapshot(t, cells, edit_jobs(state)));
+             std::shared_ptr<TileStates> before = keep(state, snapshot(t, cells, edit_jobs(state)));
              // (A wide falloff's reach is most of its box: asking where it ends costs more than it saves.)
              constexpr double k_wide_reach = 48.0;
              const auto acts_at = [](const std::vector<Lies>& lies, const std::vector<u32>& here, const std::vector<u8>& acts,

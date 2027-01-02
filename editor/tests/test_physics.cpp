@@ -437,9 +437,9 @@ GIANT_TEST("play commands: Esc stops, a new scene stops, simulate off stops; sim
     const float yaw = f.play.yaw();
     f.play.handle_input({move}, false);
     GIANT_CHECK(f.play.yaw() < yaw - 10.0f);
-    // A new scene: stops on the next step.
-    GIANT_CHECK(f.run("new_scene").ok);
-    GIANT_CHECK(f.run("step_player", {{"seconds", 0.1}}).ok && !f.play.playing());
+    // A new scene: stops first.
+    GIANT_CHECK(f.run("new_scene").ok && !f.play.playing());
+    GIANT_CHECK(!f.run("step_player", {{"seconds", 0.1}}).ok);
     // simulate off while playing stops play.
     f.create({{"shape", "plane"}, {"scale", {100, 1, 100}}});
     GIANT_CHECK(f.run("play", {{"on", true}}).ok);

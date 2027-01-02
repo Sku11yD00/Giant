@@ -387,6 +387,11 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
                  };
                  ai::Change step = entity_change(state, [put, was] { put(*was); }, [put, now] { put(*now); });
                  step.run_again = true;
+                 Json filled = args; // (with the tool as it was)
+                 filled["step"] = tool.snap_position;
+                 filled["anchor"] = to_string(tool.grid_anchor);
+                 filled["pieces"] = tool.snap_pieces;
+                 context.again_with(std::move(filled));
                  context.record(std::move(step));
              }
              return CommandResult::success({{"entities", std::move(out)}});

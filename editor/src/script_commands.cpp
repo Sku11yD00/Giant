@@ -170,8 +170,12 @@ void register_script_commands(ai::CommandRegistry& registry, EditorState& state)
                             "fresh": {"type": "boolean", "description": "Reloading the loaded file: restart its scripts (OnStop, OnStart) instead of keeping their state. Default false."}}})"),
          false,
          [&state](const Json& args, CommandContext&) {
-             CommandResult asked = request_scripts(state, args["path"].get<std::string>(), args.value("fresh", false));
-             if (asked.ok) state.scripts_by_world = false; // (the person's now: they stay when the world goes)
+             // (Another file than the world's is the person's, and stays when the world goes; the world's own rebuilt is its still.)
+             const std::string path = args["path"].get<std::string>();
+             const std::string worlds = state.scripts_request ? *state.scripts_request : !state.scripts_to_load.empty() ? state.scripts_to_load : state.scripts_loaded;
+             const bool same = !worlds.empty() && script_file_key(path_from_utf8(worlds)) == script_file_key(path_from_utf8(path));
+             CommandResult asked = request_scripts(state, path, args.value("fresh", false));
+             if (asked.ok && !same) state.scripts_by_world = false;
              return asked;
          }});
 

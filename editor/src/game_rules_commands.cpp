@@ -76,15 +76,20 @@ namespace {
 // `path` as the rules name one: from the working folder, with '/'.
 std::string from_working(std::string path) {
     std::replace(path.begin(), path.end(), '\\', '/');
-    if (path.starts_with("//")) return path; // (another machine's: refused, never looked at)
-    const std::filesystem::path p = path_from_utf8(path);
-    if (!p.is_absolute()) return path;
+    while (path.size() > 1 && path.ends_with('/')) path.pop_back();
+    if (path.empty()) return path;
+    const std::filesystem::path p = path_from_utf8(path).lexically_normal();
+    const auto text_of = [](const std::filesystem::path& one) {
+        const std::u8string text = one.generic_u8string();
+        return std::string(text.begin(), text.end());
+    };
+    if (!p.is_absolute()) return text_of(p);
+    // (Compared as text alone: one on another machine is never looked at.)
     std::error_code error;
     for (const std::filesystem::path& here : {std::filesystem::current_path(error), std::filesystem::canonical(".", error)}) {
-        const std::filesystem::path within = p.lexically_normal().lexically_relative(here);
+        const std::filesystem::path within = p.lexically_relative(here);
         if (!within.empty() && *within.begin() != "..") {
-            const std::u8string text = within.generic_u8string();
-            return {text.begin(), text.end()};
+            return text_of(within);
         }
     }
     return path;
@@ -97,6 +102,10 @@ bool worlds_own_scripts(EditorState& state) {
     if (c.loaded != state.scripts_loaded || c.named != state.scene.game_rules.scripts) {
         c = {state.scripts_loaded, state.scene.game_rules.scripts, false};
         c.same = from_working(c.loaded) == c.named;
+        if (!c.same && !c.named.empty()) { // (the same file by another spelling)
+            const std::string key = script_file_key(path_from_utf8(c.named));
+            c.same = !key.empty() && key == script_file_key(path_from_utf8(c.loaded));
+        }
     }
     return c.same;
 }
@@ -125,6 +134,9 @@ void follow_game_rules(EditorState& state) {
     const u64 session = state.world != nullptr && state.world->active(state.scene_generation) ? state.world->session() : 0;
     if (session == state.game_scripts_asked) return;
     state.game_scripts_asked = session;
+    const bool same_scene = state.game_scripts_scene == state.scene_generation;
+    state.game_scripts_scene = state.scene_generation;
+    if (same_scene && session != 0) return; // (saved as another world: the scene and its scripts go on)
     if (state.scripts_by_world) {
         state.scripts_by_world = false;
         state.scripts_request.reset();
@@ -138,8 +150,10 @@ void follow_game_rules(EditorState& state) {
         log_info("script", "the world names its scripts: " + to.scripts + " (load_scripts loads them)");
         return;
     }
-    if (const CommandResult asked = request_scripts(state, to.scripts, false); asked.ok) state.scripts_by_world = true;
+    const bool others = state.scripts_unload_requested;
+    if (const CommandResult asked = request_scripts(state, to.scripts, true); asked.ok) state.scripts_by_world = true;
     else log_warning("script", "the world's scripts were not loaded: " + asked.error);
+    state.scripts_unload_requested = others; // (those of the world before go first, whether these load or not)
 }
 
 void register_game_rules_commands(ai::CommandRegistry& registry, EditorState& state) {

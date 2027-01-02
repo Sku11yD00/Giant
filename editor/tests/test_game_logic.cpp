@@ -564,6 +564,113 @@ GIANT_TEST("game logic: a person's edits while a game plays are what they would 
     }
 }
 
+GIANT_TEST("game logic: a game saved after it changed what a person made meanwhile loads, and the person's stays theirs") {
+    Stage s;
+    GIANT_CHECK(s.run("play", {{"on", true}}).ok);
+    s.frames(3);
+    const u64 id = s.run("create_entity", {{"shape", "cube"}, {"name", "Mine"}, {"position", {2, 1, 2}}}).value["id"].get<u64>();
+    GIANT_CHECK(id < world::k_made_entity_base);
+    GIANT_CHECK(s.game("set_entity", {{"id", id}, {"position", {2, 7, 2}}}).ok);
+    GIANT_CHECK(s.run("save_game", {{"slot", "one"}}).ok);
+    s.settle();
+    GIANT_CHECK(s.game("set_entity", {{"id", id}, {"position", {2, 9, 2}}}).ok);
+    GIANT_CHECK(s.run("load_game", {{"slot", "one"}}).ok);
+    // (One under way: no new game is begun over it.)
+    const auto asked = s.game("new_game");
+    GIANT_CHECK(!asked.ok && asked.error.find("loaded") != std::string::npos);
+    s.settle();
+    GIANT_CHECK(s.saves.status().failures == 0 && s.at(id).transform.position.y == 7.0 && s.state.logic.from_save == "one");
+    GIANT_CHECK(s.run("play", {{"on", false}}).ok);
+    s.frames(2);
+    GIANT_CHECK(s.at(id).name == "Mine" && s.at(id).transform.position.y == 1.0);
+    GIANT_CHECK(s.run("play", {{"on", true}}).ok && s.state.logic.from_save.empty());
+}
+
+GIANT_TEST("game logic: what a person's edit took from the view or a tool while playing is the same after it") {
+    Stage s;
+    s.state.camera.position = {50.0, 30.0, 50.0};
+    GIANT_CHECK(s.run("play", {{"on", true}}).ok);
+    s.frames(20);
+    const auto sections = [&s] {
+        const Json all = Json::parse(s.level());
+        return Json({all.value("weather_zones", Json()), all.value("fall_limit", Json()), all.value("player_start", Json())});
+    };
+    GIANT_CHECK(s.run("set_weather_zone", {{"name", "storm"}}).ok && s.run("set_fall_limit").ok && s.run("set_player_start").ok);
+    s.state.tool.snap_position = 2.0f;
+    GIANT_CHECK(s.run("snap_to_grid", {{"ids", {3}}}).ok);
+    const Json then = sections();
+    const auto stood = s.at(3).transform.position;
+    s.state.tool.snap_position = 0.25f;
+    GIANT_CHECK(s.game("set_entity", {{"id", 2}, {"visible", false}}).ok);
+    GIANT_CHECK(s.run("play", {{"on", false}}).ok);
+    s.frames(2);
+    GIANT_CHECK(s.state.camera.position == DVec3(50.0, 30.0, 50.0) && s.at(2).visible);
+    if (sections() != then) std::printf("    %s\n    %s\n", then.dump().c_str(), sections().dump().c_str());
+    GIANT_CHECK(!then[0].is_null() && !then[1].is_null() && !then[2].is_null() && sections() == then);
+    GIANT_CHECK(s.at(3).transform.position == stood);
+}
+
+GIANT_TEST("game logic: ground a person shapes where a game digs is theirs alone after it, and a day's digging is kept once") {
+    Stage s, twin;
+    const auto both = [&](const char* name, const Json& args, u64 group) {
+        for (Stage* one : {&s, &twin}) GIANT_CHECK(one->commands.execute(name, args, {group, true}).ok);
+    };
+    both("create_terrain", {{"from", {-64, -64}}, {"to", {63, 63}}, {"samples", 16}, {"height", -2}}, 0);
+    const auto same = [&] {
+        for (const world::CellCoord c : {world::CellCoord{-1, -1}, {0, -1}, {-1, 0}, {0, 0}}) {
+            const auto *a = s.state.scene.terrain.find(c), *b = twin.state.scene.terrain.find(c);
+            if ((a == nullptr) != (b == nullptr) || (a != nullptr && *a != *b)) return false;
+        }
+        return true;
+    };
+    GIANT_CHECK(same() && s.run("play", {{"on", true}}).ok);
+    s.frame();
+    std::mt19937 rng(7);
+    const auto at = [&rng] { return static_cast<int>(rng() % 100u) - 50; };
+    for (int i = 0; i < 400; ++i) {
+        const int x = at(), z = at();
+        GIANT_CHECK(s.game("sculpt_terrain", {{"points", {{x, z}}}, {"op", i % 3 == 0 ? "raise" : "lower"}, {"radius", 12}, {"strength", 0.5}}).ok);
+        if (i % 20 == 7) {
+            const int px = at(), pz = at(); // (drags of three, and single ones)
+            both("sculpt_terrain", {{"points", {{px, pz}}}, {"op", "raise"}, {"radius", 20}, {"strength", 1}}, static_cast<u64>(1 + i / 60));
+        }
+    }
+    GIANT_CHECK(!same());
+    GIANT_CHECK(s.run("play", {{"on", false}}).ok);
+    s.frames(2);
+    GIANT_CHECK(same());
+    for (const char* way : {"undo", "redo"}) {
+        for (int i = 0; i < 20; ++i) {
+            const bool went = s.run(way).ok;
+            GIANT_CHECK(went == twin.run(way).ok && same());
+            if (!went) break;
+        }
+    }
+}
+
+GIANT_TEST("game logic: a person's step on several things, one of them the game's own, is done to the level's as the level has them") {
+    Stage s;
+    GIANT_CHECK(s.run("play", {{"on", true}}).ok);
+    s.frame();
+    const u64 made = s.game("create_entity", {{"shape", "cube"}, {"position", {1, 1, 1}}}).value["id"].get<u64>();
+    GIANT_CHECK(s.game("set_entity", {{"id", 3}, {"position", {0, 20, 0}}}).ok);
+    GIANT_CHECK(s.run("snap_to_grid", {{"ids", {3, made}}, {"step", 2}, {"anchor", "pivot"}}).ok && s.at(3).transform.position.y == 20.0);
+    GIANT_CHECK(s.run("play", {{"on", false}}).ok);
+    s.frames(2);
+    const DVec3 p = s.at(3).transform.position;
+    GIANT_CHECK(s.state.scene.find(made) == nullptr && p.x == 8.0 && p.y < 3.0 && p.z != -5.0);
+    GIANT_CHECK(s.run("undo").ok && s.at(3).transform.position == DVec3(8.0, 1.0, -5.0) && !s.run("undo").ok);
+}
+
+GIANT_TEST("game logic: a world is opened while a game plays without asking about what only the game changed") {
+    Stage s;
+    GIANT_CHECK(s.run("save_world").ok && s.run("play", {{"on", true}}).ok);
+    s.frame();
+    GIANT_CHECK(s.game("set_entity", {{"id", 2}, {"visible", false}}).ok);
+    GIANT_CHECK(!s.run("open_world", {{"folder", path_to_utf8(s.folder / "none")}}).ok && s.play.playing());
+    GIANT_CHECK(s.run("open_world", {{"folder", path_to_utf8(s.folder)}}).ok && !s.play.playing());
+}
+
 GIANT_TEST("game logic: a world's scripts go with it, as does the question about them; those loaded by hand stay") {
     Stage s;
     const std::string dir = "giant_logic_scripts_" + path_to_utf8(s.folder.filename());
@@ -574,6 +681,9 @@ GIANT_TEST("game logic: a world's scripts go with it, as does the question about
     s.state.scripts_consent = ScriptsConsent::ask;
     // (Given in full, or as Windows writes it: kept from the working folder.)
     GIANT_CHECK(s.run("set_game_rules", {{"scripts", path_to_utf8(std::filesystem::absolute(file))}}).value["scripts"] == file);
+    GIANT_CHECK(s.run("set_game_rules", {{"scripts", "./" + dir + "/../" + dir + "//Game.dll"}}).value["scripts"] == file);
+    GIANT_CHECK(!s.run("set_game_rules", {{"scripts", "//server/share/Game.dll"}}).ok && !s.run("set_game_rules", {{"scripts", "../" + file}}).ok);
+    GIANT_CHECK(!s.run("set_ui_font", {{"name", "text"}, {"path", "//server/share/a.ttf"}}).ok);
     GIANT_CHECK(s.run("set_game_rules", {{"scripts", dir + "\\Game.dll"}}).value["scripts"] == file && s.run("save_world").ok);
     const Json open = {{"folder", path_to_utf8(s.folder)}, {"discard_unsaved", true}};
     const auto opened = [&] {
@@ -597,6 +707,13 @@ GIANT_TEST("game logic: a world's scripts go with it, as does the question about
     };
     load();
     GIANT_CHECK(!s.state.scripts_loaded.empty() && worlds_own_scripts(s.state));
+    // Built again and read again: the world's still. Another world that names the same: read afresh, those before gone first.
+    GIANT_CHECK(s.run("load_scripts", {{"path", s.state.scripts_loaded}}).ok && s.state.scripts_by_world);
+    load();
+    opened();
+    GIANT_CHECK(s.state.scripts_by_world && s.state.scripts_unload_requested && s.state.scripts_fresh && !s.state.scripts_to_load.empty());
+    load();
+    GIANT_CHECK(worlds_own_scripts(s.state));
     GIANT_CHECK(s.run("new_scene").ok);
     s.frames(2);
     load();

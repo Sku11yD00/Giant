@@ -385,7 +385,8 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
             if (m_changed_waiting.count(id) != 0) continue;
             if (const world::Entity* e = state.scene.find(id)) changed.push_back(*e);
             else taken.push_back(id);
-            if (state.scene.made_by_game(id)) made.push_back(id);
+            // (Not one a person made meanwhile: that is the level's own.)
+            if (id >= world::k_made_entity_base && state.scene.made_by_game(id)) made.push_back(id);
         }
         for (const auto& [id, c] : m_changed_waiting) { // (a load's, still waiting for their cells)
             if (!playing) break;
@@ -1235,8 +1236,8 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                 for (const Json& id : made) {
                     const auto it = id.is_number_unsigned() ? p->sections.changed.find(id.get<u64>()) : p->sections.changed.end();
                     // (A number of the level's own would have save_world take the level's thing for the game's.)
-                    if (it == p->sections.changed.end() || !it->second.as || it->first < world::k_made_entity_base) return fail(file + ": a bad level");
-                    it->second.made = true;
+                    if (it == p->sections.changed.end() || !it->second.as) return fail(file + ": a bad level");
+                    it->second.made = it->first >= world::k_made_entity_base;
                 }
             } else if (name == "sounds") {
                 const Json switched = j.value("switched", Json::object());
@@ -1621,6 +1622,7 @@ void GameSaves::finish_load(EditorState& state) {
             m_changed_play = state.play->plays();
             m_changed_seen = ~u64{0};
             place_changed(state); // (first: where bodies, walkers and ragdolls were is from where these stand)
+            state.logic.from_save = m_status.slot;
             state.logic.happened("game.loaded", m_status.slot);
         } else {
             m_status.error = "loaded, but the player could not be put there";

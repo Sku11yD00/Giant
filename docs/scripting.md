@@ -129,7 +129,7 @@ public override void OnEvent(in GameEvent e)
 
 | Name | When | `Value` |
 |---|---|---|
-| `game.started` | play began (a new game, or Play in the editor); also once to all when scripts are loaded into a game begun already | |
+| `game.started` | play began (a new game, or Play in the editor); also once to all when scripts are loaded into a game begun already (`game.loaded` if that came from a save) | |
 | `game.loaded` | a saved game is back, instead of `game.started` | its slot |
 | `game.saved` | a save was written | its slot |
 | `game.stopped` | play ended | |

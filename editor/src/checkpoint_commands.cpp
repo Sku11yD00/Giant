@@ -218,6 +218,11 @@ void register_checkpoint_commands(ai::CommandRegistry& registry, EditorState& st
              if (to == before) return CommandResult::success(fall_limit_report(state)); // (nothing to undo)
              const auto put = [&state](const std::optional<world::FallLimit>& limit) { state.scene.fall_limit = limit; };
              put(to);
+             if (to && !args.contains("height") && !before) {
+                 Json filled = args;
+                 filled["height"] = to->height; // (from where the player was)
+                 context.again_with(std::move(filled));
+             }
              context.record(whole_change(state, "fall limit", [put, before] { put(before); }, [put, to] { put(to); }));
              return CommandResult::success(fall_limit_report(state));
          }});

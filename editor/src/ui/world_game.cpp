@@ -240,7 +240,8 @@ bool ExportWindow::make() {
     if (!run("package_game", args, &made)) return false;
     m_made = made.value("folder", std::string(m_folder.data()));
     m_made_as = m_folder.data();
-    m_made_shown = !path_from_utf8(m_made_as).is_absolute();
+    std::replace(m_made_as.begin(), m_made_as.end(), '\\', '/');
+    m_made_shown = bad_asset_path(m_made_as).empty();
     char what[96];
     std::snprintf(what, sizeof what, "%u files, %.0f MB. Start it with ", made.value("files", 0u), static_cast<double>(made.value("bytes", u64{0})) / 1e6);
     m_what = what + made.value("program", std::string()) + ".";

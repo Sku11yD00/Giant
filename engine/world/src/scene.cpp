@@ -3027,6 +3027,8 @@ std::string ui_font_problem(const UiFont& font) {
     for (const char c : font.name)
         if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return "a font's name is lower-case letters, digits and '_'";
     if (font.path.empty() || font.path.size() > k_max_mesh_path_bytes) return "a font's path is 1 to " + std::to_string(k_max_mesh_path_bytes) + " bytes";
+    // (Another machine's would be asked for it by opening the world.)
+    if (font.path.starts_with("//") || font.path.starts_with("\\\\") || font.path.starts_with("/\\") || font.path.starts_with("\\/")) return "a font's path is one on this machine";
     for (const char c : font.path)
         if (static_cast<unsigned char>(c) < 0x20) return "a font's path has no control characters";
     std::string end = font.path.size() > 4 ? font.path.substr(font.path.size() - 4) : std::string();

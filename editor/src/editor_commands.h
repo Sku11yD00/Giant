@@ -827,6 +827,7 @@ struct EditorState {
     GameLogic logic;                 // the game's values and what happened in it (game_logic.h)
     world::GameRules game_followed;  // what follow_game_rules last put in force
     u64 game_scripts_asked = 0;      // the world session whose scripts were loaded or asked about
+    u64 game_scripts_scene = 0;      // the scene's generation then
     bool scripts_by_world = false;   // the scripts loaded, loading or asked about are so by the world's rules, not by a command
     struct ScriptsCompared {         // (worlds_own_scripts)
         std::string loaded, named;

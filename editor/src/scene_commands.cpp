@@ -4220,6 +4220,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  return CommandResult::failure("worlds are not available in this editor");
              }
              WorldStreaming& w = *state.world;
+             // (A game played ends first: what it changed is no edit. Not for a world that is not there.)
+             if (std::error_code none; state.play != nullptr && state.play->playing() &&
+                                       std::filesystem::exists(utf8_path(args["folder"].get<std::string>()) / "world.json", none)) {
+                 state.play->stop(state.camera);
+             }
              // The dents of simulating are not edits (back as they were for the check).
              const PhysicsState::GroundAsSaved as_saved(state.physics, state.scene);
              if (!args.value("discard_unsaved", false)) {

@@ -118,6 +118,7 @@ public:
     void wait();
     // A save or load under way (its job, or a load's cells still being applied).
     bool busy() const;
+    bool loading() const { return m_status.doing == "loading" || m_status.doing == "applying"; }
 
     // Starts deleting the slot's folder (the base forgotten if it is the base).
     std::string begin_delete(EditorState& state, const std::string& slot);

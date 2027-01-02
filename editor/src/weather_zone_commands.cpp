@@ -282,6 +282,24 @@ void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& 
                      state.weather->change_zone_ground(name, given("wetness", w.wetness), given("snow_cover", w.snow_cover), given("ice", w.ice));
                  }
              }
+             if (made) {
+                 // (Begun where the view was, in the weather there.)
+                 Json filled = args;
+                 if (!args.contains("position")) {
+                     filled["x"] = set.x;
+                     filled["z"] = set.z;
+                 }
+                 if (!args.contains("preset")) {
+                     const world::LocalWeather& w0 = set.weather;
+                     for (const auto& [key, value] : {std::pair{"cloud_cover", w0.cloud_cover}, std::pair{"cloud_density", w0.cloud_density},
+                                                      std::pair{"wind_direction_degrees", w0.wind_direction_degrees}, std::pair{"wind_speed", w0.wind_speed},
+                                                      std::pair{"fog_density", w0.fog_density}, std::pair{"fog_height", w0.fog_height}, std::pair{"haze", w0.haze},
+                                                      std::pair{"dust", w0.dust}, std::pair{"precipitation", w0.precipitation}, std::pair{"temperature", w0.temperature},
+                                                      std::pair{"wetness", w0.wetness}, std::pair{"snow_cover", w0.snow_cover}, std::pair{"ice", w0.ice}})
+                         filled[key] = value;
+                 }
+                 context.again_with(std::move(filled));
+             }
              if (to != state.scene.weather_zones) put_zones(state, context, std::move(to));
              return CommandResult::success(zone_json(state, set));
          }});

@@ -1640,7 +1640,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
              const auto put = [&state](const std::optional<world::PlayerStart>& start) { state.scene.player_start = start; };
              put(to);
              ai::Change step = whole_change(state, "player start", [put, before] { put(before); }, [put, to] { put(to); });
-             step.run_again = !to || (args.contains("position") && args.contains("yaw")); // (else it is where the view was)
+             if (to) context.again_with({{"position", {to->position.x, to->position.y, to->position.z}}, {"yaw", to->yaw_degrees}});
              context.record(std::move(step));
              return CommandResult::success(player_start_json(state));
          }});

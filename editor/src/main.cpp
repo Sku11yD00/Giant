@@ -477,7 +477,8 @@ public:
                     const std::vector<editor::GameLogic::Event>& waiting = m_state.logic.waiting;
                     if (m_state.play != nullptr && m_state.play->playing() &&
                         std::none_of(waiting.begin(), waiting.end(), [](const auto& e) { return e.name == "game.started" || e.name == "game.loaded"; })) {
-                        m_state.logic.happened("game.started");
+                        if (const std::string& slot = m_state.logic.from_save; slot.empty()) m_state.logic.happened("game.started");
+                        else m_state.logic.happened("game.loaded", slot);
                     }
                 } else {
                     // (A file that could not load: the scripts loaded before run on and stay listed.)

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <iterator>
 
 namespace giant::ai {
 
@@ -218,19 +219,22 @@ CommandResult CommandRegistry::execute(std::string_view name, const Json& args_i
     if (!context.changes().empty() || context.m_merging) {
         ++m_changes; // (recorded in the history or not; a run joining a step may keep its change in the step's own record)
     }
+    const auto again = [&]() -> Json { return context.m_again.is_null() ? args : std::move(context.m_again); };
     if (context.changes().empty() && context.m_merging) {
-        if (m_keeping) m_undo.back().earlier_args.push_back(std::move(m_undo.back().what.args));
+        if (m_keeping) m_undo.back().runs.push_back(again());
         m_undo.back().what.args = args; // joined the step without a change of its own
         return result;
     }
     if (play_logic && m_keeping) { // (still: the command may have ended the play)
         for (Change& change : context.changes()) {
             if (change.entities_only && m_keeper.take_back) continue;
+            if (change.part != nullptr && std::find(m_parts.begin(), m_parts.end(), change.part) == m_parts.end()) m_parts.emplace_back(change.part);
             if (change.whole != nullptr) {
                 if (std::find(m_whole.begin(), m_whole.end(), change.whole) != m_whole.end()) continue;
                 m_whole.emplace_back(change.whole);
             }
             ++m_game_changes;
+            if (joins_earlier(change)) continue;
             m_happened.push_back({Happened::What::game, std::move(change), {}});
         }
     }
@@ -243,12 +247,13 @@ CommandResult CommandRegistry::execute(std::string_view name, const Json& args_i
             for (Change& change : context.changes()) {
                 entry.changes.push_back(std::move(change));
             }
-            if (m_keeping) entry.earlier_args.push_back(std::move(entry.what.args));
+            if (m_keeping) entry.runs.push_back(again());
             entry.what.args = args;
             return result;
         }
         m_undo.push_back({{command_name, args}, std::move(context.changes()), merge_group, ++m_steps, {}});
         if (m_keeping) {
+            m_undo.back().runs.push_back(again());
             happened(Happened::What::done, std::move(m_redo)); // (none falls off the end before the play is over)
         } else if (m_undo.size() > k_max_history) {
             m_undo.pop_front();
@@ -256,6 +261,15 @@ CommandResult CommandRegistry::execute(std::string_view name, const Json& args_i
         m_redo.clear();
     }
     return result;
+}
+
+bool CommandRegistry::joins_earlier(const Change& change) {
+    if (change.join == nullptr || change.kept == nullptr) return false;
+    for (auto h = m_happened.rbegin(); h != m_happened.rend() && h->what == Happened::What::game; ++h) {
+        if (h->change.join == change.join && h->change.kept != nullptr) return change.join(h->change.kept.get(), change.kept.get());
+        if (h->change.whole == nullptr) break; // (it may hold some of the same)
+    }
+    return false;
 }
 
 void CommandRegistry::end_play_for(const Entry& entry) {
@@ -315,9 +329,10 @@ void CommandRegistry::forget_play() {
     m_keeper = {};
     m_happened.clear();
     m_whole.clear();
+    m_parts.clear();
     m_game_changes = 0;
-    for (Entry& e : m_undo) e.earlier_args.clear();
-    for (Entry& e : m_redo) e.earlier_args.clear();
+    for (Entry& e : m_undo) e.runs.clear();
+    for (Entry& e : m_redo) e.runs.clear();
     while (m_undo.size() > k_max_history) m_undo.pop_front();
 }
 
@@ -328,37 +343,39 @@ void CommandRegistry::happened(Happened::What what, std::deque<Entry> ended_redo
 void CommandRegistry::do_again(Entry& entry, const PlayKeeper& keeper) {
     const auto all = [&entry](auto&& what) { return std::all_of(entry.changes.begin(), entry.changes.end(), what); };
     const bool entities = all([](const Change& c) { return c.entities_only; });
+    const auto as_recorded = [this](const Change& c) {
+        return c.part != nullptr && std::find(m_parts.begin(), m_parts.end(), c.part) == m_parts.end();
+    };
     const CommandDesc* command = find(entry.what.command);
-    if (command != nullptr && !entry.changes.empty() && all([](const Change& c) { return c.run_again; })) {
+    if (command != nullptr && !entry.changes.empty() && all([](const Change& c) { return c.run_again; }) && !all(as_recorded)) {
         // (Run, not redone: its redo and its undo would put the thing as the game had it that moment.)
         CommandContext context;
-        bool ok = true;
+        context.m_merge_group = entry.merge_group;
         const auto run = [&](const Json& args) {
+            const usize had = context.m_changes.size();
             CommandResult result;
             try {
                 result = command->run(args, context);
             } catch (const std::exception& e) {
                 result = CommandResult::failure(e.what());
             }
-            return result.ok;
+            if (result.ok) {
+                context.m_merging = true; // (those after the first join its change, as they did)
+                return true;
+            }
+            std::vector<Change> undone(std::make_move_iterator(context.m_changes.begin() + static_cast<std::ptrdiff_t>(had)),
+                                       std::make_move_iterator(context.m_changes.end()));
+            context.m_changes.resize(had);
+            (void)undo_all(undone);
+            return false;
         };
-        context.m_merge_group = entry.merge_group;
-        for (const Json& args : entry.earlier_args) {
-            ok = ok && run(args);
-            context.m_merging = true; // (those after the first join its change, as they did)
+        for (const Json& args : entry.runs) {
+            // What is gone was the game's own, or a thing it made: done to what is left.
+            if (run(args) || !keeper.left) continue;
+            if (const Json left = keeper.left(args); !left.is_null()) (void)run(left);
         }
-        ok = ok && run(entry.what.args);
-        if (ok) {
-            entry.changes = std::move(context.changes());
-            return;
-        }
-        (void)undo_all(context.changes());
-        // What it changed was the game's own, and is gone with it: the step has nothing left to do. (Of several
-        // entities some may be left: below.)
-        if (!entities) {
-            entry.changes.clear();
-            return;
-        }
+        entry.changes = std::move(context.changes()); // (none: the step has nothing left to do)
+        return;
     }
     if (!entities || !keeper.again) {
         if (!redo_all(entry.changes)) entry.changes.clear();
@@ -373,6 +390,10 @@ void CommandRegistry::do_again(Entry& entry, const PlayKeeper& keeper) {
 
 void CommandRegistry::take_back_play() {
     if (!m_keeping) return;
+    if (m_game_changes == 0 && (!m_keeper.take_back || (m_keeper.untouched && m_keeper.untouched()))) {
+        forget_play(); // (nothing to take back: what the person did stays as it is)
+        return;
+    }
     m_keeping = false;
     const PlayKeeper keeper = std::move(m_keeper);
     std::vector<Happened> all = std::move(m_happened);

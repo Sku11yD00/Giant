@@ -1240,6 +1240,7 @@ void GameMenus::player_travelled() {
 std::string GameMenus::ask_new_game() {
     if (m_state.play == nullptr) return "there is no play here";
     if (m_loading || m_arriving.on) return "a game is being begun or loaded";
+    if (m_state.saves != nullptr && m_state.saves->loading()) return "a game is being loaded";
     m_new_asked = true;
     m_new_from = {m_state.scene_generation, m_state.play->playing() ? m_state.play->plays() : 0};
     return {};

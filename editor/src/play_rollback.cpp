@@ -15,6 +15,8 @@
 
 namespace giant::editor {
 
+using ai::Json;
+
 void leave_level_as_it_was(ai::CommandRegistry& registry, EditorState& state) {
     if (state.play == nullptr) return;
     state.play_changes = [&registry, &state] { return state.scene.entities_by_game() + registry.play_changes(); };
@@ -22,6 +24,7 @@ void leave_level_as_it_was(ai::CommandRegistry& registry, EditorState& state) {
         state.scene.forget_entities();
         state.play_scene_generation = state.scene_generation;
         state.logic.values = ai::Json::object(); // (a saved game's are put back once it is begun)
+        state.logic.from_save.clear();
         if (!state.logic.loading) state.logic.happened("game.started");
         using By = ai::CommandRegistry::By;
         registry.keep_play({[&state](By by) { state.scene.keep_entities(by != By::nobody, by == By::game); },
@@ -43,6 +46,22 @@ void leave_level_as_it_was(ai::CommandRegistry& registry, EditorState& state) {
                                         if (state.scene.find(state.selected) == nullptr) state.selected = 0;
                                     },
                                     step.redo);
+                            },
+                            [&state](const Json& args) -> Json {
+                                const auto ids = args.find("ids");
+                                if (ids == args.end() || !ids->is_array()) return nullptr;
+                                Json here = Json::array();
+                                for (const Json& id : *ids)
+                                    if (id.is_number_integer() && state.scene.find(id.get<world::EntityId>()) != nullptr) here.push_back(id);
+                                if (here.empty() || here.size() == ids->size()) return nullptr;
+                                Json left = args;
+                                left["ids"] = std::move(here);
+                                return left;
+                            },
+                            [&state] {
+                                if (state.scene.entities_by_game() != 0) return false;
+                                state.scene.forget_entities();
+                                return true;
                             },
                             [&state] { state.play->stop(state.camera); }});
     };

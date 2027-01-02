@@ -54,6 +54,13 @@ struct Change {
     bool run_again = false;
     // Its undo and redo put another scene there: a game being played ends first (PlayKeeper::end).
     bool ends_play = false;
+    // Its redo is right as recorded unless the game played changed this too ("ground"): only then is the
+    // command run again (run_again), which for a piece of land takes its time. Null: always run again.
+    const char* part = nullptr;
+    // What its undo puts back, and how that of a later change of the same part joins it: a game that digs all
+    // day keeps each piece of ground once. False: it does not fit, and is kept on its own. Null: never joined.
+    std::shared_ptr<void> kept{};
+    bool (*join)(void* earlier, void* later) = nullptr;
 };
 
 class CommandContext {
@@ -64,6 +71,10 @@ public:
     void record(Change change);
 
     std::vector<Change>& changes() { return m_changes; }
+
+    // What a run again (Change::run_again) is given in place of the arguments: for a command that filled in
+    // what was left out from the view, the player or a tool, which are others by then.
+    void again_with(Json args) { m_again = std::move(args); }
 
     // The run's merge group (ExecuteOptions::merge_group; 0 for none).
     u64 merge_group() const { return m_merge_group; }
@@ -78,6 +89,7 @@ private:
     std::vector<Change> m_changes;
     u64 m_merge_group = 0;
     bool m_merging = false;
+    Json m_again; // null: the arguments
 };
 
 struct CommandDesc {
@@ -174,6 +186,11 @@ public:
         // game's changes are gone: the step with an undo that puts that level back. Nothing: it had nothing
         // left to change. Empty: its own redo and undo are used.
         std::function<std::optional<Change>(const Change& step)> again;
+        // `args` of a run that failed on the level without the game's changes, less what is gone (entities of
+        // the game's in "ids"); null: nothing is left, or nothing in them is gone.
+        std::function<Json(const Json& args)> left;
+        // Whether the game has changed none of the entities; they are then forgotten, as they are.
+        std::function<bool()> untouched;
         std::function<void()> end; // stops the play (Change::ends_play): take_back_play is called by it
     };
     void keep_play(PlayKeeper keeper);
@@ -189,10 +206,10 @@ private:
         std::vector<Change> changes;
         u64 merge_group = 0;
         u64 step = 0;
-        // The arguments of each run that joined it while a game was played (a drag), all but the last.
-        std::vector<Json> earlier_args{};
+        std::vector<Json> runs{}; // done while a game is played: what each run of it is run again with (a drag has many)
     };
 
+    bool joins_earlier(const Change& change);  // one the game made before (Change::join)
     void end_play_for(const Entry& entry); // before its undo or redo
     void drop_history();
     // What happened while a game is played, in order: a change of its logic, or a person's step done
@@ -215,6 +232,7 @@ private:
     PlayKeeper m_keeper;
     std::vector<Happened> m_happened;
     std::vector<std::string_view> m_whole; // what the game's changes kept put back whole (Change::whole)
+    std::vector<std::string_view> m_parts; // what the game changed (Change::part)
     usize m_game_changes = 0;
 };
 

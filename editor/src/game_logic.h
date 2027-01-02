@@ -31,6 +31,7 @@ struct GameLogic {
     std::deque<Event> recent;   // the last k_kept, oldest first (get_game_events)
     u64 events = 0;             // since the program began
     u64 dropped = 0;            // not told: too many in a frame
+    std::string from_save;      // the slot the game being played was loaded from (empty: it began as a new one)
     bool loading = false;       // the play now beginning is a saved game's (GameSaves)
 
     void happened(std::string_view name, std::string_view value = {}) {
