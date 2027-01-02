@@ -69,6 +69,92 @@ float3 row_apply(float4 r0, float4 r1, float4 r2, float3 p, float w) {
     return float3(dot(r0, h), dot(r1, h), dot(r2, h));
 }
 
+// What poses a vertex (SkinPush's, and WetPush's).
+struct Pose {
+    uint source;
+    uint matrices;
+    uint matrix_offset;
+    uint joint_count;
+    uint morph_ranges;
+    uint morph_entries;
+    uint weight_offset;
+    uint morph_count;
+};
+struct PosedVertex {
+    float3 p;
+    float3 n;
+    float4 t; // the tangent, and the bitangent's sign
+};
+// The skin source's vertex `at`, posed, in the mesh's space.
+PosedVertex posed(Pose pose, uint at) {
+    ByteAddressBuffer source = read_buffer(pose.source);
+    const uint s = at * k_skin_vertex_bytes;
+    const float3 rest = asfloat(source.Load3(s)); // (unmorphed)
+    float3 bind = rest;
+    const uint2 frame = source.Load2(s + 12);
+    float3 bind_normal = unpack_vertex_normal(frame.x);
+    if (pose.morph_count > 0) {
+        // Its morphs' moves, by their weights, before the joints.
+        ByteAddressBuffer morph_weights = read_buffer(pose.matrices);
+        const uint2 range = read_buffer(pose.morph_ranges).Load2(at * 8);
+        ByteAddressBuffer entries = read_buffer(pose.morph_entries);
+        const uint count = min(range.y, k_morph_vertex_entries);
+        for (uint k = 0; k < count; ++k) {
+            const uint e = (range.x + k) * k_morph_entry_bytes;
+            const uint target = entries.Load(e + 16);
+            if (target >= pose.morph_count) continue;
+            const float w = asfloat(morph_weights.Load(pose.weight_offset + target * 4));
+            if (w == 0.0) continue;
+            const uint turn = entries.Load(e + 12);
+            bind += asfloat(entries.Load3(e)) * w;
+            bind_normal += float3(snorm10(turn, 0u), snorm10(turn, 10u), snorm10(turn, 20u)) * (k_morph_normal_range * w);
+        }
+    }
+    const float4 bind_tangent = unpack_vertex_tangent(frame.y);
+    const uint2 joints = source.Load2(s + 20);
+    const uint weights = source.Load(s + 28);
+    ByteAddressBuffer matrices = read_buffer(pose.matrices);
+    float3 p = float3(0.0, 0.0, 0.0);
+    float3 n = float3(0.0, 0.0, 0.0);
+    float3 t = float3(0.0, 0.0, 0.0);
+    // The first weighted joint mirroring turns the bitangent (as the CPU
+    // rest pose does with slot 0, which glTF import always weights).
+    float handedness = 0.0;
+    for (uint k = 0; k < 4; ++k) {
+        const float w = float((weights >> (8 * k)) & 0xFFu) / 255.0;
+        const uint joint = ((k < 2 ? joints.x : joints.y) >> (16 * (k & 1))) & 0xFFFFu;
+        if (w == 0.0 || joint >= pose.joint_count) {
+            continue;
+        }
+        const uint m = pose.matrix_offset + joint * k_skin_matrix_bytes;
+        const float4 r0 = asfloat(matrices.Load4(m));
+        const float4 r1 = asfloat(matrices.Load4(m + 16));
+        const float4 r2 = asfloat(matrices.Load4(m + 32));
+        p += row_apply(r0, r1, r2, bind, 1.0) * w;
+        n += row_apply(r0, r1, r2, bind_normal, 0.0) * w;
+        t += row_apply(r0, r1, r2, bind_tangent.xyz, 0.0) * w;
+        if (handedness == 0.0) {
+            handedness = dot(r0.xyz, cross(r1.xyz, r2.xyz)) < 0.0 ? -1.0 : 1.0;
+        }
+    }
+    handedness = handedness < 0.0 ? -1.0 : 1.0;
+    const float len2 = dot(n, n);
+    n = len2 > 1e-24 ? n * rsqrt(len2) : float3(0.0, 1.0, 0.0);
+    // The tangent stays perpendicular to the posed normal.
+    t -= n * dot(n, t);
+    const float tlen2 = dot(t, t);
+    t = tlen2 > 1e-24 ? t * rsqrt(tlen2) : (abs(n.x) < 0.9 ? normalize(float3(1.0, 0.0, 0.0) - n * n.x)
+                                                            : normalize(float3(0.0, 1.0, 0.0) - n * n.y));
+    if (!all(isfinite(p))) {
+        p = rest; // a broken matrix: left at bind rather than spread over the screen
+    }
+    PosedVertex v;
+    v.p = p;
+    v.n = n;
+    v.t = float4(t, bind_tangent.w * handedness);
+    return v;
+}
+
 [shader("compute")]
 [numthreads(128, 1, 1)]
 void cs_skin(uint3 group_id : SV_GroupID, uint tid : SV_GroupIndex) {
@@ -102,71 +188,22 @@ void cs_skin(uint3 group_id : SV_GroupID, uint tid : SV_GroupIndex) {
     float3 p = float3(0.0, 0.0, 0.0);
     const bool mine = tid < vertex_count;
     if (mine) {
-        ByteAddressBuffer source = read_buffer(push.source);
-        const uint s = (first + tid) * k_skin_vertex_bytes;
-        const float3 rest = asfloat(source.Load3(s)); // (unmorphed)
-        float3 bind = rest;
-        const uint2 frame = source.Load2(s + 12);
-        float3 bind_normal = unpack_vertex_normal(frame.x);
-        if (push.morph_count > 0) {
-            // Its morphs' moves, by their weights, before the joints.
-            ByteAddressBuffer morph_weights = read_buffer(push.matrices);
-            const uint2 range = read_buffer(push.morph_ranges).Load2((first + tid) * 8);
-            ByteAddressBuffer entries = read_buffer(push.morph_entries);
-            const uint count = min(range.y, k_morph_vertex_entries);
-            for (uint k = 0; k < count; ++k) {
-                const uint e = (range.x + k) * k_morph_entry_bytes;
-                const uint target = entries.Load(e + 16);
-                if (target >= push.morph_count) continue;
-                const float w = asfloat(morph_weights.Load(push.weight_offset + target * 4));
-                if (w == 0.0) continue;
-                const uint turn = entries.Load(e + 12);
-                bind += asfloat(entries.Load3(e)) * w;
-                bind_normal += float3(snorm10(turn, 0u), snorm10(turn, 10u), snorm10(turn, 20u)) * (k_morph_normal_range * w);
-            }
-        }
-        const float4 bind_tangent = unpack_vertex_tangent(frame.y);
-        const uint2 joints = source.Load2(s + 20);
-        const uint weights = source.Load(s + 28);
-        ByteAddressBuffer matrices = read_buffer(push.matrices);
-        float3 n = float3(0.0, 0.0, 0.0);
-        float3 t = float3(0.0, 0.0, 0.0);
-        // The first weighted joint mirroring turns the bitangent (as the CPU
-        // rest pose does with slot 0, which glTF import always weights).
-        float handedness = 0.0;
-        for (uint k = 0; k < 4; ++k) {
-            const float w = float((weights >> (8 * k)) & 0xFFu) / 255.0;
-            const uint joint = ((k < 2 ? joints.x : joints.y) >> (16 * (k & 1))) & 0xFFFFu;
-            if (w == 0.0 || joint >= push.joint_count) {
-                continue;
-            }
-            const uint m = push.matrix_offset + joint * k_skin_matrix_bytes;
-            const float4 r0 = asfloat(matrices.Load4(m));
-            const float4 r1 = asfloat(matrices.Load4(m + 16));
-            const float4 r2 = asfloat(matrices.Load4(m + 32));
-            p += row_apply(r0, r1, r2, bind, 1.0) * w;
-            n += row_apply(r0, r1, r2, bind_normal, 0.0) * w;
-            t += row_apply(r0, r1, r2, bind_tangent.xyz, 0.0) * w;
-            if (handedness == 0.0) {
-                handedness = dot(r0.xyz, cross(r1.xyz, r2.xyz)) < 0.0 ? -1.0 : 1.0;
-            }
-        }
-        handedness = handedness < 0.0 ? -1.0 : 1.0;
-        const float len2 = dot(n, n);
-        n = len2 > 1e-24 ? n * rsqrt(len2) : float3(0.0, 1.0, 0.0);
-        // The tangent stays perpendicular to the posed normal.
-        t -= n * dot(n, t);
-        const float tlen2 = dot(t, t);
-        t = tlen2 > 1e-24 ? t * rsqrt(tlen2) : (abs(n.x) < 0.9 ? normalize(float3(1.0, 0.0, 0.0) - n * n.x)
-                                                                : normalize(float3(0.0, 1.0, 0.0) - n * n.y));
-        if (!all(isfinite(p))) {
-            p = rest; // a broken matrix: left at bind rather than spread over the screen
-        }
+        Pose pose;
+        pose.source = push.source;
+        pose.matrices = push.matrices;
+        pose.matrix_offset = push.matrix_offset;
+        pose.joint_count = push.joint_count;
+        pose.morph_ranges = push.morph_ranges;
+        pose.morph_entries = push.morph_entries;
+        pose.weight_offset = push.weight_offset;
+        pose.morph_count = push.morph_count;
+        const PosedVertex at_now = posed(pose, first + tid);
+        p = at_now.p;
         RWByteAddressBuffer pool = write_buffer(push.pool);
         // The uv (at 20) never moves.
         const uint v = base + vertex_offset + tid * k_mesh_vertex_bytes;
         pool.Store3(v, asuint(p));
-        pool.Store2(v + 12, uint2(pack_vertex_normal(n), pack_vertex_tangent(t, bind_tangent.w * handedness)));
+        pool.Store2(v + 12, uint2(pack_vertex_normal(at_now.n), pack_vertex_tangent(at_now.t.xyz, at_now.t.w)));
         uint ignored;
         for (uint k = 0; k < 3; ++k) {
             InterlockedMin(g_lo[k], ordered(p[k]), ignored);
@@ -190,4 +227,90 @@ void cs_skin(uint3 group_id : SV_GroupID, uint tid : SV_GroupIndex) {
         const float r = asfloat(g_radius);
         clusters.Store4(at + 32, asuint(float4(centre, r * 1.0001 + 1e-5 * max(length(centre), 1.0))));
     }
+}
+
+// --- What water touched (renderer.h: soak) -------------------------------------
+//
+// Each vertex of a skinned mesh keeps when water last reached it and how far
+// under it was: a word each, in the skin source's order (every level of
+// detail's own), so the wet stays where it is on the body however it moves
+// after. Bits 8 to 31 the wet clock's tick (common.slang's k_wet_ticks a
+// second), bits 0 to 7 the depth in bands of k_wet_band of its size, 1 to 255
+// for -1 to 1 (128: at the surface; just over it, under 0, so a triangle the
+// waterline crosses has it where it ran and not along its edges). 0: dry.
+struct WetPush {
+    uint source;
+    uint marks; // write descriptor: a word a vertex
+    uint matrices;
+    uint matrix_offset;
+    uint joint_count;
+    uint morph_ranges;
+    uint morph_entries;
+    uint weight_offset;
+    uint morph_count;
+    uint vertex_count;
+    uint water; // read descriptor (transient): the mesh to its place (3 rows), then the surface's heights, across by across
+    uint water_offset;
+    uint across;
+    float band;  // metres
+    uint tick;   // now (or, loaded, when it was)
+    uint forget; // ticks a mark counts for
+    float x0;    // the heights' first corner, metres from its place
+    float z0;
+    float cell;  // metres between them
+    uint pad0;
+};
+ConstantBuffer<WetPush> wet_push : register(b0);
+
+static const float k_wet_none = -1e6; // (under this: no water there)
+
+float surface_over(ByteAddressBuffer water, uint at, float2 xz) {
+    const uint n = wet_push.across;
+    const float most = float(n - 1u);
+    const float2 g = clamp((xz - float2(wet_push.x0, wet_push.z0)) / max(wet_push.cell, 1e-6), 0.0, most);
+    const uint2 i = min(uint2(g), uint2(max(n, 2u) - 2u, max(n, 2u) - 2u));
+    const float2 t = g - float2(i);
+    const uint2 o = min(i + 1u, uint2(n - 1u, n - 1u));
+    const float4 h = asfloat(uint4(water.Load(at + (i.y * n + i.x) * 4u), water.Load(at + (i.y * n + o.x) * 4u),
+                                   water.Load(at + (o.y * n + i.x) * 4u), water.Load(at + (o.y * n + o.x) * 4u)));
+    if (all(h > k_wet_none)) {
+        return lerp(lerp(h.x, h.y, t.x), lerp(h.z, h.w, t.x), t.y);
+    }
+    // (A shore between them: the nearest's.)
+    return t.y < 0.5 ? (t.x < 0.5 ? h.x : h.y) : (t.x < 0.5 ? h.z : h.w);
+}
+
+[shader("compute")]
+[numthreads(128, 1, 1)]
+void cs_wet(uint3 group_id : SV_GroupID, uint tid : SV_GroupIndex) {
+    const uint at = (group_id.x + group_id.y * k_skin_dispatch_width) * 128u + tid;
+    if (at >= wet_push.vertex_count) {
+        return;
+    }
+    Pose pose;
+    pose.source = wet_push.source;
+    pose.matrices = wet_push.matrices;
+    pose.matrix_offset = wet_push.matrix_offset;
+    pose.joint_count = wet_push.joint_count;
+    pose.morph_ranges = wet_push.morph_ranges;
+    pose.morph_entries = wet_push.morph_entries;
+    pose.weight_offset = wet_push.weight_offset;
+    pose.morph_count = wet_push.morph_count;
+    const float3 p = posed(pose, at).p;
+    ByteAddressBuffer water = read_buffer(wet_push.water);
+    const float3 here = row_apply(asfloat(water.Load4(wet_push.water_offset)), asfloat(water.Load4(wet_push.water_offset + 16u)),
+                                  asfloat(water.Load4(wet_push.water_offset + 32u)), p, 1.0);
+    const float surface = surface_over(water, wet_push.water_offset + 48u, here.xz);
+    const float under = clamp((surface - here.y) / max(wet_push.band, 1e-6), -1.0, 1.0);
+    if (!(under > -1.0)) {
+        return;
+    }
+    RWByteAddressBuffer marks = write_buffer(wet_push.marks);
+    const uint old = marks.Load(at * 4u);
+    const bool kept = old != 0u && ((wet_push.tick - (old >> 8u)) & k_wet_tick_mask) < wet_push.forget;
+    const float was = kept ? wet_depth(old) : -1.0;
+    if (under <= 0.0 && under < was) {
+        return; // (over the water, and it was wetter: it goes on drying)
+    }
+    marks.Store(at * 4u, ((wet_push.tick & k_wet_tick_mask) << 8u) | uint(round(max(was, under) * 127.0) + 128.0));
 }

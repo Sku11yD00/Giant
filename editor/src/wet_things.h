@@ -15,6 +15,7 @@
 #include "giant/render/renderer.h"
 #include "giant/sim/physics.h"
 
+#include <functional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -41,8 +42,10 @@ public:
     // water now, what came out, and what dried.
     void after_step(const sim::PhysicsWorld& physics, double seconds);
     // A wet decal for each, where its body or character is drawn now (a
-    // character only if it has a body to see: not the player).
-    void decals(const sim::PhysicsWorld& physics, std::vector<render::Decal>& out) const;
+    // character only if it has a body to see: not the player; and not one
+    // `own` says is wet by itself, given what its body stands for: WetCharacters).
+    void decals(const sim::PhysicsWorld& physics, std::vector<render::Decal>& out,
+                const std::function<bool(u64 user)>& own = {}) const;
     void clear() { m_things.clear(); }
 
     usize size() const { return m_things.size(); }

@@ -87,6 +87,13 @@ public:
     // How hard a thunderstorm over the camera rains (0 to 1; shown's
     // precipitation is at least this).
     float storm_rain() const { return m_storm_rain; }
+    // What falls at another place than the camera's, by the weather, zones and storms there, and the
+    // air's temperature (none shown: nothing, 10 degrees).
+    struct FallingAt {
+        world::Falling falling;
+        float temperature = 10.0f;
+    };
+    FallingAt falling_at(double x, double z) const;
     // 1: not blending.
     double progress() const;
     // Seconds left of a blend under way (0: none).
@@ -128,6 +135,7 @@ private:
     std::optional<world::Weather> m_target; // the scene's, as last seen
     std::optional<world::Weather> m_shown;
     std::optional<world::Weather> m_outside;
+    std::optional<world::Weather> m_dry; // m_outside before a storm over the camera
     std::optional<world::Weather> m_base; // m_shown before the wander and a storm's rain
     float m_storm_rain = 0.0f;
     std::optional<world::Weather> m_from;

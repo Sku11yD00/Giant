@@ -19,6 +19,7 @@
 #include "order_state.h"
 #include "ride_state.h"
 #include "growth_state.h"
+#include "wet_characters.h"
 #include "walker_state.h"
 #include "camera_rigs.h"
 #include "clock_state.h"
@@ -42,6 +43,8 @@ namespace fs = std::filesystem;
 using ai::Json;
 
 namespace {
+
+constexpr usize k_most_wet_saved = 4096;
 
 save::CellKey key_of(world::CellCoord c) { return {c.x, c.z}; }
 
@@ -247,6 +250,7 @@ struct GameSaves::Sections {
         std::optional<GrowthState::Seen> seen;
     };
     std::vector<Grown> growth;
+    std::vector<std::pair<world::EntityId, WetCharacters::Wet>> wet;
     struct Following {
         world::EntityId entity = 0;
         world::EntityId leader = 0; // 0: the player
@@ -527,6 +531,16 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
         }
         grown = growing.size();
         sections["growth"] = Json{{"growing", std::move(growing)}}.dump(1) + "\n";
+    }
+    // Who is wet, and how far up (only when someone is).
+    if (state.wet_characters != nullptr && state.physics != nullptr && state.physics->simulating()) {
+        Json wet = Json::array();
+        for (const auto& [id, w] : state.wet_characters->all(state.physics->wet().dry_seconds)) {
+            if (wet.size() >= k_most_wet_saved) break;
+            wet.push_back({{"entity", id}, {"line", w.line}, {"since", w.since}, {"rain", w.rain}, {"rain_since", w.rain_since},
+                           {"snow", w.snow}, {"frost", w.frost}});
+        }
+        if (!wet.empty()) sections["wet"] = Json{{"wet", std::move(wet)}}.dump(1) + "\n";
     }
     // Who follows whom (only while simulating: they are let go when that stops).
     usize following = 0;
@@ -1161,6 +1175,28 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                     }
                     p->sections.growth.push_back(grown);
                 }
+            } else if (name == "wet") {
+                if (!only_keys(j, {"wet"}) || !j.value("wet", Json::array()).is_array() ||
+                    j.value("wet", Json::array()).size() > k_most_wet_saved)
+                    return fail(file + ": bad wet");
+                for (const Json& e : j.value("wet", Json::array())) {
+                    double v[6] = {};
+                    const char* const names[6] = {"line", "since", "rain", "rain_since", "snow", "frost"};
+                    const double most[6] = {1e5, 1e6, 1.0, 1e6, 1.0, 1.0};
+                    bool sound = e.is_object() && only_keys(e, {"entity", "line", "since", "rain", "rain_since", "snow", "frost"}) &&
+                                 e.contains("entity") && e["entity"].is_number_unsigned() && e["entity"].get<u64>() != 0 &&
+                                 e["entity"].get<u64>() <= world::k_max_any_entity_id;
+                    for (usize k = 0; sound && k < 6; ++k) sound = e.contains(names[k]) && finite_in(e[names[k]], 0.0, most[k], v[k]);
+                    if (!sound) return fail(file + ": a bad wet");
+                    WetCharacters::Wet w;
+                    w.line = static_cast<float>(v[0]);
+                    w.since = static_cast<float>(v[1]);
+                    w.rain = static_cast<float>(v[2]);
+                    w.rain_since = static_cast<float>(v[3]);
+                    w.snow = static_cast<float>(v[4]);
+                    w.frost = static_cast<float>(v[5]);
+                    p->sections.wet.emplace_back(e["entity"].get<u64>(), w);
+                }
             } else if (name == "followers") {
                 if (!only_keys(j, {"followers"}) || !j.value("followers", Json::array()).is_array() ||
                     j.value("followers", Json::array()).size() > FollowerState::k_max_followers)
@@ -1475,6 +1511,7 @@ void GameSaves::take(EditorState& state) {
     forget_people();
     if (state.walkers != nullptr) state.walkers->clear(); // (walking in the game being left)
     if (state.growth != nullptr) state.growth->clear();   // (grown in it)
+    if (state.wet_characters != nullptr) state.wet_characters->clear(); // (wetted in it)
     if (state.followers != nullptr) state.followers->clear();
     if (const auto around = hands_around(state)) state.hands->clear(*around); // (reaching in it)
     if (const auto around = rides_around(state)) state.rides->clear(*around); // (ridden in it)
@@ -1597,6 +1634,10 @@ void GameSaves::finish_load(EditorState& state) {
                 ++m_status.grown;
             }
         }
+    }
+    // Who was wet, laid on each as it is next drawn.
+    if (state.physics != nullptr && state.wet_characters != nullptr && state.physics->simulating()) {
+        for (const auto& [id, w] : s.wet) state.wet_characters->set(id, w);
     }
     // The checkpoint the game had reached (none: a save from before any).
     // (For the play this load started; a load that left nothing playing: none.)
