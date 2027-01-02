@@ -1218,7 +1218,8 @@ int run(const Options& options) {
     world::SwellTrack swell_track;       // the sea's swell following the wind
     world::Chop sea_chop;                // the wind's shorter waves over it (made only while a sea with waves shows)
     world::WakeField wakes;              // the waves of what moves in the water (made on chop_jobs too, only while there are any)
-    JobSystem chop_jobs{2};              // (made beside the frame's own work: begun when the waves' clock moves, waited for when the frame is recorded)
+    JobSystem chop_jobs{2};              // (made beside the frame's own work: begun when the waves' clock moves, waited for when the frame is recorded; and the cells of live water an edit wakes)
+    water_wake.set_jobs(&chop_jobs);
     bool chop_begun = false;
     u64 wake_starts = 0;                 // WaterMovers::starts() they were made in
     static_assert(render::k_water_wake_fields == world::k_wake_fields && render::k_water_wake_size == world::k_wake_size);

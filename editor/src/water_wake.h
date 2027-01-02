@@ -33,6 +33,7 @@
 
 #include "giant/core/ground_carve.h"
 #include "giant/core/ground_slump.h"
+#include "giant/core/jobs.h"
 #include "giant/core/shallow_water.h"
 #include "giant/render/renderer.h"
 #include "giant/world/hydrology.h"
@@ -165,6 +166,8 @@ class WaterWake {
     // The heights of watched tiles kept, to wake only over what an edit
     // changed (not its whole 64 m tile): at most this many bytes of them.
     static constexpr usize k_ground_copy_bytes = 16u << 20;
+    // (`jobs`: what a window's cells are looked up on; none: the calling thread alone.)
+    void set_jobs(JobSystem* jobs) { m_jobs = jobs; }
     void follow_edits(const world::Scene& scene, double seconds, bool simulating,
                       const render::WaterSimSurface* surface);
     // Woken by an edit (wake_edit): false when the box is too wide. Woken
@@ -370,6 +373,7 @@ class WaterWake {
     void begin_window(usize cells);
 
     Settings m_settings;
+    JobSystem* m_jobs = nullptr;
     u64 m_scene = 0;
     std::unique_ptr<ShallowWater> m_grid;
     std::vector<world::Water> m_water; // the scene's water as it was woken

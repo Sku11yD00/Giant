@@ -10842,7 +10842,8 @@ window; an edit far from what moves (`near_edit`: over 32 m or a quarter of
 the larger box's side away) lets what moves stand as its shape and wakes a
 window of its own, so edits across a big map do not stretch one coarse,
 slow window over them all (the cells look only at the bodies their row
-crosses, so a window over many lakes stays cheap to wake); a body far off
+crosses, its rows worked out on a few threads, so a window over many
+lakes or a river a kilometre long stays cheap to wake); a body far off
 only taken away is simply gone, and what moves goes on. Edits waiting
 together (made within one rewake) are gathered as clusters (`gather`):
 those near what moves wake it again with it, else the last edit and those

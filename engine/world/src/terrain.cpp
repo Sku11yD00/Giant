@@ -305,7 +305,8 @@ std::optional<float> Terrain::sample(i64 i, i64 j, const CellCoord* home) const 
 std::optional<double> Terrain::height_at(double x, double z) const {
     // The tile the point is in, or the one it is the far edge of.
     CellCoord home = tile_of(x, z);
-    if (find(home) == nullptr) {
+    const Heights* tile = find(home);
+    if (tile == nullptr) {
         const bool on_x = x == home.x * m_tile_size && home.x > std::numeric_limits<i32>::min();
         const bool on_z = z == home.z * m_tile_size && home.z > std::numeric_limits<i32>::min();
         const CellCoord before[3] = {{home.x - (on_x ? 1 : 0), home.z},
@@ -313,7 +314,7 @@ std::optional<double> Terrain::height_at(double x, double z) const {
                                      {home.x - (on_x ? 1 : 0), home.z - (on_z ? 1 : 0)}};
         bool found = false;
         for (const CellCoord c : before) {
-            if (!(c == home) && find(c) != nullptr) {
+            if (!(c == home) && (tile = find(c)) != nullptr) {
                 home = c;
                 found = true;
                 break;
@@ -334,15 +335,24 @@ std::optional<double> Terrain::height_at(double x, double z) const {
     // Corners of a square of the home tile, as its mesh has them (none at a
     // hole: a triangle with a corner in one is not drawn, nor solid).
     // The square's two triangles meet on its (0, 0)-(1, 1) diagonal.
-    const std::optional<float> c00 = sample(i, j, &home);
-    const std::optional<float> c11 = sample(i + 1, j + 1, &home);
+    // (All but the last row and column of squares have every corner in the tile itself: read there, not looked for
+    // in the map again corner by corner, which was most of what a look at the ground took.)
+    const bool within = fu + 1.0 < static_cast<double>(m_samples) && fv + 1.0 < static_cast<double>(m_samples);
+    const usize first = within ? static_cast<usize>(fv) * m_samples + static_cast<usize>(fu) : 0;
+    const auto corner = [&](u32 di, u32 dj) -> std::optional<float> {
+        if (!within) return sample(i + di, j + dj, &home);
+        const float h = (*tile)[first + usize{dj} * m_samples + di];
+        return std::isnan(h) ? std::nullopt : std::optional<float>(h);
+    };
+    const std::optional<float> c00 = corner(0, 0);
+    const std::optional<float> c11 = corner(1, 1);
     if (b >= a) {
-        const std::optional<float> c01 = sample(i, j + 1, &home);
+        const std::optional<float> c01 = corner(0, 1);
         if (!c00 || !c11 || !c01) return std::nullopt;
         const double h00 = *c00, h01 = *c01, h11 = *c11;
         return h00 + a * (h11 - h01) + b * (h01 - h00);
     }
-    const std::optional<float> c10 = sample(i + 1, j, &home);
+    const std::optional<float> c10 = corner(1, 0);
     if (!c00 || !c11 || !c10) return std::nullopt;
     const double h00 = *c00, h10 = *c10, h11 = *c11;
     return h00 + a * (h10 - h00) + b * (h11 - h10);

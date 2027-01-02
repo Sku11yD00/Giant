@@ -202,43 +202,27 @@ class WaterOver {
     }
 
     std::optional<world::WaterHere> at(u32 i, u32 j) const {
+        std::optional<world::WaterHere> best;
+        any(i, j, [&](const world::WaterHere& here) {
+            if (!best || here.level > best->level) best = here; // (the highest, as water_at)
+            return false;
+        });
+        return best;
+    }
+
+    // Whether `is` holds for any body's water at a cell's middle (each asked for itself, till one is).
+    template <typename Is> bool any(u32 i, u32 j, Is&& is) const {
+        if (j >= m_rows.size()) return false;
         const double x = m_x + (i + 0.5) * m_spacing;
         const double z = m_z + (j + 0.5) * m_spacing;
-        std::optional<world::WaterHere> best;
-        if (j >= m_rows.size()) return best;
         for (const u32 k : m_rows[j]) {
             const Near& near = m_near[k];
             if (x < near.x0 || x > near.x1 || z < near.z0 || z > near.z1) {
                 continue; // (dry, without walking its outline)
             }
-            std::optional<world::WaterHere> found;
-            if (near.water->kind == world::WaterKind::lake) {
-                const std::vector<double>& row = m_crossings[k * m_down + j];
-                const auto past = row.end() - std::upper_bound(row.begin(), row.end(), x);
-                if (past % 2 == 1) {
-                    found = world::WaterHere{near.water, near.water->level};
-                }
-            } else {
-                // The nearest stretch whose half width reaches the point (as water_at).
-                double nearest = std::numeric_limits<double>::infinity();
-                for (const Stretch& stretch : m_stretches[k * m_down + j]) {
-                    if (x < stretch.x0 || x > stretch.x1) {
-                        continue;
-                    }
-                    double nearness = 0.0;
-                    const std::optional<world::WaterHere> h =
-                        world::water_part_at(*near.water, stretch.segment, x, z, nearness);
-                    if (h && nearness < nearest) {
-                        nearest = nearness;
-                        found = h;
-                    }
-                }
-            }
-            if (found && (!best || found->level > best->level)) { // (the highest, as water_at)
-                best = found;
-            }
+            if (const std::optional<world::WaterHere> here = one(k, j, x, z); here && is(*here)) return true;
         }
-        return best;
+        return false;
     }
 
   private:
@@ -246,6 +230,28 @@ class WaterOver {
         const world::Water* water;
         double x0, z0, x1, z1; // its bounds
     };
+    // One body's water at a place in row `j`.
+    std::optional<world::WaterHere> one(u32 k, u32 j, double x, double z) const {
+        const Near& near = m_near[k];
+        if (near.water->kind == world::WaterKind::lake) {
+            const std::vector<double>& row = m_crossings[k * m_down + j];
+            const auto past = row.end() - std::upper_bound(row.begin(), row.end(), x);
+            return past % 2 == 1 ? std::optional(world::WaterHere{near.water, near.water->level}) : std::nullopt;
+        }
+        // The nearest stretch whose half width reaches the point (as water_at).
+        std::optional<world::WaterHere> found;
+        double nearest = std::numeric_limits<double>::infinity();
+        for (const Stretch& stretch : m_stretches[k * m_down + j]) {
+            if (x < stretch.x0 || x > stretch.x1) continue;
+            double nearness = 0.0;
+            const std::optional<world::WaterHere> here = world::water_part_at(*near.water, stretch.segment, x, z, nearness);
+            if (here && nearness < nearest) {
+                nearest = nearness;
+                found = here;
+            }
+        }
+        return found;
+    }
     double m_x, m_z, m_spacing;
     u32 m_down;
     std::vector<Near> m_near;
@@ -2005,88 +2011,88 @@ bool WaterWake::wake_edit(const world::Scene& scene, std::span<const world::Wate
     // Whether the water here before was a body's that is gone from here now: every body that stood over
     // the ground here before (by name) is gone, or its new outline leaves it out. (A lake lowered keeps
     // its outline: what a hollow in it holds stays; a pond taken away inside a lake under its level goes.)
-    const auto gone_from = [&](double x, double z, float bed) {
-        for (const world::Water& was : before) {
-            if (!was.visible || was.kind == world::WaterKind::sea) continue;
-            const std::optional<world::WaterHere> here = world::water_at(std::span(&was, 1), x, z);
-            if (!here || !(static_cast<double>(here->level) - m_origin.y > static_cast<double>(bed))) continue;
-            const auto it = std::ranges::find_if(scene.water, [&](const world::Water& w) { return w.name == was.name; });
-            if (it != scene.water.end() && it->visible && world::water_at(std::span(&*it, 1), x, z).has_value()) {
-                return false;
-            }
-        }
-        return true;
+    const auto gone_from = [&](u32 i, u32 j, float bed) {
+        return !old_water.any(i, j, [&](const world::WaterHere& was) {
+            return static_cast<double>(was.level) - m_origin.y > static_cast<double>(bed) &&
+                   new_water.any(i, j, [&](const world::WaterHere& now) { return now.water->name == was.water->name; });
+        });
     };
     const u32 sponge = std::min(m_settings.sponge, n / 4);
-    for (u32 j = 0; j < n; ++j) {
-        for (u32 i = 0; i < n; ++i) {
-            const usize c = grid->cell(i, j);
-            const double x = m_origin.x + (i + 0.5) * spacing;
-            const double z = m_origin.z + (j + 0.5) * spacing;
-            const std::optional<double> ground = scene.terrain.height_at(x, z);
-            const float bed = ground ? static_cast<float>(*ground - m_origin.y) : k_no_ground;
-            grid->bed()[c] = bed;
-            m_rest[c] = bed;
-            // The water before: as it was moving, else as the scene had it.
-            const std::optional<world::WaterHere> old = old_water.at(i, j);
-            std::optional<double> start;
-            if (from_surface) {
-                if (const std::optional<Was> was = was_at(x, z)) {
-                    start = was->level;
-                    flow_x[c] = was->flow_x;
-                    flow_z[c] = was->flow_z;
+    // (Each row writes its own cells alone: on every worker, or a river a kilometre long stood the frame still at
+    // each step of a drag.)
+    const auto rows = [&](usize from, usize to) {
+        for (u32 j = static_cast<u32>(from); j < to; ++j) {
+            for (u32 i = 0; i < n; ++i) {
+                const usize c = grid->cell(i, j);
+                const double x = m_origin.x + (i + 0.5) * spacing;
+                const double z = m_origin.z + (j + 0.5) * spacing;
+                const std::optional<double> ground = scene.terrain.height_at(x, z);
+                const float bed = ground ? static_cast<float>(*ground - m_origin.y) : k_no_ground;
+                grid->bed()[c] = bed;
+                m_rest[c] = bed;
+                // The water before: as it was moving, else as the scene had it.
+                const std::optional<world::WaterHere> old = old_water.at(i, j);
+                std::optional<double> start;
+                if (from_surface) {
+                    if (const std::optional<Was> was = was_at(x, z)) {
+                        start = was->level;
+                        flow_x[c] = was->flow_x;
+                        flow_z[c] = was->flow_z;
+                    }
                 }
-            }
-            if (!start && old) {
-                start = static_cast<double>(old->level);
-                flow_x[c] = old->flow_x;
-                flow_z[c] = old->flow_z;
-            }
-            const float start_level = start ? static_cast<float>(*start - m_origin.y) : bed;
-            const float deep = ground ? std::max(start_level - bed, 0.0f) : 0.0f;
-            grid->depth()[c] = deep;
-            if (deep > 0.0f) {
-                m_woken[c] = start_level;
-            } else {
-                flow_x[c] = flow_z[c] = 0.0f;
-            }
-            const std::optional<world::WaterHere> now = new_water.at(i, j);
-            if (!ground) continue;
-            const float level = now ? static_cast<float>(static_cast<double>(now->level) - m_origin.y) : k_dry;
-            if (!now || !(level > bed)) {
-                // Water a body had here before that no body stands over now (a shore drawn in, a lake moved
-                // or taken away, also inside another's outline over its level), or draining already: drained.
-                // (A lake lowered keeps its outline: what a hollow in it holds stays.)
-                const bool gone = old && deep > 0.0f && gone_from(x, z, bed);
-                const bool draining = c < was_draining.size() && was_draining[c] != 0;
-                if (deep > 0.0f && (gone || draining)) {
-                    grid->hold()[c] = bed;
-                    grid->hold_rate()[c] = m_settings.edit_pull;
-                    m_drain[c] = 1;
+                if (!start && old) {
+                    start = static_cast<double>(old->level);
+                    flow_x[c] = old->flow_x;
+                    flow_z[c] = old->flow_z;
                 }
-                continue;
-            }
-            // After: its new level where it stands over the ground (an outline over higher ground holds none).
-            const usize at = static_cast<usize>(now->water - scene.water.data());
-            after_level[c] = level;
-            after_depth[c] = level - bed;
-            held_x[c] = now->flow_x;
-            held_z[c] = now->flow_z;
-            // Held at it where it was water before too, or the body is new (it fills where it lies);
-            // round the window's side, at the scene's.
-            float rate = deep > 0.0f || (at < added.size() && added[at] != 0) ? m_settings.edit_pull : 0.0f;
-            const u32 in = std::min(std::min(i, j), std::min(n - 1 - i, n - 1 - j));
-            if (in < sponge) {
-                const float out = 1.0f - static_cast<float>(in) / static_cast<float>(sponge);
-                rate = std::max(rate, m_settings.pull * out * out);
-            }
-            if (rate > 0.0f) {
-                grid->hold()[c] = level;
-                grid->hold_rate()[c] = rate;
-                m_hold_of[c] = static_cast<u32>(at);
+                const float start_level = start ? static_cast<float>(*start - m_origin.y) : bed;
+                const float deep = ground ? std::max(start_level - bed, 0.0f) : 0.0f;
+                grid->depth()[c] = deep;
+                if (deep > 0.0f) {
+                    m_woken[c] = start_level;
+                } else {
+                    flow_x[c] = flow_z[c] = 0.0f;
+                }
+                const std::optional<world::WaterHere> now = new_water.at(i, j);
+                if (!ground) continue;
+                const float level = now ? static_cast<float>(static_cast<double>(now->level) - m_origin.y) : k_dry;
+                if (!now || !(level > bed)) {
+                    // Water a body had here before that no body stands over now (a shore drawn in, a lake moved
+                    // or taken away, also inside another's outline over its level), or draining already: drained.
+                    // (A lake lowered keeps its outline: what a hollow in it holds stays.)
+                    const bool gone = old && deep > 0.0f && gone_from(i, j, bed);
+                    const bool draining = c < was_draining.size() && was_draining[c] != 0;
+                    if (deep > 0.0f && (gone || draining)) {
+                        grid->hold()[c] = bed;
+                        grid->hold_rate()[c] = m_settings.edit_pull;
+                        m_drain[c] = 1;
+                    }
+                    continue;
+                }
+                // After: its new level where it stands over the ground (an outline over higher ground holds none).
+                const usize at = static_cast<usize>(now->water - scene.water.data());
+                after_level[c] = level;
+                after_depth[c] = level - bed;
+                held_x[c] = now->flow_x;
+                held_z[c] = now->flow_z;
+                // Held at it where it was water before too, or the body is new (it fills where it lies);
+                // round the window's side, at the scene's.
+                float rate = deep > 0.0f || (at < added.size() && added[at] != 0) ? m_settings.edit_pull : 0.0f;
+                const u32 in = std::min(std::min(i, j), std::min(n - 1 - i, n - 1 - j));
+                if (in < sponge) {
+                    const float out = 1.0f - static_cast<float>(in) / static_cast<float>(sponge);
+                    rate = std::max(rate, m_settings.pull * out * out);
+                }
+                if (rate > 0.0f) {
+                    grid->hold()[c] = level;
+                    grid->hold_rate()[c] = rate;
+                    m_hold_of[c] = static_cast<u32>(at);
+                }
             }
         }
-    }
+    };
+    if (m_jobs != nullptr) m_jobs->parallel_for(n, 16, rows);
+    else rows(0, n);
     // A river changed: water comes in at its first point and goes out at its last, at its own level
     // and flow there (a new bed fills from upstream and runs on).
     for (const world::Water* river : ends) {
