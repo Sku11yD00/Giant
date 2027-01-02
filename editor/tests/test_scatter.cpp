@@ -1109,6 +1109,15 @@ GIANT_TEST("dent_ground: terrain edits, their undo and a new scene's undo never 
     GIANT_CHECK(!run("dent_ground", {{"point", {32.0, 0.0, 32.0}}, {"radius", 100.0}, {"depth", 1.0}, {"stretch", 3.0}}).ok);
 }
 
+GIANT_TEST("scatter commands: what is strewn takes a glow's fields and gives them back") {
+    Fixture f;
+    const Json item = {{"shape", "sphere"}, {"emissive", {4.0, 2.0, 1.0}}, {"glow_light", false}, {"glow_motion", "pulse"},
+                       {"glow_dip", 0.5}, {"glow_speed", 2.0}, {"glow_at_night", true}};
+    GIANT_CHECK(f.run("add_scatter_layer", {{"name", "lights"}, {"items", Json::array({item})}}).ok);
+    const world::Material& m = f.state.scene.scatter.back().items[0].material;
+    GIANT_CHECK(!m.glow_light && m.glow_motion == world::GlowMotion::pulse && m.glow_dip == 0.5f && m.glow_speed == 2.0f && m.glow_at_night);
+}
+
 GIANT_TEST("scatter commands: one item's grime changes alone, places nothing anew elsewhere, undoes as one step") {
     Fixture f;
     GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {127, 63}}, {"samples", 16}, {"height", 1}}).ok);

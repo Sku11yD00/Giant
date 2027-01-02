@@ -1424,7 +1424,8 @@ int run(const Options& options) {
             hour.on ? static_cast<float>(std::asin(std::clamp(static_cast<double>(world::sky_bodies(hour).sun.y), -1.0, 1.0)) * 57.29577951308232)
                      : state.scene.lighting.sun_elevation_degrees;
         const float cover = weather.shown() ? weather.shown()->cloud_cover : 0.0f;
-        const std::span<const render::LocalLight> scene_lights = editor::lit_at_night(scene_frame, std::max(editor::darkness_out(sun_degrees, cover), lit.eclipse.dark));
+        const std::span<const render::LocalLight> scene_lights = editor::lit_at_night(scene_frame, std::max(editor::darkness_out(sun_degrees, cover), lit.eclipse.dark),
+                                                                                          effects.clock());
         input.lighting = editor::weather_lighting(lit.lighting, weather.shown(), lit.daylight,
             editor::snow_in_view(weather.ground().snow_cover, weather_cover, state.render_settings.wet_surfaces),
             weather.shown() ? static_cast<float>(input.view.position.y) - weather.shown()->ground_level : 0.0f,
@@ -1498,7 +1499,8 @@ int run(const Options& options) {
         // play does not begin with it still filling in.)
         if (loading)
             input.settings.voxel_ms_per_frame = std::max(input.settings.voxel_ms_per_frame, editor::GameMenus::k_loading_voxel_ms);
-        fish.add_to(scene_frame, state.render_settings.water);
+        // (Nothing for a scene without water; once it has some, room for all of them, seen or not.)
+        if (!state.scene.water.empty()) fish.add_to(scene_frame, state.render_settings.water);
         input.instances = scene_frame.instances;
         input.cells = scene_frame.cells;
         input.materials = scene_frame.materials;

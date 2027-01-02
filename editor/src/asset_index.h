@@ -53,6 +53,7 @@ struct AssetDrop {
     std::string unpaintable;
     bool packed_map = false; // it has a packed roughness-metal map (separate ones are read only without it)
     bool in_parts = false;   // a mesh drawn in parts: maps given to it go on its main part
+    bool glows = false;      // it glows already (its brightness is kept when it takes a glow map)
 };
 
 struct AssetType {
@@ -208,7 +209,7 @@ AssetUse asset_drop(const AssetType& type, const std::string& path, const AssetD
 // none known), "normal" (_nrm, _nor; green_down for DirectX ones: _dx),
 // "roughness_metal" (packed: _arm, _orm), "roughness", "metallic",
 // "occlusion" (_ao), "opacity" (_alpha, _mask), or "" for maps no material
-// takes (height, displacement, specular, gloss, emissive...).
+// takes (height, displacement, specular, gloss...).
 struct TextureMap {
     std::string_view map;
     bool green_down = false;

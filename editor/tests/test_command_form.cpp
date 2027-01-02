@@ -211,16 +211,17 @@ GIANT_TEST("engine sections: each settings card's command, and each test's argum
     GIANT_CHECK(!commands.execute("find_setting", {{"text", std::string(64, 'a')}}, {}).ok);
 }
 
-GIANT_TEST("light sections: the Lighting panel has bounce light, shadows and shafts, each setting with its tip") {
+GIANT_TEST("light sections: the Lighting panel has bounce light, glowing things, shadows and shafts, each setting with its tip") {
     EditorState state;
     add_light_sections(state);
     const std::vector<const PanelSection*> sections = state.sections.of("Lighting");
-    GIANT_CHECK(sections.size() == 3 && sections[0]->title == "Bounce light" && sections[1]->title == "Shadows" && sections[2]->title == "Light shafts");
+    GIANT_CHECK(sections.size() == 4 && sections[0]->title == "Bounce light" && sections[1]->title == "Glowing things" && sections[2]->title == "Shadows" &&
+                sections[3]->title == "Light shafts");
     for (const PanelSection* s : sections) {
         for (const std::string& setting : s->settings) GIANT_CHECK(!setting_tip("Lighting", setting).empty());
     }
     add_light_sections(state); // (twice adds nothing)
-    GIANT_CHECK(state.sections.of("Lighting").size() == 3);
+    GIANT_CHECK(state.sections.of("Lighting").size() == 4);
 }
 
 GIANT_TEST("file menu: work not saved is asked about before it could be lost, and what was asked for goes on after") {
