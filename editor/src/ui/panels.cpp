@@ -1616,7 +1616,7 @@ void EditorPanels::draw_status_bar() {
                     // (A cut's name goes on after its file's: MeshLibrary::cut_path.)
                     const usize cut = path.find(MeshLibrary::k_cut_marker);
                     const usize slash = path.rfind('/', cut);
-                    std::string text = cut != std::string::npos ? "Cutting " + path.substr(slash == std::string::npos ? 0 : slash + 1, cut - (slash == std::string::npos ? 0 : slash + 1)) : "Importing " + (slash == std::string::npos ? path : path.substr(slash + 1));
+                    std::string text = cut != std::string::npos ? "Cutting " + path.substr(slash == std::string::npos ? 0 : slash + 1, cut - (slash == std::string::npos ? 0 : slash + 1)) : "Importing " + [&] { const std::string file = slash == std::string::npos ? path : path.substr(slash + 1); return file.substr(0, file.find('#')); }();
                     if (far.meshes > 0) text += ": " + std::to_string(far.meshes_made) + " of " + std::to_string(far.meshes) + " meshes";
                     text += ", " + std::to_string(static_cast<int>(far.seconds)) + " s";
                     if (on_its_way.size() > 1) text += " (and " + std::to_string(on_its_way.size() - 1) + " more)";

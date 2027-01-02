@@ -1292,7 +1292,7 @@ std::optional<MeshLibrary::Wedge> MeshLibrary::wedge_size(std::string_view path)
 }
 
 std::optional<std::string> MeshLibrary::stretched_path(std::string_view mesh, Vec3 by, Vec3 about) {
-    if (mesh.find(k_stretch_marker) != std::string_view::npos) return std::nullopt;
+    if (mesh.find(k_stretch_marker) != std::string_view::npos || mesh.find(k_laid_marker) != std::string_view::npos || mesh.find(k_bend_marker) != std::string_view::npos) return std::nullopt;
     u32 parts[3];
     const float factors[3] = {by.x, by.y, by.z};
     for (usize i = 0; i < 3; ++i) {
@@ -1309,6 +1309,21 @@ std::optional<std::string> MeshLibrary::stretched_path(std::string_view mesh, Ve
 }
 
 std::optional<MeshLibrary::Stretched> MeshLibrary::stretched_name(std::string_view path) {
+    if (path.find(k_laid_marker) != std::string_view::npos || path.find(k_bend_marker) != std::string_view::npos) {
+        std::optional<BentName> bent = bent_name(path);
+        if (!bent) return std::nullopt;
+        Stretched out;
+        if (bent->mesh.find(k_stretch_marker) != std::string::npos) {
+            std::optional<Stretched> in = stretched_name(bent->mesh);
+            if (!in) return std::nullopt;
+            out = std::move(*in);
+        } else {
+            out.mesh = std::move(bent->mesh);
+        }
+        out.laid = bent->laid;
+        out.bend = std::move(bent->bend);
+        return out;
+    }
     const usize at = path.rfind(k_stretch_marker);
     if (at == std::string_view::npos || at == 0) return std::nullopt;
     const char* from = path.data() + at + k_stretch_marker.size();
@@ -1342,6 +1357,22 @@ std::optional<MeshLibrary::Stretched> MeshLibrary::stretched_name(std::string_vi
 }
 
 namespace {
+void stretch_keeping_picture(geometry::TriangleMesh& mesh, Vec3 by, Vec3 about);
+// A mesh as read made what its name says it is, in that order. Empty: done; else why not.
+std::string shape_as_named(geometry::ImportResult& read, const MeshLibrary::Stretched& as) {
+    if (!(as.by == Vec3{1.0f, 1.0f, 1.0f})) stretch_keeping_picture(read.mesh, as.by, as.about);
+    if (as.laid && !lay_tiles(read.mesh, read.triangle_materials, *as.laid, as.mesh.starts_with(MeshLibrary::k_box_prefix))) return "its tiles cannot be laid (too many triangles, or a tile without a size)";
+    if (as.bend && !bend_mesh(read.mesh, read.triangle_materials, *as.bend)) return "it cannot be bent (too many triangles)";
+    if (as.laid || as.bend) {
+        for (geometry::ImportedMaterial& m : read.materials) m.triangles = 0;
+        read.default_material_triangles = 0;
+        for (const u16 m : read.triangle_materials) {
+            if (m < read.materials.size()) ++read.materials[m].triangles;
+            else ++read.default_material_triangles;
+        }
+    }
+    return {};
+}
 // Stretches `mesh` by `by` along its axes, its picture kept its size and what `about` shows kept (MeshLibrary::k_stretch_marker).
 void stretch_keeping_picture(geometry::TriangleMesh& mesh, Vec3 by, Vec3 about) {
     // The picture's run across each corner's faces: how u and v change a metre along x, y and z there (the
@@ -1409,9 +1440,9 @@ std::optional<geometry::ImportResult> MeshLibrary::made_import(std::string_view 
     if (const std::optional<Block> block = block_from_path(path); block && block_problem(*block).empty()) return block_import(*block);
     if (const std::optional<Stretched> stretched = stretched_name(path)) {
         const std::filesystem::path file = from_utf8(stretched->mesh);
-        geometry::ImportResult read = geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
-        if (!read.ok() || read.skinned) return std::nullopt;
-        stretch_keeping_picture(read.mesh, stretched->by, stretched->about);
+        std::optional<geometry::ImportResult> made = stretched->mesh.starts_with("@") ? made_import(stretched->mesh) : std::nullopt;
+        geometry::ImportResult read = made ? std::move(*made) : geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
+        if (!read.ok() || read.skinned || !shape_as_named(read, *stretched).empty()) return std::nullopt;
         return read;
     }
     return std::nullopt;
@@ -1584,16 +1615,33 @@ std::shared_ptr<const geometry::ImportResult> MeshLibrary::given_model(const std
     return it == m_models.end() ? nullptr : it->second;
 }
 
-void MeshLibrary::superseded(const std::string& path, const world::Scene& scene) {
-    if (!is_model_path(path) && !is_block_path(path)) return;
-    std::erase(m_superseded, path);
-    m_superseded.push_back(path);
-    if (m_superseded.size() < k_spare_made * 2) return;
+bool MeshLibrary::comes_and_goes(std::string_view path) {
+    return is_model_path(path) || is_block_path(path) || path.find(k_laid_marker) != std::string_view::npos || path.find(k_bend_marker) != std::string_view::npos;
+}
+
+void MeshLibrary::superseded(const std::string& path, const world::Scene& scene) { superseded(std::span(&path, 1), scene); }
+
+void MeshLibrary::superseded(std::span<const std::string> paths, const world::Scene& scene) {
+    std::unordered_set<std::string_view> those;
+    for (const std::string& path : paths) {
+        if (comes_and_goes(path)) those.insert(path);
+    }
+    if (those.empty()) return;
+    std::erase_if(m_superseded, [&](const std::string& had) { return those.contains(had); });
+    m_superseded_counts.push_back(those.size());
+    if (m_superseded_counts.size() > 3) m_superseded_counts.erase(m_superseded_counts.begin());
+    for (const std::string& path : paths) {
+        if (those.erase(path) != 0) m_superseded.push_back(path);
+    }
+    usize spare = 0;
+    for (const usize n : m_superseded_counts) spare += n;
+    spare = std::max(spare, k_spare_made);
+    if (m_superseded.size() < spare + k_spare_made) return;
     // (All but the newest at once: one look through the scene for many.)
-    const auto keep = m_superseded.end() - static_cast<std::ptrdiff_t>(k_spare_made);
+    const auto keep = m_superseded.end() - static_cast<std::ptrdiff_t>(spare);
     std::unordered_set<std::string_view> old(m_superseded.begin(), keep);
     const auto used = [&](const std::string& mesh) {
-        if (mesh.starts_with('@')) old.erase(mesh);
+        if (!mesh.empty()) old.erase(mesh);
     };
     for (const world::Entity& e : scene.entities()) used(e.mesh);
     for (const world::Kit& k : scene.kits) {
@@ -1609,6 +1657,7 @@ void MeshLibrary::superseded(const std::string& path, const world::Scene& scene)
         for (const world::Entity& e : p.parts) used(e.mesh);
     }
     bool any = false;
+    std::unordered_set<const Mesh*> gone;
     for (const std::string_view one : old) {
         const std::string file(one);
         forget_loading(file);
@@ -1616,16 +1665,51 @@ void MeshLibrary::superseded(const std::string& path, const world::Scene& scene)
         const auto it = m_by_path.find(file);
         if (it == m_by_path.end()) continue;
         release(*it->second);
-        std::erase_if(m_meshes, [&](const std::unique_ptr<Mesh>& m) { return m.get() == it->second; });
+        gone.insert(it->second);
         m_by_path.erase(it);
         any = true;
     }
+    if (any) std::erase_if(m_meshes, [&](const std::unique_ptr<Mesh>& m) { return gone.contains(m.get()); });
     m_superseded.erase(m_superseded.begin(), keep);
     if (any) ++m_made_version;
 }
 
+void MeshLibrary::load_made_all(std::span<const std::string> paths, JobSystem* jobs) {
+    std::vector<std::string> files;
+    std::unordered_set<std::string> seen;
+    for (const std::string& path : paths) {
+        if (!path.starts_with('@') || !comes_and_goes(path) || is_model_path(path)) continue;
+        std::string file = normalize(path);
+        if (!seen.insert(file).second) continue;
+        if (find_normalized(file) == nullptr && job(file) == nullptr) files.push_back(std::move(file));
+    }
+    if (jobs != nullptr && files.size() > 3) {
+        std::vector<std::unique_ptr<Prepared>> made(files.size());
+        jobs->parallel_for(files.size(), 1, [&](usize begin, usize end) {
+            for (usize i = begin; i < end; ++i) made[i] = prepare(files[i], nullptr, nullptr);
+        });
+        m_making_quietly = true;
+        for (const std::unique_ptr<Prepared>& one : made) {
+            while (upload_next(*one)) {}
+            (void)commit(*one, nullptr);
+        }
+        m_making_quietly = false;
+    }
+    for (const std::string& path : paths) (void)load_made(path); // (the rest, and none of them let go of)
+}
+
+void MeshLibrary::not_wanted(std::span<const std::string> paths, const world::Scene& scene) {
+    std::vector<std::string> there;
+    for (const std::string& path : paths) {
+        const std::string file = normalize(path);
+        if (find_normalized(file) != nullptr) there.push_back(file);
+        else let_go(file);
+    }
+    superseded(there, scene);
+}
+
 MeshLibrary::Loaded MeshLibrary::load_made(std::string_view path) {
-    m_making_quietly = (is_model_path(path) || is_block_path(path)) && job(std::string(path)) == nullptr;
+    m_making_quietly = comes_and_goes(path) && job(std::string(path)) == nullptr;
     const Loaded out = load(path);
     m_making_quietly = false;
     return out;
@@ -1633,7 +1717,7 @@ MeshLibrary::Loaded MeshLibrary::load_made(std::string_view path) {
 
 MeshLibrary::Loaded MeshLibrary::load(std::string_view path) {
     give_model(normalize(path));
-    if (path.starts_with('@')) std::erase(m_superseded, path); // (drawn again)
+    if (comes_and_goes(path)) std::erase(m_superseded, path); // (drawn again)
     if (const Mesh* mesh = find(path)) {
         return {mesh, {}};
     }
@@ -2410,7 +2494,7 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& a
         if (imported.skinned || assembly != nullptr || tree || chop || cut_ask) {
             return fail(asked + ": only a still mesh of a file is stretched with its picture kept (not a character, a tree, an assembly or a cut piece)");
         }
-        stretch_keeping_picture(imported.mesh, stretched->by, stretched->about);
+        if (std::string why = shape_as_named(imported, *stretched); !why.empty()) return fail(asked + ": " + why);
         stamp = 0;
     }
     step("read");
@@ -3204,8 +3288,8 @@ MeshLibrary::Loaded MeshLibrary::commit(Prepared& prepared, Mesh* replace, bool 
     std::snprintf(upload, sizeof(upload), ", upload %.2f", static_cast<double>(handing));
     const std::string steps = prepared.steps + upload;
     const bool choppable = prepared.choppable;
-    // (A tree's cut meshes, hundreds of them in one frame: only one that was slow.)
-    if (!within || mesh->import_seconds >= 1.0f) {
+    // (A tree's cut meshes, or what a roof or a model is made of, hundreds of them in one frame: only one that was slow.)
+    if ((!within && !comes_and_goes(path)) || mesh->import_seconds >= 1.0f) {
         char seconds[32];
         std::snprintf(seconds, sizeof(seconds), "%.2f", static_cast<double>(mesh->import_seconds));
         log_info("editor", "imported " + path + ": " + std::to_string(mesh->triangles) + " triangles, " +

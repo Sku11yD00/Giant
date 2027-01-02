@@ -15479,6 +15479,44 @@ while dragged, unless the last took over 25 ms: then when let go. Delete,
 Ctrl+D and V (another seed) are the whole building's, and the Details card
 "Living building" has its look.
 
+*Tiled and sculpted roofs* (`editor/src/roof_shape.cpp`, `bent_mesh.cpp`,
+`ui/roof_brush.cpp`). A living building's gable or hip roof is covered with
+separate tiles (look `roof_tiles`) of the set's `roof_tile` piece, or of a made
+one on a grey box: plan_building lays them in sections of about a module, as
+many across as fit it and in rows spread so that whole ones end at the eave,
+cut along a hip's lines, with a row over each hip, and over the ridge when the
+set has no ridge piece. A section is one mesh, "<tile>#laid=...", whose name
+says all of it, so equal sections are one mesh and one kit ("... laid
+<number>"); broken, it goes by handfuls of tiles. A tile of many triangles (a
+scan) is laid in smaller sections, none over 600,000 or so; one too heavy even
+for that is left off and said (`no_roof_tiles`). A building saved before there
+were tiles stays without until its look's switch is set.
+The roof's shape is one map (`RoofField`): `sag` and `roof_shape`, 25 by 13
+heights in millimetres over the roof from end to end and eave to eave whatever
+its size, a smooth surface between them (a cubic B-spline). After a building is
+planned, every piece of its roof, its gables and the top fifth of its highest
+walls are bent to that map, `bend_kit`: what is drawn while whole becomes
+"<mesh>#bend=..." (heights over a grid on two of its axes), the pieces it
+breaks into are moved and tipped as they are. A piece of the roof is moved as
+the surface straight out from it is (`RoofField::covering`), so slab, tiles and
+ridge go as one and nothing comes apart; a wall's foot and a gable's
+bottom never leave what they stand on. A grey block wall or slab gets a whole
+of its own for it. Every bent kit ("... bent <number>") is its building's;
+those and their meshes go once nothing stands with them
+(`MeshLibrary::superseded`; an undo brings them back, `follow_made_meshes`).
+Those of no file are made together on the big edits' threads (`load_made_all`);
+those of a set's files in the background, one shape at a time: while a brush is
+held, the shape being made is finished and shown before a newer one is begun,
+and what an older one asked for and nobody wants is dropped (`not_wanted`).
+On a house whose sides are not whole modules the floors are cut to its walls
+and stairs take a whole tile of floor; without one there are none, and it is
+said.
+`set_building`'s `sculpt` takes dabs of a brush, `roof_shape` the whole map. In
+the viewport `set_roof_brush` (the card's Grab, Push and pull, Smooth) gives the
+mouse a brush: one stroke is one undo step, made again as the drags above are,
+with the map drawn as a net over the roof while it is held. A piece swapped by
+hand on such a roof follows it from the next change on.
+
 *Frame budget.* `make_building_set` (measuring the walls) and the first
 placement of each mesh file import the file: in the background with
 `background`, as the editor itself asks (above), else on the main thread.

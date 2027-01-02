@@ -19,6 +19,12 @@ inline constexpr u64 k_max_building_id = u64{1} << 40;
 inline constexpr u64 k_max_building_key = (u64{1} << 52) - 1;
 inline constexpr u32 k_max_building_storeys = 50;
 inline constexpr u32 k_max_building_side = 1000000000;
+// A sculpted roof's heights: this many along its ridge times this many from eave to eave, whatever its size.
+inline constexpr usize k_roof_shape_along = 25;
+inline constexpr usize k_roof_shape_across = 13;
+inline constexpr usize k_roof_shape_points = k_roof_shape_along * k_roof_shape_across;
+inline constexpr i32 k_most_roof_shape = 10000; // millimetres, up or down
+inline constexpr float k_max_roof_sag = 3.0f;   // metres
 
 // How a building looks, apart from its shape: what copy_building_look hands on.
 struct BuildingLook {
@@ -31,6 +37,8 @@ struct BuildingLook {
     u32 windows = 2; // every so many walls a window (0: none)
     bool door = true;
     bool stairs = true;
+    bool roof_tiles = true; // separate tiles laid over a gable or hip roof, when its set has any
+    float sag = 0.0f;       // metres a gable or hip roof's ridge hangs in its middle
     bool operator==(const BuildingLook&) const = default;
 };
 
@@ -52,6 +60,8 @@ struct Building {
     BuildingLook look;
     u32 seed = 0;     // which of its variants stand where
     u32 pieces = 0;   // how many entities it has now
+    // Its roof as sculpted: millimetres each point is moved up, rows along the ridge, from one eave to the other. Empty: none.
+    std::vector<i16> roof_shape;
     std::vector<u64> gone; // places left empty by hand (a piece deleted), sorted
     bool operator==(const Building&) const = default;
 };

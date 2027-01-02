@@ -9,7 +9,9 @@
 #include "../src/explosives.h"
 #include "../src/physics_state.h"
 #include "../src/play_state.h"
+#include "../src/living_building.h"
 #include "../src/mesh_library.h"
+#include "../src/roof_shape.h"
 #include "../src/scene_render.h"
 #include "../src/viewport_pick.h"
 
@@ -24,6 +26,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <set>
 #include <thread>
 #include <string>
@@ -5002,4 +5005,50 @@ GIANT_TEST("building sets break in different ways: a wall cut to length in an ol
     away.state.tool.kind = ViewportTool::Kind::position;
     building_frame(away.commands, away.state);
     GIANT_CHECK(away.state.building_loads->warm_mb < 1e-6 && away.state.building_loads->warm_made.empty());
+}
+
+GIANT_TEST("building pieces break: a roof file exported anew on a sagging house: its pieces stay where the bent roof is") {
+    BreakFixture f;
+    register_living_building_commands(f.commands, f.state);
+    fs::create_directories(f.folder / "bent");
+    const auto write = [&](float thick) {
+        write_boxes(f.folder / "bent" / "Wall.glb", {{{0, 0, -0.1f}, {4, 3, 0.1f}}});
+        write_boxes(f.folder / "bent" / "Floor.glb", {{{0, -0.2f, 0}, {4, 0, 4}}});
+        write_boxes(f.folder / "bent" / "Roof.glb", {{{0, 0, 0}, {4, thick, 4}}});
+    };
+    write(0.15f);
+    GIANT_CHECK(f.run("make_building_set", {{"name", "bent"}, {"files", {f.file("bent/Wall.glb"), f.file("bent/Floor.glb"), f.file("bent/Roof.glb")}}, {"width", 4}, {"height", 3}}).ok);
+    const ai::CommandResult r = f.run("add_building", {{"set", "bent"}, {"points", {at(0, 0, 0), at(0, 0, 8), at(12, 0, 8), at(12, 0, 0)}}, {"storeys", 1}, {"roof", "gable"}, {"roof_tiles", false}, {"sag", 0.9}});
+    if (!r.ok) std::printf("  add_building: %s\n", r.error.c_str());
+    GIANT_CHECK(r.ok);
+    std::map<std::string, world::Kit> before;
+    for (const world::Kit& k : f.state.scene.kits) {
+        if (made_for_a_roof(k.name) && k.name.find("Roof") != std::string::npos && k.pieces.size() > 1 && k.pieces[0].whole) before.emplace(k.name, k);
+    }
+    std::printf("  %zu bent roof kits cut to break\n", before.size());
+    GIANT_CHECK(before.size() >= 3);
+    const std::string scene = f.file("bent.giantscene");
+    GIANT_CHECK(f.run("save_scene", {{"path", scene}}).ok);
+    write(0.16f);
+    const ai::CommandResult loaded = f.run("load_scene", {{"path", scene}});
+    GIANT_CHECK(loaded.ok && loaded.value.contains("kits_cut_again"));
+    double worst = 0.0, sunk = 0.0;
+    for (const auto& [name, was] : before) {
+        const world::Kit* now = f.state.scene.find_kit(name);
+        GIANT_CHECK(now != nullptr && now->pieces[0].mesh == was.pieces[0].mesh && f.state.meshes->find(now->pieces[0].mesh) != nullptr);
+        if (now == nullptr) continue;
+        // (Cut a little otherwise: each piece has one of before near it, no lower and no higher than that.)
+        for (const world::KitPiece& p : now->pieces) {
+            if (p.whole) continue;
+            double nearest = 1e9, off = 1e9;
+            for (const world::KitPiece& q : was.pieces) {
+                const double level = std::hypot(p.transform.position.x - q.transform.position.x, p.transform.position.z - q.transform.position.z);
+                if (!q.whole && level < nearest) nearest = level, off = std::abs(p.transform.position.y - q.transform.position.y);
+            }
+            worst = std::max(worst, off - 0.4 * nearest); // (the roof hangs that steeply at its ends)
+        }
+        for (const world::KitPiece& q : was.pieces) sunk = std::max(sunk, q.whole ? 0.0 : std::abs(q.transform.position.y));
+    }
+    std::printf("  pieces up to %.3f m off the roof as it was; the roof hangs by up to %.3f m there\n", worst, sunk);
+    GIANT_CHECK(worst < 0.05 && sunk > 0.4);
 }

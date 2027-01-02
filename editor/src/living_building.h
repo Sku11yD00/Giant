@@ -7,6 +7,7 @@
 #pragma once
 
 #include "editor_commands.h"
+#include "roof_shape.h"
 
 #include "giant/world/building.h"
 
@@ -31,6 +32,29 @@ DVec3 building_side_out(const world::Building& b, usize side);
 // Its points with a side moved `by` metres out (in under 0), the sides beside it made longer or shorter in their own
 // lines. None when the outline would cross itself or a side would turn round or vanish.
 std::optional<std::vector<world::BuildingPoint>> push_building_side(const world::Building& b, usize side, double by);
+// Where its gable or hip roof lies, in its own frame (none: it has none).
+std::optional<RoofFrame> roof_frame_of(EditorState& state, const world::Building& b);
+// That roof as it is sculpted, in the world: what a brush in the viewport works on (ui/roof_brush.cpp).
+class LivingRoof {
+public:
+    LivingRoof() = default;
+    LivingRoof(EditorState& state, const world::Building& b);
+    bool there() const { return m_frame.there(); }
+    // As `b` has it now: its sag and what was sculpted (its outline and the rest as when it was made).
+    void follow(const world::Building& b) { m_field = RoofField(m_frame, b.look.sag, b.roof_shape); }
+    const RoofFrame& frame() const { return m_frame; }
+    double wide() const { return m_frame.length + 2.0 * m_frame.ends; }
+    double deep() const { return m_frame.span + 2.0 * m_frame.eaves; }
+    DVec3 at(double along, double across) const;
+    // Where a line of sight meets it, as a place on the map.
+    bool hit(const DVec3& from, const Vec3& dir, double& along, double& across) const;
+
+private:
+    RoofFrame m_frame;
+    RoofField m_field;
+    DVec3 m_position{};
+    double m_cos = 1.0, m_sin = 0.0;
+};
 // What is wrong with an outline (empty: nothing): a side under 10 cm, sides that cross.
 std::string outline_problem(const std::vector<world::BuildingPoint>& points);
 

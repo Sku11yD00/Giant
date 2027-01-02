@@ -487,7 +487,7 @@ void MeshCollision::take_changed(std::vector<std::string>& out, bool wait) {
         for (auto it = m_entries.begin(); it != m_entries.end();) {
             Entry& e = it->second;
             const bool was = e.there;
-            if ((all || !e.there || (made && it->first.starts_with('@'))) && look(it->first, e, files.contains(it->first))) out.push_back(it->first);
+            if ((all || !e.there || (made && MeshLibrary::comes_and_goes(it->first))) && look(it->first, e, files.contains(it->first))) out.push_back(it->first);
             if (was && !e.there && !e.coming) { // (let go by the library: whoever still has it asks again, told so above)
                 it = m_entries.erase(it);
                 continue;

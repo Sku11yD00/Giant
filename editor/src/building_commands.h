@@ -1,9 +1,11 @@
 // Building sets' commands and what they place (building_commands.cpp).
 #pragma once
 
+#include "bent_mesh.h"
 #include "editor_commands.h"
 #include "grid_snap.h"
 #include "mesh_library.h"
+#include "roof_shape.h"
 
 #include "giant/world/building_set.h"
 
@@ -130,6 +132,21 @@ struct PiecePlace {
     // A hip's triangle at its row's far end: a made one's picture is turned to lie as the slabs' there (the
     // triangle itself is the near end's, a quarter turn round).
     bool far_end = false;
+    // Part of a gable or hip roof or its gables, over the walls' top.
+    bool on_roof = false;
+    // A section of a roof's separate tiles (role roof_tile), its frame as a roof slab's.
+    std::optional<LaidTiles> laid = std::nullopt;
+};
+
+// A tile a gable or hip roof is covered with, metres: how wide its place is, how far apart the rows are, how far it reaches
+// up under the row above, how thick it is. plan_building lays it on its slabs in sections of about a module, rows from
+// the ridge down spread so that whole ones end at the eave, and along the ridge and the hips where the set has no piece for them.
+struct RoofTile {
+    double cover = 0.3, exposure = 0.32, lap = 0.1, thick = 0.022;
+    usize triangles = 12;
+    bool of_file = false; // it is laid in its own proportions: wider, it is thicker too
+    // How thick it is, laid `wide` metres wide.
+    double thick_at(double wide) const { return of_file ? thick * wide / cover : thick; }
 };
 
 // Walls along `points` (a line through them; `closed`: back to the first), each stretch from one
@@ -159,6 +176,8 @@ void add_openings(const world::BuildingSet& set, std::span<PiecePlace> storey, u
 
 // Which building set, role and variant (its number among the set's pieces of that role) a placed thing is,
 // and the cut after it (`by`, 1 1 1: none), read back from its kit; none for a thing not from a set.
+// The mesh tiles are made from for a set that has no tile of its own but may have them (a grey box).
+std::string made_tile_mesh(const RoofTile& tile);
 struct PlacedPiece {
     const world::BuildingSet* set = nullptr;
     world::BuildingRole role = world::BuildingRole::wall;
@@ -202,8 +221,11 @@ struct BuildingPlan {
     usize cut = 0;
     RoofKind roof = RoofKind::none; // what it got
     bool no_room_for_edges = false; // built without what runs along its roof: with it there were too many pieces
+    bool no_room_for_tiles = false; // or without its separate tiles
     bool no_stair_side = false;     // stairs with a landing left out: no floor beside any tile to step from
     std::string problem;
+    RoofFrame frame;     // where a gable or hip roof lies (none: !there())
+    usize roof_from = 0; // the first of its places that is the roof's
 };
 // A piece of the set's that runs along a roof's eaves (its trim, fascia or gutter), as its kit has it.
 struct RoofEdgePiece {
@@ -242,7 +264,8 @@ inline constexpr float k_default_roof_overhang = 0.4f; // metres past the walls 
 BuildingPlan plan_building(const world::BuildingSet& set, std::span<const DVec3> points, usize storeys, bool floors, RoofKind roof,
                            float pitch, usize most, double gable_height = 0.0, usize window_every = 0, bool door = false,
                            bool stairs = false, bool landings = false, double roof_thickness = 0.0,
-                           double overhang = 0.0, std::span<const RoofEdgePiece> edges = {}, std::span<const RoofEdgePiece> slopes = {});
+                           double overhang = 0.0, std::span<const RoofEdgePiece> edges = {}, std::span<const RoofEdgePiece> slopes = {},
+                           const RoofTile* tile = nullptr);
 // Whether the set's stairs are a grey box's two flights and a half landing in one module (made since
 // landings were; a set saved before has one straight flight): they come back to the side they left, so
 // `landings` stands every storey's alike instead of switching back.
@@ -261,10 +284,15 @@ DVec3 build_point(const DVec3& ground, double step, bool free, std::span<const D
 // build_building gives.
 struct PreparedBuilding {
     std::vector<world::Entity> pieces; // one for each place, in order
+    std::vector<PiecePlace> places;    // and where it was planned
+    RoofFrame frame;                   // its gable or hip roof
     std::vector<world::Kit> kits;      // made for them, to go into the scene with them
 };
 ai::CommandResult prepare_building(EditorState& state, const ai::Json& args,
                                    const std::function<void(const world::BuildingSet&, std::vector<PiecePlace>&)>& arrange, PreparedBuilding& out);
+// Only where such a building's gable or hip roof would lie (none: !there()), no file read.
+RoofFrame plan_roof_frame(const EditorState& state, const std::string& set, std::span<const DVec3> points, usize storeys, const std::string& roof, float pitch,
+                          double overhang);
 // The variant (its number among the set's pieces of `role`) a place numbered `key` gets with `seed`, by weight.
 usize seeded_variant(const world::BuildingSet& set, world::BuildingRole role, u64 key, u32 seed);
 

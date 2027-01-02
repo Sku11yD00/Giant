@@ -1829,6 +1829,9 @@ Json buildings_json(std::span<const Building> buildings) {
         if (b.look.floors != d.look.floors) one["floors"] = b.look.floors;
         if (b.look.door != d.look.door) one["door"] = b.look.door;
         if (b.look.stairs != d.look.stairs) one["stairs"] = b.look.stairs;
+        one["roof_tiles"] = b.look.roof_tiles; // (always: a scene of before there were any says nothing)
+        if (b.look.sag != d.look.sag) one["sag"] = b.look.sag;
+        if (!b.roof_shape.empty()) one["roof_shape"] = b.roof_shape;
         if (b.look.windows != d.look.windows) one["windows"] = b.look.windows;
         if (b.seed != 0) one["seed"] = b.seed;
         Json points = Json::array();
@@ -4447,6 +4450,22 @@ void read_buildings(Reader& root, std::vector<Building>& out, std::string& error
         r.boolean("floors", b.look.floors);
         r.boolean("door", b.look.door);
         r.boolean("stairs", b.look.stairs);
+        b.look.roof_tiles = false; // (a building of before there were any stays as it was built)
+        r.boolean("roof_tiles", b.look.roof_tiles);
+        r.number("sag", b.look.sag, 0, static_cast<double>(k_max_roof_sag));
+        if (const Json* shape = r.get("roof_shape", false); shape != nullptr && r.ok()) {
+            if (!shape->is_array() || shape->size() != k_roof_shape_points) {
+                r.fail("roof_shape", "must be " + std::to_string(k_roof_shape_points) + " heights");
+            } else {
+                for (const Json& h : *shape) {
+                    if (!h.is_number_integer() || h.get<i64>() < -k_most_roof_shape || h.get<i64>() > k_most_roof_shape) {
+                        r.fail("roof_shape", "must be whole millimetres from -10000 to 10000");
+                        break;
+                    }
+                    b.roof_shape.push_back(static_cast<i16>(h.get<i64>()));
+                }
+            }
+        }
         const auto whole = [&](const char* key, u32& value, i32 from, i32 to) {
             i32 v = static_cast<i32>(value);
             r.integer(key, v, from, to);

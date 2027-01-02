@@ -2161,7 +2161,28 @@ Recut recut_kits(MeshLibrary& meshes, std::vector<world::Kit>& kits,
         const auto cut = [&](const MeshLibrary::CutAsk& how) {
             std::optional<std::vector<world::KitPiece>> made = cut_kit_pieces(meshes, how, one ? std::optional(first) : std::nullopt, false, problems, why, cube);
             if (!made) return made;
+            // (Bent to its roof: each piece goes as far up as the whole does there.)
+            std::vector<DVec3> bent_by(made->size());
+            if (stretched && stretched->bend && !stretched->laid) {
+                const world::Transform& whole = kit.pieces.front().transform;
+                const Bend& bend = *stretched->bend;
+                const auto at_most = [](const Vec3& a, const Vec3& b) { return Vec3{std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)}; };
+                for (usize i = 0; i < made->size(); ++i) {
+                    const world::KitPiece& p = (*made)[i];
+                    if (p.whole || p.hull.empty()) continue;
+                    Vec3 lo = p.hull.front(), hi = lo;
+                    for (const Vec3& h : p.hull) {
+                        hi = at_most(hi, h);
+                        lo = at_most(lo * -1.0f, h * -1.0f) * -1.0f;
+                    }
+                    const Vec3 middle = Vec3{static_cast<float>(p.transform.position.x), static_cast<float>(p.transform.position.y), static_cast<float>(p.transform.position.z)} + (lo + hi) * 0.5f;
+                    const float up = bend_at(bend, {middle.x * stretched->by.x, middle.y * stretched->by.y, middle.z * stretched->by.z}) * 1e-5f;
+                    const Vec3 o = rotate(whole.rotation, Vec3{static_cast<float>(bend.way[0]) * up * whole.scale.x, static_cast<float>(bend.way[1]) * up * whole.scale.y, static_cast<float>(bend.way[2]) * up * whole.scale.z});
+                    bent_by[i] = {static_cast<double>(o.x), static_cast<double>(o.y), static_cast<double>(o.z)};
+                }
+            }
             place_cut_pieces(*made, fit);
+            for (usize i = 0; i < made->size(); ++i) (*made)[i].transform.position = (*made)[i].transform.position + bent_by[i];
             if (stretched && !made->empty() && made->front().whole) {
                 world::KitPiece& whole = made->front();
                 whole.mesh = kit.pieces.front().mesh;
@@ -4596,7 +4617,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (state.meshes != nullptr) {
                  for (const auto& m : state.meshes->meshes()) {
                      // (A choppable tree's own cut meshes are part of it: not listed.)
-                     if (m->path.find(MeshLibrary::k_chop_marker) == std::string::npos && m->path.find(MeshLibrary::k_cut_marker) == std::string::npos && m->path.find(MeshLibrary::k_stretch_marker) == std::string::npos && !m->path.starts_with(MeshLibrary::k_box_prefix) && !m->path.starts_with(MeshLibrary::k_wedge_prefix)) list.push_back(mesh_json(*m));
+                     if (m->path.find(MeshLibrary::k_chop_marker) == std::string::npos && m->path.find(MeshLibrary::k_cut_marker) == std::string::npos && m->path.find(MeshLibrary::k_stretch_marker) == std::string::npos && m->path.find(k_laid_marker) == std::string::npos && m->path.find(k_bend_marker) == std::string::npos && !m->path.starts_with(MeshLibrary::k_box_prefix) && !m->path.starts_with(MeshLibrary::k_wedge_prefix)) list.push_back(mesh_json(*m));
                  }
              }
              Json on_the_way = Json::array();

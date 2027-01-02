@@ -15,6 +15,7 @@
 // finishing runs build_walls or build_building (building_commands.h).
 #pragma once
 
+#include "../living_building.h"
 #include "../asset_index.h"
 #include "../editor_commands.h"
 #include "../nav_link_view.h"
@@ -87,6 +88,13 @@ private:
     // and the whole of it; true when it took the press. Its handles stand in for the picked piece's own.
     bool draw_living(bool in_view);
     bool living_double_click(const ImVec2& mouse);
+    // The brush on its roof (ui/roof_brush.cpp; EditorState::roof_brush). True: there is a roof to sculpt and a brush in hand;
+    // `b` picked, no drag going: where the pointer is on it is drawn, and a press begins (m_living_do).
+    bool roof_brush_ready(const world::Building& b);
+    void draw_roof_brush(const world::Building& b, bool in_view);
+    void begin_sculpt(const world::Building& b);
+    void sculpt(world::Building& next, double up); // the drag's shape now; `up`: how far a grabbed place is dragged
+    void draw_roof_net() const;
     enum class LivingKey : u8 { remove, copy, vary };
     bool living_do(LivingKey key); // false: no living building is picked as a whole
     // The grid round `centre` on the level of its height (show_grid), faded with distance.
@@ -202,7 +210,7 @@ private:
     double m_face_along_from = 0.0;
     float m_face_by = 0.0f;
     // A living building's drag: what of it, from what it was when the drag began.
-    enum class LivingDo : u8 { nothing, side, top, move };
+    enum class LivingDo : u8 { nothing, side, top, move, sculpt };
     LivingDo m_living_do = LivingDo::nothing;
     u64 m_living = 0; // the building, by id
     usize m_living_side = 0;
@@ -221,6 +229,15 @@ private:
     bool m_living_refused = false;
     u64 m_living_step = 0; // the undo step this drag made (0: none yet): each of its steps is made in place of the one before
     u64 m_living_before = 0; // the undo step before it
+    LivingRoof m_roof;            // the picked building's, for the brush
+    world::Building m_roof_of;    // as it was worked out for (nothing of its sculpting)
+    float m_roof_module[2] = {};
+    double m_roof_along = 0.0, m_roof_across = 0.0; // where the pointer is on it
+    bool m_roof_over = false;
+    f64 m_roof_dab = 0.0;         // when the next dab is due
+    RoofBrushSettings::Kind m_roof_kind = RoofBrushSettings::Kind::none; // the brush the stroke began with
+    DVec3 m_roof_grabbed{};       // the place it took hold of, as it was
+    std::optional<world::Building> m_living_asked; // the shape whose meshes are being made: it is shown before a newer one is asked for
     f64 m_living_again = 0.0; // when to ask again for one whose files are not read yet
     std::string m_living_note;  // why the last was refused, beside the pointer until the next press
     float m_living_ms = 0.0f;   // how long making it again took: a dear one is made when let go

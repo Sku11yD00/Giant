@@ -8,6 +8,7 @@ At 3840 x 2160 (or 1920 x 1080 with --small), with the commands the viewport's s
   2. drags: a side pushed out and in, storeys up and down and a move, one change a frame, each in place of the one
      before, the frames timed: in the street, and of a big block
   3. looks: another roof, all dressed as one, a wing pulled out, a copy with a seed of its own
+     tiled roofs: a ridge that hangs, corners raised with the brush, a stroke of it timed, one seen from near
   4. weather and dirt on them: rain, snow lying, left empty for years (then a storey added to one), night
   5. a blast at one while simulating, reshaped while broken, then put back
 It prints what each step returned and the frame times, and saves pictures as screenshots/building_<n>_<name>.png.
@@ -96,6 +97,23 @@ def main() -> int:
         run("undo", {})
         probe.look("living_wing", [-120.0, 12.0, -50.0], [-84.0, 3.0, -24.0])
 
+        # Roofs that hang and are sculpted: strokes as the viewport's brush makes them, each in place of the one before.
+        houses = {b["name"]: b for b in tool("get_buildings")["buildings"]}
+        for name, sag in (("house 3", 0.5), ("house 1", 0.4), ("house 4", 0.8)):
+            at = houses[name]["position"]
+            corner = [at[0], at[1] + 8.0, at[2]]
+            run("set_building", {"building": name, "sag": sag, "sculpt": [{"at": corner, "radius": 4.0, "by": 0.6}]})
+        at = houses["house 5"]["position"]
+        drag(probe, "a grab at a roof's corner", "house 5", [{"sculpt": [{"at": [at[0], at[1] + 8.0, at[2]], "radius": 4.0, "by": 0.05 * k}]} for k in range(1, 25)])
+        probe.look("living_sagging", *street)
+        at = houses["house 3"]["position"]
+        probe.look("living_sagging_near", [at[0] - 9.0, at[1] + 11.0, at[2] - 9.0], [at[0] + 5.0, at[1] + 7.0, at[2] + 5.0])
+        at = houses["house 1"]["position"]
+        probe.look("living_sculpted_hip", [at[0] - 7.0, at[1] + 14.0, at[2] - 9.0], [at[0] + 6.0, at[1] + 9.0, at[2] + 5.0])
+        probe.look("living_eaves_below", [at[0] - 4.0, at[1] + 1.7, at[2] - 6.0], [at[0] + 2.0, at[1] + 9.0, at[2] + 1.0])
+        kits = len(tool("list_kits").get("kits", []))
+        say(f"{kits} kits in the scene")
+
         # 4. Weather, dirt, night.
         run("set_weather", {"preset": "rain", "wetness": 1.0})
         probe.look("living_rain", *street)
@@ -115,8 +133,11 @@ def main() -> int:
         tool("set_camera", {"position": street[0], "look_at": street[1]})
         run("simulate", {"on": True})
         run("explode", {"position": [-58.0, 1.5, -24.0], "kilograms": 40.0})
+        at = houses["house 3"]["position"]
+        run("explode", {"position": [at[0] + 4.0, at[1] + 8.5, at[2] + 3.0], "kilograms": 3.0})
         editor.hover(20 if QUICK else 240)
         probe.look("living_blast", *street, frames=300)
+        probe.look("living_roof_struck", [at[0] - 9.0, at[1] + 11.0, at[2] - 9.0], [at[0] + 5.0, at[1] + 7.0, at[2] + 5.0], frames=300)
         after = run("simulate", {"on": True})
         if after is not None and after.get("broken_kits", 0) == 0:
             probe.bad("the blast broke nothing")
