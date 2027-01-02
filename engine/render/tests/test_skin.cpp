@@ -1853,3 +1853,153 @@ GIANT_TEST("skin: d3d12 what water touched is wet to its line, which goes with t
     GIANT_CHECK(at(1.3) < dry - 12 && at(1.8) < dry - 12);
     GIANT_CHECK(device->validation_errors() == 0);
 }
+
+GIANT_TEST("skin: d3d12 skin, cloth and hair that were wet go back to what they were once dry") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 64, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A sheet of cloth 1 m across and 2 m high, facing +Z, a corner each 10 cm.
+    geometry::SkinnedTriangleMesh sheet;
+    for (u32 y = 0; y <= 20; ++y) {
+        for (u32 x = 0; x <= 10; ++x) {
+            geometry::Vertex v;
+            v.position = {static_cast<float>(x) * 0.1f - 0.5f, static_cast<float>(y) * 0.1f, 0.0f};
+            v.normal = {0.0f, 0.0f, 1.0f};
+            v.uv = {static_cast<float>(x) * 0.1f, static_cast<float>(y) * 0.05f};
+            sheet.mesh.vertices.push_back(v);
+            geometry::SkinWeights w{};
+            w.weights[0] = 255;
+            sheet.weights.push_back(w);
+        }
+    }
+    for (u32 y = 0; y < 20; ++y) {
+        for (u32 x = 0; x < 10; ++x) {
+            const u32 i = y * 11 + x;
+            for (const u32 k : {i, i + 1, i + 11, i + 11, i + 1, i + 12}) sheet.mesh.indices.push_back(k);
+        }
+    }
+    const MeshId id = renderer->add_skinned_mesh(geometry::build_skinned_clusters(sheet), 1);
+    GIANT_CHECK(id != k_no_mesh);
+    GIANT_CHECK(renderer->set_pose(id, std::array<Mat4, 1>{Mat4{}}, geometry::Sphere{{0.0f, 1.0f, 0.0f}, 1.2f}));
+    std::vector<Instance> instances(1);
+    instances[0].mesh = id;
+    instances[0].position = DVec3{300.0, 0.0, 0.0};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame = measured_frame();
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.view.position = {300.0, 1.0, 2.4};
+    frame.view.vertical_fov_degrees = 50.0f;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.0f, 0.8f, 0.6f};
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    frame.instances = instances;
+    frame.materials = materials;
+    const std::vector<SkinLook> skins(1);
+    const std::vector<HairCardLook> hairs(1);
+    frame.skin_looks = skins;
+    frame.hair_card_looks = hairs;
+    frame.settings.subsurface_scattering = false;
+    frame.settings.skin_relief = false;
+    double clock = 0.0;
+    // The mean green of the sheet's middle: lit from above (how dark it is) and from behind the eye
+    // (the sun's highlight in it: how it shines).
+    struct Seen {
+        int aside = 0, shine = 0;
+    };
+    const auto look = [&](const char* what, const char* when) {
+        renderer->set_wet_clock(clock);
+        Seen seen;
+        for (const bool shine : {false, true}) {
+            frame.lighting.sun_direction = shine ? Vec3{0.0f, 0.0f, 1.0f} : Vec3{0.0f, 0.8f, 0.6f};
+            frame.lighting.sun_light = shine ? Vec3{1.5f, 1.5f, 1.5f} : Vec3{3.0f, 3.0f, 3.0f};
+            for (int i = 0; i < 4; ++i) {
+                rhi::CommandList* cmd = device->begin_frame(nullptr);
+                GIANT_CHECK(cmd != nullptr);
+                if (cmd == nullptr) return seen;
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+            device->wait_idle();
+            const std::vector<u8> image = device->read_texture(target);
+            GIANT_CHECK(image.size() >= k_w * k_h * 4);
+            if (image.size() < k_w * k_h * 4) return seen;
+            int sum = 0;
+            for (usize y = 28; y < 36; ++y) {
+                for (usize x = 28; x < 36; ++x) sum += image[(y * k_w + x) * 4 + 1];
+            }
+            (shine ? seen.shine : seen.aside) = sum / 64;
+        }
+        std::printf("    %s, %s: lit from above %d, highlight %d\n", what, when, seen.aside, seen.shine);
+        return seen;
+    };
+    const auto same = [](const Seen& a, const Seen& b) { return std::abs(a.aside - b.aside) <= 2 && std::abs(a.shine - b.shine) <= 2; };
+    Wetness wet;
+    wet.dry_seconds = 20.0f;
+    WaterOver water;
+    water.heights[0] = 2.5f; // (all of it)
+    for (const char* what : {"skin", "cloth", "hair"}) {
+        const bool skin = what[0] == 's', hair = what[0] == 'h';
+        materials[0].roughness = skin ? 0.5f : 0.9f;
+        materials[0].skin_look = skin ? 0u : k_no_skin_look;
+        materials[0].hair_card_look = hair ? 0u : k_no_hair_card_look;
+        renderer->forget_wetness(id);
+        GIANT_CHECK(renderer->set_wetness(id, wet));
+        const Seen dry = look(what, "dry");
+        GIANT_CHECK(dry.aside > 5 && dry.shine > 5);
+        // In it for eight seconds: it dries from when it left.
+        GIANT_CHECK(renderer->soak(id, water));
+        look(what, "in the water");
+        clock += 8.0;
+        GIANT_CHECK(renderer->soak(id, water));
+        const Seen soaked = look(what, "soaked");
+        if (skin) GIANT_CHECK(soaked.shine > dry.shine + 15);
+        else GIANT_CHECK(soaked.aside < dry.aside - 8);
+        clock += 12.0;
+        const Seen drying = look(what, "12 s on");
+        GIANT_CHECK(!same(drying, dry));
+        // Bare skin within 1.3 times the drying time, cloth and hair within four.
+        clock += 28.0;
+        const Seen later = look(what, "40 s on");
+        if (skin) GIANT_CHECK(same(later, dry));
+        clock += 39.0;
+        GIANT_CHECK(same(look(what, "79 s on"), dry));
+        GIANT_CHECK(renderer->soaked(id)); // (its marks are still there: it is the shading that dried)
+        clock += 21.0;
+        GIANT_CHECK(same(look(what, "100 s on"), dry));
+        // Rained on, then out of the rain.
+        wet.rain = 1.0f;
+        GIANT_CHECK(renderer->set_wetness(id, wet));
+        GIANT_CHECK(!same(look(what, "in the rain"), dry));
+        wet.rain_since = 79.0f;
+        GIANT_CHECK(renderer->set_wetness(id, wet));
+        GIANT_CHECK(same(look(what, "79 s after the rain"), dry));
+        wet.rain = wet.rain_since = 0.0f;
+    }
+    GIANT_CHECK(device->validation_errors() == 0);
+}

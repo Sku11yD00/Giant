@@ -129,6 +129,8 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
     register_sound_commands(registry, state);
     register_look_zone_commands(registry, state);
     register_building_commands(registry, state);
+    register_blockout_commands(registry, state);
+    register_model_commands(registry, state);
     register_weather_zone_commands(registry, state);
     add_character_cards(state);
     register_placed_commands(registry, state);
