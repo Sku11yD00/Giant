@@ -9,6 +9,7 @@ static const uint k_light_columns = 16;
 static const uint k_light_rows = 9;
 static const uint k_light_slices = 24;
 static const uint k_light_bytes = 112; // gpu::Light
+static const uint k_light_glow_at = 104; // gpu::Light::glow
 
 struct LocalLights {
     uint buffer;   // lights, clusters and entries (count 0: none)

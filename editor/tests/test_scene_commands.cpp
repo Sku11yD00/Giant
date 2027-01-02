@@ -111,6 +111,30 @@ GIANT_TEST("editor: undo and redo across a recorded scene swap still apply") {
     GIANT_CHECK(f.state.scene.find(id)->name == "b");
 }
 
+GIANT_TEST("editor: a glow's fields are set, read back and refused out of range") {
+    Fixture f;
+    const Json glow = {{"emissive", {4.0, 2.0, 1.0}}, {"glow_light", false}, {"glow_motion", "pulse"}, {"glow_dip", 0.5}, {"glow_speed", 2.0}, {"glow_at_night", true}};
+    const auto as_set = [&](const world::Material& m) {
+        return !m.glow_light && m.glow_motion == world::GlowMotion::pulse && m.glow_dip == 0.5f && m.glow_speed == 2.0f && m.glow_at_night;
+    };
+    const auto created = f.run("create_entity", glow);
+    GIANT_CHECK(created.ok);
+    const u64 id = created.value["id"].get<u64>();
+    GIANT_CHECK(as_set(f.state.scene.find(id)->material));
+    const Json back = f.run("get_entity", {{"id", id}}).value;
+    for (const auto& [key, value] : glow.items()) {
+        if (key != "emissive") GIANT_CHECK(back[key] == value);
+    }
+    for (const Json& bad : {Json{{"glow_motion", "wobble"}}, Json{{"glow_dip", 1.5}}, Json{{"glow_speed", 0.0}}, Json{{"glow_speed", 9.0}}, Json{{"glow_at_night", 1}}}) {
+        Json args = bad;
+        args["id"] = id;
+        GIANT_CHECK(!f.run("set_entity", args).ok);
+    }
+    GIANT_CHECK(as_set(f.state.scene.find(id)->material));
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"glow_motion", "steady"}}).ok);
+    GIANT_CHECK(f.state.scene.find(id)->material.glow_motion == world::GlowMotion::steady && f.state.scene.find(id)->material.glow_dip == 0.5f);
+}
+
 GIANT_TEST("editor: creating entities fails cleanly when every id is used") {
     Fixture f;
     f.state.scene.reserve_ids_below(world::k_max_entity_id); // one id left
@@ -267,6 +291,9 @@ GIANT_TEST("editor: render settings are view state") {
                                                    {"exposure_speed_down", 2},
                                                    {"bloom", false},
                                                    {"bloom_strength", 0.1},
+                                                   {"local_exposure", true},
+                                                   {"local_exposure_highlights", 0.5},
+                                                   {"local_exposure_shadows", 0.25},
                                                    {"grime", false},
                                                    {"tone_mapper", "agx"}});
     GIANT_CHECK(eye.ok && eye.value["tone_mapper"] == "agx" && eye.value["auto_exposure"] == false &&
@@ -274,7 +301,8 @@ GIANT_TEST("editor: render settings are view state") {
     const render::RenderSettings& rs = f.state.render_settings;
     GIANT_CHECK(!rs.auto_exposure && rs.exposure_compensation == 1.5f && rs.exposure_min == -4.0f &&
                 rs.exposure_max == 6.0f && rs.exposure_speed_up == 5.0f && rs.exposure_speed_down == 2.0f &&
-                !rs.bloom && std::abs(rs.bloom_strength - 0.1f) < 1e-6f && !rs.grime &&
+                !rs.bloom && std::abs(rs.bloom_strength - 0.1f) < 1e-6f && !rs.grime && rs.local_exposure &&
+                rs.local_exposure_highlights == 0.5f && rs.local_exposure_shadows == 0.25f &&
                 rs.tone_mapper == render::ToneMapper::agx);
     GIANT_CHECK(!f.run("set_render_settings", {{"tone_mapper", "hable"}}).ok);
     // Every built-in tone mapper by name, shown back by the same name.
@@ -335,6 +363,7 @@ GIANT_TEST("editor: render settings are view state") {
     GIANT_CHECK(!f.run("set_render_settings", {{"hdr_paper_white_nits", 50}}).ok);
     GIANT_CHECK(f.run("set_render_settings", {{"hdr_output", true}, {"hdr_paper_white_nits", 200}, {"hdr_peak_nits", 0}}).ok);
     GIANT_CHECK(!f.run("set_render_settings", {{"bloom_strength", 2}}).ok);
+    GIANT_CHECK(!f.run("set_render_settings", {{"local_exposure_highlights", 1.5}}).ok);
     GIANT_CHECK(shown.value["night_vision"] == 1.0 && rs.night_vision == 1.0f);
     GIANT_CHECK(f.run("set_render_settings", {{"night_vision", 0.25}}).ok && rs.night_vision == 0.25f);
     GIANT_CHECK(!f.run("set_render_settings", {{"night_vision", 1.5}}).ok && rs.night_vision == 0.25f);

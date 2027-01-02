@@ -218,7 +218,7 @@ std::vector<double> costs(const RenderSettings& s) {
             s.planar_reflection_distance, s.planar_water_distance, s.planar_water_foliage,
             s.far_field_distance,     s.wind_shadow_pages_per_frame, s.planar_water, s.skin_relief,
             s.multisampling, s.glossy_reflections, s.glass_reflections, s.glass_back_walls, s.screen_space_reflections, s.smooth_reflections, s.gi_smooth_cones,
-            s.contact_shadows, s.shadow_softness);
+            s.contact_shadows, s.shadow_softness, s.near_light);
 }
 // Where more is cheaper (bigger error allowed, smaller shadow tiles sooner).
 std::vector<double> cheaper_when_more(const RenderSettings& s) { return numbers(s.lod_error_pixels, s.local_shadow_small_texels, s.shadow_edge_pixels); }
@@ -229,7 +229,8 @@ std::vector<double> look(const RenderSettings& s) {
             s.tone_saturation, s.tone_toe, s.grade_temperature, s.vignette, s.film_grain, s.night_vision, s.supersampling,
             static_cast<u32>(s.tone_mapper), s.multisampling_samples, s.shadows, s.gi, s.clouds, s.antialiasing,
             s.air_dust, s.aerial_distance, s.grow_pixels, s.air_light_distance, s.ambient_occlusion_radius, s.reflections,
-            s.planar_reflections, s.half_size_bounce, s.air_light, s.bloom, s.local_shadows, s.foliage, s.contact_shadow_length, s.ambient_occlusion, s.subsurface_scattering);
+            s.planar_reflections, s.half_size_bounce, s.air_light, s.bloom, s.local_shadows, s.foliage, s.contact_shadow_length, s.ambient_occlusion, s.subsurface_scattering,
+            s.near_light_strength, s.local_exposure, s.local_exposure_highlights, s.local_exposure_shadows);
 }
 
 } // namespace

@@ -23,6 +23,9 @@ inline constexpr u32 k_max_decal_entries = 1u << 21; // (tile, decal) pairs
 // gpu::Decal::shape: the shape in its low 8 bits, this bit for a press (Decal::press: its depth,
 // the high 16 bits, in millimetres; else a hole's, in centimetres).
 inline constexpr u32 k_decal_press_bit = 1u << 8;
+inline constexpr u32 k_decal_patch_bit = 1u << 9; // (a wet decal's: Decal::patch)
+inline constexpr u32 k_decal_foot_bit = 1u << 10; // (a patch's: Decal::foot), the next bit too for a left one
+inline constexpr u32 k_decal_left_bit = 1u << 11;
 
 struct DecalBins {
     std::vector<gpu::Decal> decals; // those in view, in frame order

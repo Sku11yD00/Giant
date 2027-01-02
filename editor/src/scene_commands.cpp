@@ -2,11 +2,13 @@
 // the AI (over MCP) build and light a scene. Every scene change is undoable;
 // the camera is view state and is not.
 #include "building_commands.h"
+#include "living_building.h"
 #include "editor_commands.h"
 #include "grime_card.h"
 #include "material_maps.h"
 #include "mesh_keeper.h"
 #include "mesh_library.h"
+#include "model_mesh.h"
 #include "scatter_by_kind.h"
 #include "texture_library.h"
 #include "physics_state.h"
@@ -146,6 +148,11 @@ Json part_look_json(const world::Material& m) {
               {"emissive", vec3_json(m.emissive)},
               {"two_sided", m.two_sided},
               {"casts_shadow", m.casts_shadow},
+              {"glow_light", m.glow_light},
+              {"glow_motion", world::to_string(m.glow_motion)},
+              {"glow_dip", m.glow_dip},
+              {"glow_speed", m.glow_speed},
+              {"glow_at_night", m.glow_at_night},
               {"translucency", m.translucency},
               {"glass", m.glass},
               {"refraction", m.refraction},
@@ -177,6 +184,11 @@ Json entity_json(const Entity& e) {
             {"flutter", e.material.flutter},
             {"two_sided", e.material.two_sided},
             {"casts_shadow", e.material.casts_shadow},
+            {"glow_light", e.material.glow_light},
+            {"glow_motion", world::to_string(e.material.glow_motion)},
+            {"glow_dip", e.material.glow_dip},
+            {"glow_speed", e.material.glow_speed},
+            {"glow_at_night", e.material.glow_at_night},
             {"translucency", e.material.translucency},
             {"glass", e.material.glass},
             {"refraction", e.material.refraction},
@@ -690,7 +702,7 @@ Json entity_properties_listed() {
             {"effect", {{"type", "string"},
                         {"maxLength", world::k_max_effect_name_bytes},
                         {"description", "The effect, by name: the scene's (create_effect), else a built-in one "
-                                        "(smoke, fire, sparks, dust_kick, spray, surf_spray, mist, splash, embers, debris_chips, splinters, leaves, rain_splash, grit)."}}},
+                                        "(smoke, fire, sparks, dust_kick, spray, bubbles, drips, surf_spray, mist, splash, splash_crown, splash_drops, embers, debris_chips, splinters, leaves, rain_splash, grit)."}}},
             {"rate", number(0, world::k_max_effect_rate_scale,
                             "Times its emitters' rates (2: twice the smoke). Default 1.")}}},
           {"description", "An effect it runs where it stands while on (chimney smoke, a torch's fire, mist at a "
@@ -734,6 +746,16 @@ Json entity_properties_listed() {
         {"casts_shadow", {{"type", "boolean"},
                           {"description", "In the sun's and lamps' shadows. Default true; false for what should "
                                           "shade nothing (eyelashes over the eye)."}}},
+        {"glow_light", {{"type", "boolean"},
+                        {"description", "What it gives off (emissive) lights what is round it, as bounce light (with global "
+                                        "illumination). Default true; false: it glows itself alone. One with a lamp in it "
+                                        "(set_entity's light) leaves that to the lamp."}}},
+        {"glow_motion", {{"enum", {"steady", "flicker", "pulse", "blink"}},
+                         {"description", "How its glow changes by itself: steady (default), flicker (a failing tube, embers; each "
+                                         "thing its own way), pulse (a slow breath, 2 s) or blink (on and off, 1 s)."}}},
+        {"glow_dip", number(0, 1, "How far down that takes its glow: 1 out (default), 0.3 a slight waver.")},
+        {"glow_speed", number(world::k_least_glow_speed, world::k_most_glow_speed, "How fast (default 1).")},
+        {"glow_at_night", {{"type", "boolean"}, {"description", "Glows only once it is dark, as lamps lit at night do (signs, windows). Default false."}}},
         {"translucency", number(0, 1, "How much sun shines through it to the side away from the sun, tinted by its "
                                       "colour (leaves 0.3 to 0.6). Default 0.")},
         {"glass", {{"type", "boolean"},
@@ -771,6 +793,13 @@ Json entity_properties_listed() {
               {"emissive", triple(0, 1000, "Linear RGB light it gives off.")},
               {"two_sided", {{"type", "boolean"}, {"description", "Drawn from both sides (hair cards, lashes)."}}},
               {"casts_shadow", {{"type", "boolean"}, {"description", "In the sun's and lamps' shadows (false: eyelashes, as imported)."}}},
+              {"glow_light", {{"type", "boolean"}, {"description", "What it gives off lights what is round it (default true)."}}},
+              {"glow_motion", {{"enum", {"steady", "flicker", "pulse", "blink"}},
+                               {"description", "How its glow changes by itself: steady (default), flicker (a failing tube, embers; each "
+                                               "thing its own way), pulse (a slow breath, 2 s) or blink (on and off, 1 s)."}}},
+              {"glow_dip", number(0, 1, "How far down that takes its glow: 1 out (default), 0.3 a slight waver.")},
+              {"glow_speed", number(world::k_least_glow_speed, world::k_most_glow_speed, "How fast (default 1).")},
+              {"glow_at_night", {{"type", "boolean"}, {"description", "Glows only once it is dark, as lamps lit at night do (signs, windows). Default false."}}},
               {"translucency", number(0, 1, "How much sun shines through it.")},
               {"glass", {{"type", "boolean"}, {"description", "Glass: seen through (as the entity's)."}}},
               {"refraction", number(0, 1, "Glass: how far it bends what is behind it.")},
@@ -914,6 +943,11 @@ std::string apply_parts(const Json& parts, Entity& e, EditorState& state) {
         if (given.contains("metallic")) look.metallic = given["metallic"].get<float>();
         if (given.contains("emissive")) look.emissive = vec3_from(given["emissive"]);
         if (given.contains("two_sided")) look.two_sided = given["two_sided"].get<bool>();
+        if (given.contains("glow_light")) look.glow_light = given["glow_light"].get<bool>();
+        if (given.contains("glow_motion")) look.glow_motion = world::glow_motion_from_string(given["glow_motion"].get<std::string>()).value_or(look.glow_motion);
+        look.glow_dip = given.value("glow_dip", look.glow_dip);
+        look.glow_speed = given.value("glow_speed", look.glow_speed);
+        look.glow_at_night = given.value("glow_at_night", look.glow_at_night);
         if (given.contains("casts_shadow")) look.casts_shadow = given["casts_shadow"].get<bool>();
         if (given.contains("translucency")) look.translucency = given["translucency"].get<float>();
         if (given.contains("through_color")) look.through_color = through_color_from(given["through_color"]);
@@ -1178,6 +1212,11 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
     if (args.contains("sway")) e.material.sway = args["sway"].get<float>();
     if (args.contains("flutter")) e.material.flutter = args["flutter"].get<float>();
     if (args.contains("two_sided")) e.material.two_sided = args["two_sided"].get<bool>();
+    if (args.contains("glow_light")) e.material.glow_light = args["glow_light"].get<bool>();
+    if (args.contains("glow_motion")) e.material.glow_motion = world::glow_motion_from_string(args["glow_motion"].get<std::string>()).value_or(e.material.glow_motion);
+    e.material.glow_dip = args.value("glow_dip", e.material.glow_dip);
+    e.material.glow_speed = args.value("glow_speed", e.material.glow_speed);
+    e.material.glow_at_night = args.value("glow_at_night", e.material.glow_at_night);
     if (args.contains("casts_shadow")) e.material.casts_shadow = args["casts_shadow"].get<bool>();
     if (args.contains("translucency")) e.material.translucency = args["translucency"].get<float>();
     if (args.contains("through_color")) e.material.through_color = through_color_from(args["through_color"]);
@@ -1435,6 +1474,8 @@ Json render_settings_json(const EditorState& state) {
             {"glass_back_walls", state.render_settings.glass_back_walls},
             {"ambient_occlusion", state.render_settings.ambient_occlusion},
             {"ambient_occlusion_radius", state.render_settings.ambient_occlusion_radius},
+            {"near_light", state.render_settings.near_light},
+            {"near_light_strength", state.render_settings.near_light_strength},
             {"half_size_bounce", state.render_settings.half_size_bounce},
             {"contact_shadows", state.render_settings.contact_shadows},
             {"contact_shadow_length", state.render_settings.contact_shadow_length},
@@ -1448,6 +1489,7 @@ Json render_settings_json(const EditorState& state) {
             {"far_grass", state.render_settings.far_grass},
             {"character_occlusion", state.render_settings.character_occlusion},
             {"gi_characters", state.render_settings.gi_characters},
+            {"glow_light", state.render_settings.glow_light},
             {"subsurface_scattering", state.render_settings.subsurface_scattering},
             {"skin_relief", state.render_settings.skin_relief},
             {"local_lights", state.render_settings.local_lights},
@@ -1473,6 +1515,9 @@ Json render_settings_json(const EditorState& state) {
             {"exposure_speed_down", state.render_settings.exposure_speed_down},
             {"bloom", state.render_settings.bloom},
             {"bloom_strength", state.render_settings.bloom_strength},
+            {"local_exposure", state.render_settings.local_exposure},
+            {"local_exposure_highlights", state.render_settings.local_exposure_highlights},
+            {"local_exposure_shadows", state.render_settings.local_exposure_shadows},
             {"grime", state.render_settings.grime},
             {"night_vision", state.render_settings.night_vision},
             {"tone_mapper", render::k_tone_mapper_names[static_cast<u32>(state.render_settings.tone_mapper) % render::k_tone_mapper_count]},
@@ -1520,6 +1565,9 @@ Json render_settings_json(const EditorState& state) {
             {"water_chop", state.render_settings.water_chop},
             {"water_ripples", state.render_settings.water_ripples},
             {"water_wakes", state.render_settings.water_wakes},
+            {"water_shafts", state.render_settings.water_shafts},
+            {"water_specks", state.render_settings.water_specks},
+            {"water_line", state.render_settings.water_line},
             {"water_foam_pictures", state.render_settings.water_foam_pictures},
             {"water_parts_off", state.render_settings.water_parts_off},
             {"last_frame",
@@ -1582,11 +1630,15 @@ Json render_settings_json(const EditorState& state) {
               {"gi",
                {{"on", s.gi}, {"lit", s.gi_lit}, {"cleared", s.gi_cleared}, {"waiting", s.gi_waiting},
                 {"allowed", s.gi_allowed}, {"ms_per_brick", s.gi_ms_per_brick}, {"fixed_ms", s.gi_fixed_ms}, {"lamps", s.gi_lamps},
+                {"glowing", s.glowing}, {"glow_lights", s.glow_lights},
                 {"bodies", s.gi_bodies}}},
               {"reflections", {{"voxel", s.reflections}, {"screen", s.screen_reflections}, {"glossy", s.glossy_reflections}, {"glass_back_walls", s.glass_back_walls}}},
               {"ambient_occlusion", s.ambient_occlusion},
+              {"near_light", s.near_light},
               {"half_size_bounce", s.half_size_bounce},
               {"sun_pass", s.sun_pass},
+              {"people_pass", s.people_pass},
+              {"people_pixels", s.people_pixels},
               {"open_pass", s.open_pass},
               {"edge_pass", s.edge_pass},
               {"edge_room", s.edge_room},
@@ -1611,7 +1663,8 @@ Json render_settings_json(const EditorState& state) {
                 {"bright_stops", std::isfinite(s.bright_stops) ? Json(s.bright_stops) : Json(nullptr)},
                 {"outside_stops", std::isfinite(s.outside_stops) ? Json(s.outside_stops) : Json(nullptr)},
                 {"bins", s.exposure_bins},
-                {"bloom", s.bloom}}},
+                {"bloom", s.bloom},
+                {"local", s.local_exposure}}},
               {"hdr",
                {{"on", s.hdr},
                 {"peak_nits", s.hdr_peak_nits},
@@ -1627,7 +1680,7 @@ Json render_settings_json(const EditorState& state) {
                 {"lightning", s.lightning},
                 {"falling", s.falling},
                 {"wet_surfaces", s.wet_surfaces},
-                {"weather_cover", s.weather_cover}, {"air_shelter", s.air_shelter}, {"wet_shores", s.water_shore}, {"water_bed", s.water_bed}, {"water_lips", s.water_lips}, {"water_chop", s.water_chop}, {"water_ripples", s.water_ripples}, {"water_wakes", s.water_wakes}, {"water_sea_ice", s.water_sea_ice},
+                {"weather_cover", s.weather_cover}, {"air_shelter", s.air_shelter}, {"wet_shores", s.water_shore}, {"water_bed", s.water_bed}, {"water_lips", s.water_lips}, {"water_line", s.water_line}, {"water_chop", s.water_chop}, {"water_ripples", s.water_ripples}, {"water_wakes", s.water_wakes}, {"water_sea_ice", s.water_sea_ice},
                  {"cover_bodies", s.weather_cover_bodies}}}}}};
 }
 
@@ -3163,6 +3216,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                      return CommandResult::failure(k_ids_exhausted);
                  }
                  *placed = *state.scene.find(id);
+                 forget_building_pieces(state, context, std::vector<EntityId>(sources.begin(), sources.end()));
                  *removed = state.scene.remove_many(sources);
                  if (state.scene.find(state.selected) == nullptr) state.selected = 0;
              }
@@ -3703,15 +3757,21 @@ void place_loaded(ai::CommandRegistry& registry, EditorState& state) {
     std::unordered_map<std::string, MeshLibrary::Loading> answers; // (many of one file: asked once)
     u32 landed = 0;
     std::vector<std::shared_ptr<Placing>> waiting;
+    std::unordered_set<std::string> awaited; // files one asked for earlier still waits for: theirs land in the order asked
     for (const std::shared_ptr<Placing>& placing : state.placing) {
         Placing& p = *placing;
         if (p.scene != state.scene_generation) {
             log_info("editor", "not placed: " + p.file + " (another scene was opened while it was read)");
             continue;
         }
+        if (awaited.contains(p.file)) {
+            waiting.push_back(placing);
+            continue;
+        }
         if (p.reading.valid()) {
             if (p.reading.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
                 waiting.push_back(placing);
+                awaited.insert(p.file);
                 continue;
             }
             std::tie(p.paths, p.failed) = p.reading.get();
@@ -3982,6 +4042,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  }
                  ids->push_back(id);
              }
+             // (A living building remembers the places left empty.)
+             forget_building_pieces(state, context, *ids);
              auto removed = std::make_shared<std::vector<world::Scene::Removed>>(
                  state.scene.remove_many(*ids)); // one pass, even for a whole forest
              if (state.scene.find(state.selected) == nullptr) {
@@ -4169,9 +4231,16 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (state.meshes != nullptr) state.meshes->follow_animations(loaded);
              const ForgetCuts forget;
              const Recut recut = state.meshes != nullptr ? recut_kits(*state.meshes, loaded.kits) : Recut{};
-             Json mesh_errors = import_meshes(state, meshes_used(loaded));
+             // (Models are made from the scene that has them: once it is there.)
+             models_as_now(loaded);
+             std::vector<std::string> files = meshes_used(loaded);
+             const auto made = std::stable_partition(files.begin(), files.end(), [](const std::string& m) { return !is_model_path(m); });
+             const std::vector<std::string> models(made, files.end());
+             files.erase(made, files.end());
+             Json mesh_errors = import_meshes(state, files);
              const usize count = loaded.size();
              swap_scene(state, std::move(loaded), context);
+             for (Json& e : import_meshes(state, models)) mesh_errors.push_back(std::move(e));
              Json result = {{"entities", count}};
              recut.add_to(result);
              if (!mesh_errors.empty()) result["mesh_errors"] = std::move(mesh_errors);
@@ -4232,6 +4301,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                                      ? recut_kits(*state.meshes, next.kits, [&w](const world::Kit& was, const world::Kit& now) { w.mods_kit_cut_again(was, now); })
                                      : Recut{};
              // swap_scene takes the next generation: the one open() was given.
+             models_as_now(next);
              auto memo = w.memo(next);
              swap_scene(state, std::move(next), context, std::move(memo));
              // The world's meshes, and those of the looks and kits its mods brought (not in its list: they are not its own).
@@ -4260,6 +4330,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  std::erase_if(meshes, [&](const std::string& path) { return recut.gone.contains(path); });
                  for (const std::string& path : meshes_used(state.scene))
                      if (MeshLibrary::cut_ask(path)) meshes.push_back(path);
+             }
+             // (Models of its unloaded parts are made as those come: follow_made_meshes.)
+             std::erase_if(meshes, [](const std::string& path) { return is_model_path(path); });
+             for (const std::string& path : meshes_used(state.scene)) {
+                 if (is_model_path(path)) meshes.push_back(path);
              }
              Json mesh_errors = import_meshes(state, meshes);
              // The mods' scripts that run with this opening (the main loop loads them after this frame).
@@ -4488,8 +4563,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "sides, under any given with it, and the solid parts keep the file's sides; a map with nothing under the cutoff costs nothing, it draws as a solid. A clear shell (blended, its "
          "base colour's alpha under 0.4: a cornea over an eye, a window pane) is not drawn on entities (hidden "
          "true) unless the entity gives the part a look, which draws it solid; scatter items and kit pieces cannot. "
-         "A glow only an emissive map places is no glow (emissive "
-         "maps are not drawn): give emissive on the entity or part. Cut-out materials with no map, a character's first part, and hair alone in its file "
+         "A glow map (emissive) that cannot be read leaves the "
+         "part without its glow, warned of: give maps.emissive or emissive on the entity or part. Cut-out materials with no map, a character's first part, and hair alone in its file "
          "draw solid and are warned of. (More than 32, or more than 8 scattered: drawn whole with "
          "the busiest material, its maps only if it covers three quarters of the triangles.) `reload` of a character "
          "reads its animation files (add_animations) again too, and `reload` of an animation file alone reads it again "
@@ -4734,6 +4809,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "ambient_occlusion: creases, corners and contact darken the ambient light and reflections, found "
          "in this frame's depth out to ambient_occlusion_radius metres (default 1), and the ambient light "
          "comes from the open direction there (default on; lit views; last_frame.ambient_occlusion). "
+         "near_light: light bounced between things nearer than ambient_occlusion_radius, too close for the "
+         "voxel bounce light (a red rug tints a wall's foot), from this frame's lit picture, times "
+         "near_light_strength (0 to 4, default 1); needs ambient_occlusion (default on; the lit view; "
+         "last_frame.near_light). "
          "half_size_bounce: the bounce light (gi) worked out in a pass of its own, once for each 2 x 2 pixels, and "
          "taken up by the pixels round it that show the same surface; any other works its own out (default on; "
          "lit views with gi; last_frame.half_size_bounce). "
@@ -4762,6 +4841,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "every edge is cut coarser alike; last_frame.skin_relief: refined triangles, clusters drawn as "
          "relief, clusters left plain for want of room, and the budget step used, each 2^(1/2) coarser, "
          "8: none). "
+         "glow_light: what glows (a material's emissive) lights what is round it, as bounce light (default on; with "
+         "gi): screens, signs, lava, tubes, by their size, colour and brightness, with no lamps to place; set_entity's "
+         "glow_light false leaves one out, as does a lamp in it (last_frame.gi.glowing: things that glow, glow_lights: "
+         "the lights made of them). "
          "gi_characters: characters in the bounce light (default on; with gi): their bodies (the same capsules) "
          "shade the voxel world's light from the sun, so the ground in a character's shadow bounces none, hide "
          "their share of its sky, and send on the sunlight that falls on them in their colour, so a sunlit "
@@ -4862,6 +4945,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "last_frame.sky.water_ripples says whether water was drawn with them). "
          "water_wakes: rings round what falls or bobs in the water and wakes behind who wades or swims and what "
          "floats by, with foam behind what is fast (default on; last_frame.sky.water_wakes says whether any were drawn). "
+         "water_shafts, water_specks: under water, how strong the shafts of sunlight are (0: none, 1: as real, default, to 3) and "
+         "how many specks drift in it (0: none, 1: by its turbidity, default, to 3). "
+         "water_line: with the view half under, how broad the band of water clinging to the lens is (0: a hard edge, 1: as real, "
+         "default, to 3; last_frame.sky.water_line says whether it was drawn). "
          "water_foam_pictures: foam is drawn through built-in pictures of real foam, a sea's lace and a river's white "
          "water (default on; off: through a pattern of cells worked out, which read as a honeycomb where foam lay thin). "
          "water_parts_off: for measuring what the water's shading costs, the parts of it left out, bits added: 1 what "
@@ -4915,6 +5002,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"glass_back_walls", {{"type", "boolean"}}},
                 {"ambient_occlusion", {{"type", "boolean"}}},
                 {"ambient_occlusion_radius", number(0.1, 4, "Metres creases and contact are looked for out to. Default 1.")},
+                {"near_light", {{"type", "boolean"}}},
+                {"near_light_strength", number(0, 4, "How much of the near bounce light is added. Default 1.")},
                 {"half_size_bounce", {{"type", "boolean"}}},
                 {"contact_shadows", {{"type", "boolean"}}},
                 {"contact_shadow_length", number(0.05, 2, "Metres contact shadows are looked for towards the sun. Default 0.3.")},
@@ -4928,6 +5017,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"grass_shade", number(0, 4, "How dark dense grass makes the ground and its own lower blades (the sun and sky through its leaf). Default 1; 0: none.")},
                 {"character_occlusion", {{"type", "boolean"}}},
                 {"gi_characters", {{"type", "boolean"}}},
+                {"glow_light", {{"type", "boolean"}}},
                 {"subsurface_scattering", {{"type", "boolean"}}},
                 {"skin_relief", {{"type", "boolean"}}},
                 {"local_lights", {{"type", "boolean"}}},
@@ -4952,6 +5042,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"exposure_bright", {{"type", "boolean"}, {"description", "By day the view's bright part, where it is daylight (about as bright as open ground), is kept from burning though most of the view is shade: sunlit ground under a wood's crowns stays ground coloured. A room's walls by a window and a lamp's light, far under the open, change nothing. Default on."}}},
                 {"exposure_speed_up", number(0, 100, "Stops a second brightening. Default 3.")},
                 {"exposure_speed_down", number(0, 100, "Stops a second darkening. Default 1.5.")},
+                {"local_exposure", {{"type", "boolean"}, {"description", "Bright places in the view (a window or door seen from inside) brought down and dark ones up, each by its own mean brightness, the detail inside each kept; made each frame, no history. Default off."}}},
+                {"local_exposure_highlights", number(0, 1, "Of each stop a place is over middle grey, how much local exposure takes back. Default 0.25.")},
+                {"local_exposure_shadows", number(0, 1, "Of each stop a place is under middle grey, how much local exposure gives. Default 0.1.")},
                 {"bloom", {{"type", "boolean"}}},
                 {"bloom_strength", number(0, 1, "Share of each pixel's light spread round. Default 0.04.")},
                 {"grime", {{"type", "boolean"}, {"description", "Materials' grime (copies' brightness, blotches, dirt from the ground, the ground's creep, rain streaks, algae) as each asks. Default true; false to compare or measure."}}},
@@ -4996,6 +5089,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"water_chop", {{"type", "boolean"}}},
                 {"water_ripples", {{"type", "boolean"}}},
                 {"water_wakes", {{"type", "boolean"}}},
+                {"water_shafts", {{"type", "number"}, {"minimum", 0}, {"maximum", 3}}},
+                {"water_specks", {{"type", "number"}, {"minimum", 0}, {"maximum", 3}}},
+                {"water_line", {{"type", "number"}, {"minimum", 0}, {"maximum", 3}}},
                 {"water_foam_pictures", {{"type", "boolean"}}},
                 {"water_parts_off", number(0, render::k_water_parts, "Bits. Default 0.")},
                 {"wind_distance", number(0, 100000, "Metres from the camera that swaying materials move in the "
@@ -5101,6 +5197,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.glass_back_walls = args.value("glass_back_walls", r.glass_back_walls);
              r.ambient_occlusion = args.value("ambient_occlusion", r.ambient_occlusion);
              r.ambient_occlusion_radius = args.value("ambient_occlusion_radius", r.ambient_occlusion_radius);
+             r.near_light = args.value("near_light", r.near_light);
+             r.near_light_strength = args.value("near_light_strength", r.near_light_strength);
              r.half_size_bounce = args.value("half_size_bounce", r.half_size_bounce);
              r.contact_shadows = args.value("contact_shadows", r.contact_shadows);
              r.contact_shadow_length = args.value("contact_shadow_length", r.contact_shadow_length);
@@ -5113,6 +5211,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.grass_shade = args.value("grass_shade", r.grass_shade);
              r.far_grass = args.value("far_grass", r.far_grass);
              r.character_occlusion = args.value("character_occlusion", r.character_occlusion);
+             r.glow_light = args.value("glow_light", r.glow_light);
              r.gi_characters = args.value("gi_characters", r.gi_characters);
              r.subsurface_scattering = args.value("subsurface_scattering", r.subsurface_scattering);
              r.skin_relief = args.value("skin_relief", r.skin_relief);
@@ -5137,6 +5236,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.exposure_bright = args.value("exposure_bright", r.exposure_bright);
              r.exposure_speed_up = args.value("exposure_speed_up", r.exposure_speed_up);
              r.exposure_speed_down = args.value("exposure_speed_down", r.exposure_speed_down);
+             r.local_exposure = args.value("local_exposure", r.local_exposure);
+             r.local_exposure_highlights = args.value("local_exposure_highlights", r.local_exposure_highlights);
+             r.local_exposure_shadows = args.value("local_exposure_shadows", r.local_exposure_shadows);
              r.bloom = args.value("bloom", r.bloom);
              r.bloom_strength = args.value("bloom_strength", r.bloom_strength);
              r.grime = args.value("grime", r.grime);
@@ -5185,6 +5287,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.water_chop = args.value("water_chop", r.water_chop);
              r.water_ripples = args.value("water_ripples", r.water_ripples);
              r.water_wakes = args.value("water_wakes", r.water_wakes);
+             r.water_shafts = std::clamp(args.value("water_shafts", r.water_shafts), 0.0f, 3.0f);
+             r.water_specks = std::clamp(args.value("water_specks", r.water_specks), 0.0f, 3.0f);
+             r.water_line = std::clamp(args.value("water_line", r.water_line), 0.0f, 3.0f);
              r.water_foam_pictures = args.value("water_foam_pictures", r.water_foam_pictures);
              r.water_parts_off = static_cast<u32>(std::clamp(args.value("water_parts_off", static_cast<double>(r.water_parts_off)), 0.0, static_cast<double>(render::k_water_parts)));
              r.wind_distance = args.value("wind_distance", r.wind_distance);

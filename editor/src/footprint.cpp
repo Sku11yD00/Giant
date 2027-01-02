@@ -84,6 +84,22 @@ std::optional<PosedSole> pose_sole(const anim::FootSole& sole, std::span<const M
     return out;
 }
 
+double sole_length(const PosedSole& sole) {
+    double fx = 1.0, fz = 0.0;
+    if (sole.points.empty()) return 0.0;
+    if (!level_frame(sole.forward, fx, fz)) {
+        fx = 1.0;
+        fz = 0.0;
+    }
+    double lo = std::numeric_limits<double>::max(), hi = -lo;
+    for (const Vec3& p : sole.points) {
+        const double u = p.x * fx + p.z * fz;
+        lo = std::min(lo, u);
+        hi = std::max(hi, u);
+    }
+    return hi - lo;
+}
+
 DVec3 sole_middle(const PosedSole& sole) {
     if (sole.points.empty()) return sole.origin;
     // The middle of its outline in its own frame (along and across the way its toes point), as the

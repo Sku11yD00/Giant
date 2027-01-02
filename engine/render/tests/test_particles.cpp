@@ -361,6 +361,22 @@ GIANT_TEST("particles: stick rests where it hits, die is gone there, none goes t
     ring.update({&b, 1}, styles, 0.0, {0.0, 101.0, 5.0}, {}, &room);
     GIANT_CHECK(ring.born_records().size() == 10 && ring.frame().hits == 10);
     for (const gpu::Particle& p : ring.born_records()) GIANT_CHECK(p.stop < 0.0f && -p.stop < 1.0f);
+    // On its burst's flat ground too (water has no surface to cast against), born under it at once.
+    for (const double y : {101.0, 99.0}) {
+        b.ground = 100.5;
+        b.position.y = y;
+        ring.update({&b, 1}, styles, 0.0, {0.0, 101.0, 5.0}, {}, nullptr);
+        for (const gpu::Particle& p : ring.born_records()) GIANT_CHECK(p.stop < 0.0f && -p.stop < (y < 100.0 ? 1e-5f : 1.0f));
+    }
+    // And before the floor under it, at 100, which without that ground it falls to: gone at the water, not on the bed.
+    b.position.y = 101.0;
+    ring.update({&b, 1}, styles, 0.0, {0.0, 101.0, 5.0}, {}, nullptr);
+    std::vector<float> gone;
+    for (const gpu::Particle& p : ring.born_records()) gone.push_back(p.stop);
+    ring.update({&b, 1}, styles, 0.0, {0.0, 101.0, 5.0}, {}, &room);
+    GIANT_CHECK(ring.born_records().size() == gone.size() && ring.frame().traced == 10 && ring.frame().hits == 0);
+    for (usize i = 0; i < std::min(gone.size(), ring.born_records().size()); ++i) GIANT_CHECK(ring.born_records()[i].stop == gone[i]);
+    b.ground = -1.0e30;
     b.style = 2;
     ring.update({&b, 1}, styles, 0.0, {0.0, 101.0, 5.0}, {}, &room);
     GIANT_CHECK(ring.born_records().size() == 10 && ring.frame().traced == 0 && ring.frame().casts == 0);

@@ -88,7 +88,8 @@ struct DepthSnapshot;   // src/light_occlusion.h
 struct MirrorView;      // src/mirror.h
 class LocalShadows;     // src/local_shadows.h
 struct LampBoundsReading; // src/local_shadows.h
-class VoxelLamps;       // src/voxel_lamps.h
+class VoxelLamps;
+class GlowLights;       // src/voxel_lamps.h
 class WaterSim;         // src/water_sim.h
 class VoxelBodies;      // src/voxel_bodies.h
 class ParticleRing;     // src/particles.h
@@ -550,6 +551,10 @@ struct Material {
     // It has a glow map, drawn or not yet (still cooking, streaming or failed): while
     // emissive_texture is none it gives off no light (`emissive` all over would be wrong).
     bool emissive_mapped = false;
+    // The glow map's average colour (linear), and whether what glows lights what is round it (the
+    // voxel world's light: "Glowing surfaces" in docs/architecture.md).
+    Vec3 emissive_average{1.0f, 1.0f, 1.0f};
+    bool glow_light = true;
     // The colour of the sun's light through a thin surface (`translucency`'s), in the base
     // colour's place when `through_tinted`: through_color times through_texture (sRGB, the
     // base colour's uvs; none: through_color alone). A leaf's light through it is yellower than
@@ -804,9 +809,16 @@ struct Decal {
     float roughness = 0.8f;
     float metallic = 0.0f;
     Vec3 emissive{};
+    u32 glow_from = 0; // the caller's own (the editor: 1 more than the material whose glow it follows); not read here
     DecalShape shape = DecalShape::disc;
     float softness = 0.1f; // edge fade, as a fraction of the stamp
     u32 seed = 0;          // varies splat and cracks
+    // A wet decal's: a wet patch on what faces its +Y (a footprint, what dripped there), as uneven in
+    // outline as a splat (seeded), fading over `softness` from its rim; not all of the box.
+    bool patch = false;
+    // A patch shaped as a foot's sole, its toes toward +Z: 1 a left foot's, -1 a right one's (toward +Z, left is
+    // toward +X); 0: uneven, as above.
+    i8 foot = 0;
     // A hole this many metres deep seen in it (0: flat): disc, rectangle and splat stamps look
     // sunk into the surface (a pothole, a crater; a dent, always) by parallax, their walls and floor shaded
     // with the bent normal and darker deeper; the surface itself stays where it is (its
@@ -1173,7 +1185,8 @@ public:
 // Particles born together: `count` from around `position` (within
 // `spread` metres), going `direction` (within `cone_degrees` of it; 180:
 // any way) at speed_min to speed_max metres a second, plus `velocity` (what
-// they came off). Those that fall to `ground` (a height) stop there. The
+// they came off). Those that fall to `ground` (a height) stop there
+// (a style that dies where it meets the world: are gone). The
 // same seed gives the same particles.
 struct ParticleBurst {
     u32 style = 0; // into FrameInput::particle_styles
@@ -1299,6 +1312,9 @@ struct LocalLight {
     // Past half a metre only one about as large as this (within 3%): the thing carrying it, not a
     // room of one mesh round both. 0: all cast. (Skinned meshes always do.)
     float shadow_housing = 0.0f;
+    // A glowing surface's (src/glow_lights.h, made by the renderer): it lights voxels alone, and
+    // pixels take it from them as bounce light. (A lamp lights pixels itself.)
+    bool glow = false;
 };
 // Lights one frame shades at most (the nearest of FrameInput::lights in
 // view), and at most per cluster of the screen (the nearest again).
@@ -1520,6 +1536,13 @@ struct RenderSettings {
     // comes from the open direction there (the bent normal).
     bool ambient_occlusion = true;
     float ambient_occlusion_radius = 1.0f;
+    // Near light (lit views, with ambient_occlusion): light bounced between things nearer than
+    // ambient_occlusion_radius, too close for the voxel world's bounce light (a red rug tinting a
+    // wall's foot, the floor lighting a table's underside), from this frame's lit picture
+    // (near_light.slang: a visibility bitmask over ambient occlusion's slices, half size, a
+    // spatial denoise, no history), times near_light_strength (0 to 4).
+    bool near_light = true;
+    float near_light_strength = 1.0f;
     // Bounce light (gi) for what each pixel shows worked out in a pass of its own
     // (resolve.slang's cs_bounce), once for each 2 x 2 pixels, and taken up by the pixels about
     // each that show the same surface (within half a voxel, facing alike); a pixel none of whose
@@ -1593,6 +1616,9 @@ struct RenderSettings {
     // on them, so the ground in a character's shadow bounces none and a
     // sunlit one tints what is near. Off: none of it.
     bool gi_characters = true;
+    // What glows (a material's emissive) lights what is round it through the voxel world's light
+    // (global illumination on; src/glow_lights.h). Material::glow_light leaves one out.
+    bool glow_light = true;
     // Local lights (FrameInput::lights; lit views).
     bool local_lights = true;
     // Lights whose whole reach a finished frame's depth hid (behind walls, floors, hills) are
@@ -1685,6 +1711,15 @@ struct RenderSettings {
     bool exposure_bright = true;
     float exposure_speed_up = 3.0f;     // stops a second, 0 (held) to 100
     float exposure_speed_down = 1.5f;
+    // Local exposure (lit views): as the eye does, a bright place in the view (a window or a door
+    // seen from inside, the sky's glare on a street) is brought down and a dark one up, each by
+    // its own mean brightness round it, while the detail inside each stays as it is (post.slang,
+    // a bilateral grid made each frame: no history, no halo at the edge between them).
+    // local_exposure_highlights: of each stop a place is over middle grey, how much is taken back
+    // (0 to 1); local_exposure_shadows: of each stop under it, how much is given (0 to 1).
+    bool local_exposure = false;
+    float local_exposure_highlights = 0.25f;
+    float local_exposure_shadows = 0.1f;
     // Bloom (lit views): light spread round bright things as a lens does,
     // from the light before exposure blurred over six halvings of the
     // screen, mixed in as bloom_strength (0 to 1) of every pixel's light
@@ -1810,6 +1845,12 @@ struct RenderSettings {
     // The waves and the foam what moves in the water makes (FrameInput::water_wakes): rings round what falls
     // in or bobs, the V behind what wades, swims or sails, over any water, the sea's too. Off: none drawn.
     bool water_wakes = true;
+    // Under water: how strong the shafts the sun's light comes down in are (0: an even light, 1: as real, to 3),
+    // and how much drifts in the water, specks that catch the light (0: none, 1: as much as its turbidity says, to 3).
+    float water_shafts = 1.0f;
+    float water_specks = 1.0f;
+    // Half under water: how broad the band is where the water clings to the lens (0: a hard edge, 1: as real, to 3).
+    float water_line = 1.0f;
     // The foam drawn through pictures of real foam (a sea's lace, a river's white water: built in,
     // engine/render/data) instead of the pattern worked out from scattered points, whose lace of cells read
     // as a honeycomb where foam lay thin and wide. Off: that pattern. (Both are made at start-up and written
@@ -1939,6 +1980,11 @@ struct WaterLook {
     // The share of the wind's whitecaps it has (0 to 1; a sea has all of them whatever this says): a river none,
     // its waves are the current's; a lake the fewer the calmer it is.
     float caps = 1.0f;
+    // How many leaves and twigs float on it (0 none to 1 as under trees in autumn): carried down a river's own
+    // course (WaterVertex::course_along) at `flow` m/s, the speed the river runs (0: still water, on which they lie
+    // at rest).
+    float litter = 0.0f;
+    float flow = 0.0f;
 };
 struct WaterVertex {
     DVec3 position{}; // world, on the surface
@@ -2497,9 +2543,12 @@ struct RenderStats {
     bool planar_water = false;       // the view drawn is water's surface's
     bool air_light = false;          // the light in the air (light shafts, lamps in fog) worked out
     bool ambient_occlusion = false;  // GTAO on
+    bool near_light = false;         // the near light gathered and added (RenderSettings::near_light)
     bool half_size_bounce = false;   // bounce light worked out at half size (RenderSettings::half_size_bounce)
     bool glass_film_pass = false;    // and frosted or snowed on glass's film likewise, in a pass before its own
     bool sun_pass = false;           // sun shadows looked up, in their own pass before shading (lit views with shadows, or with open_pass)
+    bool people_pass = false;        // skin, eyes or hair cards in the view: where they may be is shaded by a shader of its own, which the rest goes without
+    u32 people_pixels = 0;           // the part of the screen that shader has
     bool open_pass = false;          // that pass also found how open to the sky each surface stands (rain, snow or blown sand lies, something may shelter)
     bool edge_pass = false;          // with multisampling: edge pixels' other surfaces listed and shaded in their own pass, one to a GPU lane ("edge surfaces" in the timings), and mixed in by shading
     u32 edge_room = 0;               // the surfaces it has room to list (near its end each pixel's largest other alone; past it none: jagged there)
@@ -2520,6 +2569,7 @@ struct RenderStats {
     // -16 to 8, exposure.h). For tuning the metering from a script; all 0 before the first.
     std::array<u32, 64> exposure_bins{};
     bool bloom = false;
+    bool local_exposure = false; // bright and dark places in the view each brought towards middle grey
     // HDR output (this frame): drawn into an HDR10 target, with the peak
     // and paper white used (nits).
     bool hdr = false;
@@ -2592,12 +2642,15 @@ struct RenderStats {
     u32 local_shadow_tiles = 0;   // tiles in use (of RendererDesc::local_shadow_tiles; quarters rounded up)
     u32 local_shadow_small = 0;   // of the lights shaded with shadows, those on small tiles
     u32 local_shadow_no_room = 0; // lights that cast but found no tiles this frame (the furthest)
+    u32 glowing = 0;              // instances that glow (RenderSettings::glow_light and global illumination on)
+    u32 glow_lights = 0;          // the lights made of them for the voxel world this frame
     u32 gi_lamps = 0;             // lamps lighting the voxel bricks lit this frame (global illumination)
     u32 gi_bodies = 0;            // characters' capsules taken by the voxel bricks lit this frame (gi_characters)
     bool glass = false;           // glass drawn this frame (an instance of it with its bounds in the view, hidden or not)
     u32 water_triangles = 0;      // water triangles drawn (in view or not: the GPU clips them)
     bool water_overflow = false;  // past k_max_water_vertices or _triangles: some left out
     u32 water_dropped = 0;        // triangles left out for bad indices or numbers
+    bool water_line = false;      // the waterline was drawn across the lens (RenderSettings::water_line)
     bool underwater = false;      // some of the view was under water (FrameInput::underwater)
     u32 water_sim_steps = 0;      // steps the water that moves took this frame (FrameInput::water_sim)
     u32 water_sim_cells = 0;      // its window's cells (0: none started)
@@ -2790,6 +2843,15 @@ struct PictureLook {
     bool neutral = true; // nothing to do: the pass is as without it
 };
 PictureLook picture_look(const RenderSettings& settings);
+
+// Local exposure as the image's last pass takes it (RenderSettings' local_exposure*, kept in 0 to 1):
+// on only in lit views and with something to do.
+struct LocalExposure {
+    bool on = false;
+    float highlights = 0.0f; // of each stop a place is over middle grey, how much is taken back
+    float shadows = 0.0f;    // of each stop under it, how much is given
+};
+LocalExposure local_exposure(const RenderSettings& settings);
 
 // The colour-blind filter as the image's last pass takes it: bits 6 and 7
 // of its flags the kind, bits 8 to 15 the strength in 255ths (0: no filter).
@@ -3220,6 +3282,9 @@ private:
     u32 ensure_sample_targets(u32 samples);
     void sort_samples(rhi::CommandList& cmd, const FrameData& data, bool gpu);
     bool ensure_subsurface(); // skin's targets (false: none to be had)
+    bool ensure_near();       // the near light's targets (false: none to be had)
+    void add_near_light(rhi::CommandList& cmd, const FrameData& data, const RenderSettings& settings,
+                        rhi::TextureHandle radiance);
     // Skin's light spread and added to the rest (m_subsurface[0] then
     // stands for the radiance), with the kernel uploaded.
     void spread_skin(rhi::CommandList& cmd, const FrameData& data, const rhi::TransientMemory& kernel);
@@ -3498,6 +3563,7 @@ private:
     rhi::PipelineHandle m_water;      // the surfaces, into m_water_light
     rhi::PipelineHandle m_water_sea;  // a sea's surface: tested against and written to m_water_depth
     rhi::PipelineHandle m_water_lip;  // its breakers' lips: tested against it, not written
+    rhi::PipelineHandle m_water_line; // where the lens is half under: the water clinging to it, over all of it
     rhi::PipelineHandle m_water_over; // where other water will cover the seas: only their depth
     rhi::PipelineHandle m_particle_prepare;   // particles (shaders/particles.slang): each lit once,
     rhi::PipelineHandle m_particle_draw;      // their quads into the half-size sums,
@@ -3514,6 +3580,8 @@ private:
     rhi::PipelineHandle m_histogram;
     rhi::PipelineHandle m_bloom_down;
     rhi::PipelineHandle m_dof_pass;
+    rhi::PipelineHandle m_local_grid_pass; // local exposure: the grid, then spread
+    rhi::PipelineHandle m_local_blur_pass;
     rhi::PipelineHandle m_ao_gtao;
     rhi::PipelineHandle m_ao_denoise;
     rhi::TextureHandle m_ao_raw; // half size: cs_gtao's, then cs_denoise's into m_ao
@@ -3521,6 +3589,16 @@ private:
     u32 m_ao_width = 0;
     u32 m_ao_height = 0;
     bool m_ao_ready = false;     // its textures made for this size
+    // The near light (RenderSettings::near_light; near_light.slang): shading's diffuse colour
+    // left for ambient light (rgba8, the frame's size), the light gathered and denoised (rgba16_float,
+    // ambient occlusion's half size), and the pass adding it to the radiance.
+    rhi::PipelineHandle m_near_gather;
+    rhi::PipelineHandle m_near_denoise;
+    rhi::PipelineHandle m_near_add;
+    rhi::TextureHandle m_near_albedo;
+    rhi::TextureHandle m_near_raw;
+    rhi::TextureHandle m_near;
+    bool m_near_ready = false;
     // Bounce light in a pass of its own (RenderSettings::half_size_bounce; resolve.slang's
     // cs_bounce): each pixel's light and its trust (rgba16_float), the frame's size.
     rhi::PipelineHandle m_bounce_pass;
@@ -3555,6 +3633,11 @@ private:
     rhi::TextureHandle m_occlusion;       // its bounce and ambient let through, full size (made on first use)
     bool m_occlusion_logged = false;
     u32 m_occlusion_idle = 0; // frames without the pass (the texture freed after k_occlusion_idle_frames)
+    // People alone (ps_people), after each of the four that shade the rest.
+    rhi::PipelineHandle m_people;
+    rhi::PipelineHandle m_people_direct;
+    rhi::PipelineHandle m_people_spread;
+    rhi::PipelineHandle m_people_direct_spread;
     // Skin's light spread (subsurface.slang): resolve's pipelines setting
     // it aside, the blur, its two full-size targets (made on first use,
     // freed after a while without skin) and the kernel.
@@ -3678,6 +3761,8 @@ private:
     std::unique_ptr<gpu::ResolvePush> m_glass_push; // shading's, this frame's
     bool m_glass_drawn = false;                     // this frame's glass is in m_glass_vis
     bool m_glass_in_view = false;                   // an instance drawn as glass has its bounds in the view
+    std::vector<std::array<u32, 4>> m_people_rects; // x, y, width, height in pixels: where skin, eyes and hair cards may be (ps_people)
+    std::vector<std::array<u32, 4>> m_plain_rects;  // and all the others (ps_main)
     std::unique_ptr<Grooms> m_grooms;      // hair: the grooms added (src/hair.h)
     u32 m_groom_slots_made = 0;            // slots that ever held a groom
     std::unique_ptr<HairPlan> m_hair_plan; // this frame's plan (its memory kept)
@@ -3710,6 +3795,9 @@ private:
     // Depth of field's blurred light at half size (a: how blurred, 0 to 1); made with the frame's
     // targets whether it is on or not, so turning it on makes nothing.
     rhi::TextureHandle m_dof;
+    rhi::TextureHandle m_local_grid; // local exposure's grid: (cells across x bins) by cells down
+    rhi::TextureHandle m_local_blur; // and spread
+    u32 m_local_cells_x = 0;
     u32 m_bloom_width[k_bloom_halvings] = {};
     u32 m_bloom_height[k_bloom_halvings] = {};
     // (Blurry reflections make their levels in m_bloom_downs too, before
@@ -3878,6 +3966,9 @@ private:
     bool m_voxel_lamps_failed = false;
     bool m_voxel_lamps_seen = false; // some frame has had lamps under global illumination
     std::unique_ptr<VoxelLamps> m_voxel_lamp_lists;
+    std::unique_ptr<GlowLights> m_glow_lights;
+    std::unique_ptr<LightBins> m_glow_bins; // for the light in the air
+    std::vector<LocalLight> m_voxel_lit_by; // this frame's lamps and glows
     u32 m_gi_lamps = 0; // lamps listed this frame
     std::unique_ptr<VoxelBodies> m_voxel_body_lists;
     u32 m_gi_bodies = 0; // bodies listed this frame

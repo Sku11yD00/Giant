@@ -43,9 +43,12 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <deque>
 #include <filesystem>
 #include <map>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <unordered_map>
@@ -170,6 +173,11 @@ public:
                 surface.translucency = file.translucency;
                 surface.canopy = file.canopy;
                 surface.casts_shadow = entity.casts_shadow && file.casts_shadow;
+                surface.glow_light = entity.glow_light;
+                surface.glow_motion = entity.glow_motion;
+                surface.glow_dip = entity.glow_dip;
+                surface.glow_speed = entity.glow_speed;
+                surface.glow_at_night = entity.glow_at_night;
                 surface.alpha_cutoff = file.alpha_cutoff;
                 return true;
             }
@@ -182,6 +190,11 @@ public:
             surface.translucency = entity.translucency > 0.0f || !lets_through ? entity.translucency : material->translucency;
             surface.canopy = entity.canopy > 0.0f || !leaf ? entity.canopy : material->canopy;
             surface.casts_shadow = entity.casts_shadow && (!material || material->casts_shadow);
+            surface.glow_light = entity.glow_light;
+            surface.glow_motion = entity.glow_motion;
+            surface.glow_dip = entity.glow_dip;
+            surface.glow_speed = entity.glow_speed;
+            surface.glow_at_night = entity.glow_at_night;
             surface.alpha_cutoff = entity.alpha_cutoff != 0.0f || !cut ? entity.alpha_cutoff : material->alpha_cutoff;
             return true;
         }
@@ -424,6 +437,21 @@ public:
     MeshLibrary(const MeshLibrary&) = delete;
     MeshLibrary& operator=(const MeshLibrary&) = delete;
 
+    // Models made in the editor ("@model/<name>/<version>", model_mesh.h) are made from the scene: `source`
+    // gives one's triangles for its name (none: no such model, or not that version). Asked on the main thread
+    // only, by load, reload and load_later, before any other thread makes the mesh.
+    using ModelSource = std::function<std::optional<geometry::ImportResult>(std::string_view path)>;
+    void set_model_source(ModelSource source) { m_model_source = std::move(source); }
+    // A made shape ("@model/", "@block/") an edit has put another in the place of: kept a while (an undo is
+    // likely), then let go when nothing of `scene` draws it, so hundreds of edits to one piece leave a few
+    // shapes behind and not hundreds. Whoever goes back to one loads it again. Main thread.
+    static constexpr usize k_spare_made = 64;
+    void superseded(const std::string& path, const world::Scene& scene);
+    // load, of a made shape that only what is changed in this same frame draws (the piece an edit gives it to):
+    // told of by made_version() and not by version(), at which everything in the scene is looked through again,
+    // a tenth of a second where 100,000 things stand. A file, or one on its way: as load.
+    Loaded load_made(std::string_view path);
+
     // Imports the file unless it is loaded already. Failures are not kept,
     // so a fixed file can be tried again.
     Loaded load(std::string_view path);
@@ -530,6 +558,8 @@ public:
     const std::vector<std::unique_ptr<Mesh>>& meshes() const { return m_meshes; }
     // Changes whenever a mesh is imported or replaced.
     u64 version() const { return m_version; }
+    // Changes whenever a made shape comes (load_made) or goes (superseded), besides version().
+    u64 made_version() const { return m_made_version; }
 
     // Follows the scene's lists of characters' animation files
     // (world::Scene::character_animations): a loaded character whose list
@@ -566,6 +596,15 @@ public:
     static void normalize_animations(std::vector<world::CharacterAnimations>& lists);
 
 private:
+    // The model meshes given by m_model_source, by path (read by prepare on any thread).
+    ModelSource m_model_source;
+    mutable std::mutex m_models_mutex;
+    std::unordered_map<std::string, std::shared_ptr<const geometry::ImportResult>> m_models;
+    std::deque<std::string> m_model_order;  // oldest first
+    static constexpr usize k_kept_models = 64;
+    void give_model(const std::string& path);
+    std::shared_ptr<const geometry::ImportResult> given_model(const std::string& path) const;
+
     Loaded import(const std::string& path, Mesh* replace);
     // Import in two halves: prepare does all that takes time, on any thread (it reads files and
     // the cluster cache and changes nothing of the library or the renderer); commit hands what it
@@ -630,8 +669,11 @@ private:
     std::chrono::steady_clock::time_point m_handed_over{}; // when the last background loads went into the library
     std::vector<std::unique_ptr<Mesh>> m_meshes; // stable addresses
     std::unordered_map<std::string, Mesh*> m_by_path;
+    std::vector<std::string> m_superseded; // superseded()'s, each once, oldest first (at most twice k_spare_made)
     std::unordered_map<std::string, geometry::ImportResult> m_read_objects; // read_file_objects': "file|object"
     u64 m_version = 0;
+    u64 m_made_version = 0;
+    bool m_making_quietly = false; // in load_made
     u64 m_serial = 0; // the last Mesh::serial given
     u32 m_resting = 0;
     std::vector<const Mesh*> m_woken;

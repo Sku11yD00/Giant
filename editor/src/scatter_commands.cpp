@@ -74,6 +74,13 @@ Json item_schema_listed() {
                                     "Default 0.")},
               {"flutter", number(0, 4, "How its tips shake in the wind (set_entity's flutter). Default 0.")},
               {"two_sided", {{"type", "boolean"}, {"description", "Drawn from both sides (set_entity's two_sided)."}}},
+              {"glow_light", {{"type", "boolean"}, {"description", "What it gives off lights what is round it (set_entity's glow_light). Default true."}}},
+              {"glow_motion", {{"enum", {"steady", "flicker", "pulse", "blink"}},
+                               {"description", "How its glow changes by itself: steady (default), flicker (a failing tube, embers; a layer's "
+                               "copies of it together), pulse (a slow breath, 2 s) or blink (on and off, 1 s)."}}},
+              {"glow_dip", number(0, 1, "How far down that takes its glow: 1 out (default), 0.3 a slight waver.")},
+              {"glow_speed", number(world::k_least_glow_speed, world::k_most_glow_speed, "How fast (default 1).")},
+              {"glow_at_night", {{"type", "boolean"}, {"description", "Glows only once it is dark, as lamps lit at night do (signs, windows). Default false."}}},
               {"casts_shadow", {{"type", "boolean"}, {"description", "In the sun's and lamps' shadows (set_entity's casts_shadow). Default true."}}},
               {"translucency", number(0, 1, "Sun shining through it (set_entity's translucency). Default 0.")},
               {"glass", {{"type", "boolean"}, {"description", "Glass: seen through (set_entity's glass). Default false."}}},
@@ -327,6 +334,11 @@ std::string apply_item(const Json& j, ScatterItem& i, EditorState& state) {
     i.material.sway = j.value("sway", i.material.sway);
     i.material.flutter = j.value("flutter", i.material.flutter);
     i.material.two_sided = j.value("two_sided", i.material.two_sided);
+    i.material.glow_light = j.value("glow_light", i.material.glow_light);
+    if (j.contains("glow_motion")) i.material.glow_motion = world::glow_motion_from_string(j["glow_motion"].get<std::string>()).value_or(i.material.glow_motion);
+    i.material.glow_dip = j.value("glow_dip", i.material.glow_dip);
+    i.material.glow_speed = j.value("glow_speed", i.material.glow_speed);
+    i.material.glow_at_night = j.value("glow_at_night", i.material.glow_at_night);
     i.material.casts_shadow = j.value("casts_shadow", i.material.casts_shadow);
     i.material.translucency = j.value("translucency", i.material.translucency);
     if (j.contains("through_color")) {
@@ -453,6 +465,11 @@ Json layer_json(const ScatterLayer& l) {
         if (i.material.sway != 0.0f) j["sway"] = i.material.sway;
         if (i.material.flutter != 0.0f) j["flutter"] = i.material.flutter;
         if (i.material.two_sided) j["two_sided"] = true;
+        if (!i.material.glow_light) j["glow_light"] = false;
+        if (i.material.glow_motion != world::GlowMotion::steady) j["glow_motion"] = world::to_string(i.material.glow_motion);
+        if (i.material.glow_dip != 1.0f) j["glow_dip"] = i.material.glow_dip;
+        if (i.material.glow_speed != 1.0f) j["glow_speed"] = i.material.glow_speed;
+        if (i.material.glow_at_night) j["glow_at_night"] = true;
         if (!i.material.casts_shadow) j["casts_shadow"] = false;
         if (i.material.translucency != 0.0f) j["translucency"] = i.material.translucency;
         if (i.material.through_color) {

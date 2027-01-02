@@ -1,5 +1,7 @@
 #include "texture_library.h"
 
+#include "blockout.h"
+
 #include "broken_images.h"
 
 #include "giant/geometry/chop.h"
@@ -614,6 +616,14 @@ void TextureLibrary::pack_shine(texture::Image& image, const world::SkinShine& s
     std::vector<Channel> kept; // what it keeps of its highlights: 1 less `more` of what each lacks
     if (mask != nullptr && whole(*mask)) kept.emplace_back(*mask, 0u, 1.0f, image.width);
     if (cavity != nullptr && whole(*cavity) && deep > 0.0f) kept.emplace_back(*cavity, 0u, deep, image.width);
+    // Where water lies on it: the texels whose middles are in a spot.
+    const float wet = std::isfinite(shine.wet) ? std::clamp(shine.wet, 0.0f, 1.0f) : 1.0f;
+    const auto under_water = [&](u32 x, u32 y) {
+        const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(image.width);
+        const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(image.height);
+        return std::any_of(shine.wet_spots.begin(), shine.wet_spots.end(),
+                           [&](const std::array<float, 4>& s) { return u >= s[0] && v >= s[1] && u <= s[2] && v <= s[3]; });
+    };
     for (u32 y = 0; y < image.height; ++y) {
         for (Channel& p : parts) p.read(y, image.height);
         for (Channel& k : kept) k.read(y, image.height);
@@ -627,9 +637,36 @@ void TextureLibrary::pack_shine(texture::Image& image, const world::SkinShine& s
             }
             float keeps = 1.0f;
             for (const Channel& k : kept) keeps *= 1.0f - k.more * (1.0f - k.row[x]);
+            if (wet > 0.0f && !shine.wet_spots.empty() && under_water(x, y)) {
+                // (Smooth, and whole: the film fills the pores the cavities darken.)
+                texel[1] = static_cast<u8>(static_cast<float>(texel[1]) * (1.0f - wet) + 0.5f);
+                keeps += (1.0f - keeps) * wet;
+            }
             texel[0] = 255;
             texel[2] = static_cast<u8>(std::clamp(keeps, 0.0f, 1.0f) * 255.0f + 0.5f);
             texel[3] = 255;
+        }
+    }
+}
+
+void TextureLibrary::level_under_water(texture::Image& normals, const world::SkinShine& shine) {
+    const float wet = std::isfinite(shine.wet) ? std::clamp(shine.wet, 0.0f, 1.0f) : 1.0f;
+    if (!whole(normals) || wet <= 0.0f) return;
+    // (And a little round each spot: the roughness texels at its rim average what is beside it.)
+    for (const std::array<float, 4>& s : shine.wet_spots) {
+        if (!(s[0] <= s[2] && s[1] <= s[3])) continue;
+        const auto texel = [](float at, u32 side, i64 more) {
+            return static_cast<u32>(std::clamp(static_cast<i64>(std::floor(static_cast<double>(at) * side)) + more, i64{0}, static_cast<i64>(side) - 1));
+        };
+        const i64 more_x = normals.width / 512 + 1, more_y = normals.height / 512 + 1;
+        const u32 x0 = texel(s[0], normals.width, -more_x), x1 = texel(s[2], normals.width, more_x);
+        const u32 y0 = texel(s[1], normals.height, -more_y), y1 = texel(s[3], normals.height, more_y);
+        for (u32 y = y0; y <= y1; ++y) {
+            u8* n = &normals.rgba[(static_cast<usize>(y) * normals.width + x0) * 4];
+            for (u32 x = x0; x <= x1; ++x, n += 4) {
+                constexpr std::array<float, 3> flat{128.0f, 128.0f, 255.0f};
+                for (usize c = 0; c < 3; ++c) n[c] = static_cast<u8>(static_cast<float>(n[c]) * (1.0f - wet) + flat[c] * wet + 0.5f);
+            }
         }
     }
 }
@@ -719,6 +756,12 @@ usize TextureLibrary::KeyHash::operator()(const Key& k) const {
             h = hash_text(h, a.mask);
             for (const float g : a.gloss) number(g);
         }
+        if (!k.shine.wet_spots.empty()) { // (only where set, as above)
+            number(k.shine.wet);
+            for (const std::array<float, 4>& w : k.shine.wet_spots) {
+                for (const float at : w) number(at);
+            }
+        }
     }
     if (!k.shade.empty()) {
         const world::ColourShade& s = k.shade;
@@ -787,12 +830,16 @@ TextureLibrary::~TextureLibrary() {
 }
 
 bool TextureLibrary::built_in_image(std::string_view path, texture::Image& out) {
+    if (path == k_block_grid_image) {
+        block_grid_image(out);
+        return true;
+    }
     if (path != k_end_grain) return broken_image(path, out);
     end_grain(out);
     return true;
 }
 
-bool TextureLibrary::built_in_image_there(std::string_view path) { return path == k_end_grain || broken_image_there(path); }
+bool TextureLibrary::built_in_image_there(std::string_view path) { return path == k_end_grain || path == k_block_grid_image || broken_image_there(path); }
 
 namespace {
 // Every image a skin's shine names.
@@ -1106,8 +1153,9 @@ void TextureLibrary::start_waiting() {
         ++m_running;
         m_jobs->submit(m_group, [this, key = e.key, ref, generation = e.generation, side = max_size,
                                        // (A small first version only where one can be drawn: a renderer, nothing up yet.)
-                                       preview = m_renderer != nullptr && e.status != Status::ready ? tail_size : 0u] {
-            cook(key, ref, generation, side, preview);
+                                       preview = m_renderer != nullptr && e.status != Status::ready ? tail_size : 0u,
+                                       tail = std::max(tail_size, 1u)] {
+            cook(key, ref, generation, side, preview, tail);
         });
     }
 }
@@ -1115,14 +1163,14 @@ void TextureLibrary::start_waiting() {
 // On a worker: the texture from the cache, else decoded and cooked (and
 // cached). Always answers with a Done (unless closing): a failure, or even
 // an exception, is a failed one.
-void TextureLibrary::cook(Key key, Ref ref, u32 generation, u32 max_side, u32 preview_side) {
+void TextureLibrary::cook(Key key, Ref ref, u32 generation, u32 max_side, u32 preview_side, u32 tail_side) {
     if (m_stopping.load(std::memory_order_relaxed)) return; // closing: nobody will take it
     std::unique_ptr<Done> done;
     try {
         done = std::make_unique<Done>();
         done->ref = ref;
         done->generation = generation;
-        cook_into(key, max_side, preview_side, *done);
+        cook_into(key, max_side, preview_side, tail_side, *done);
     } catch (const std::exception& e) {
         if (done == nullptr) done = std::make_unique<Done>(); // (if this throws too, JobSystem reports it)
         done->ok = false;
@@ -1138,7 +1186,7 @@ void TextureLibrary::cook(Key key, Ref ref, u32 generation, u32 max_side, u32 pr
     m_done.push_back(std::move(done));
 }
 
-void TextureLibrary::cook_into(const Key& key, u32 max_side, u32 preview_side, Done& result) {
+void TextureLibrary::cook_into(const Key& key, u32 max_side, u32 preview_side, u32 tail_side, Done& result) {
     const auto begin = std::chrono::steady_clock::now();
     Done* done = &result;
     {
@@ -1148,8 +1196,13 @@ void TextureLibrary::cook_into(const Key& key, u32 max_side, u32 preview_side, D
             std::vector<u8> bytes;
             std::string ignored;
             std::error_code ec;
+            // (One cooked before maps were sized to stream, e.g. a 4092 one that went up whole, is
+            // cooked again: its sides are not what a cook gives them now.)
             if (std::filesystem::is_regular_file(cached, ec) && read_bytes(cached, bytes, ignored) &&
-                texture::read_file(bytes, done->cooked, ignored) && done->cooked.kind == kind) {
+                texture::read_file(bytes, done->cooked, ignored) && done->cooked.kind == kind &&
+                texture::streamable_sides(done->cooked.desc.width, done->cooked.desc.height, tail_side,
+                                          std::max(4u, std::min(max_side, 16384u) & ~3u)) ==
+                    std::pair{done->cooked.desc.width, done->cooked.desc.height}) {
                 done->ok = true;
                 done->from_cache = true;
                 done->file = cached;
@@ -1163,6 +1216,7 @@ void TextureLibrary::cook_into(const Key& key, u32 max_side, u32 preview_side, D
             options.flip_green = key.green_down;
             options.mask_channel = 0; // glTF occlusion is R
             options.max_size = max_side;
+            options.tail_side = tail_side; // (sized so that it streams down to its tail)
             // Encoded on the encoders' workers and this one (the library's own
             // would start other cooks inside this one).
             options.jobs = m_encoders.get();
@@ -1258,6 +1312,7 @@ void TextureLibrary::cook_into(const Key& key, u32 max_side, u32 preview_side, D
                 if (key.slot == Slot::roughness_metal && !key.normal.empty()) {
                     std::string why;
                     if (load_image(key.normal, normal, why)) {
+                        level_under_water(normal, key.shine);
                         options.normal = &normal;
                     } else {
                         done->warning += (done->warning.empty() ? "" : "; ") + ("normal map " + key.normal + " left out: " + why);
@@ -1425,6 +1480,9 @@ void TextureLibrary::upload(Done& done, bool whole) {
     e.coarser_since = 0;
     e.desc = desc;
     e.desc.name = "material texture";
+    for (u32 mip = 0; mip < e.bytes_from.size(); ++mip) {
+        e.bytes_from[mip] = mip < desc.mips ? rhi::texture_bytes(render::texture_from_mip(desc, mip)) : 0;
+    }
     e.file = done.file;
     // Without a file its levels stay in memory (only while they may stream).
     e.contents.reset();
@@ -1491,13 +1549,19 @@ void TextureLibrary::stream() {
     std::vector<Finer> finer;
     std::vector<Coarser> coarser;
     std::vector<Coarser> wanted; // finer than their tails and wanted so: trimmed only past the budget
+    const auto bytes_from = [](const Entry& e, u32 mip) { return e.bytes_from[std::min<usize>(mip, e.bytes_from.size() - 1)]; };
+    // Each drawn texture, and the detail it is to have.
+    struct Held {
+        Ref ref;
+        render::TextureResidency r;
+        u32 goal; // never coarser than its tail; not drawn lately: its tail
+    };
+    std::vector<Held> held;
     u64 resident = 0;
+    u64 at_goals = 0;
     for (Ref ref = 0; ref < m_entries.size(); ++ref) {
         Entry& e = m_entries[ref];
         if (e.status != Status::ready || e.id == render::k_no_texture) continue;
-        // (Not while a newer version is on its way: it may replace the file.)
-        const bool readable =
-            (!e.file.empty() || e.contents != nullptr) && !e.queued && e.cooking == 0 && e.uploading == 0;
         const std::optional<render::TextureResidency> r = m_renderer->texture_residency(e.id);
         if (!r) continue;
         e.first_mip = r->first_mip;
@@ -1508,27 +1572,93 @@ void TextureLibrary::stream() {
         // uploads under way), and counting it whole would trim more.
         u32 heading = r->target_mip;
         if (e.reading) heading = std::min(heading, e.read_to);
-        resident += heading == r->first_mip ? r->bytes
-                                            : rhi::texture_bytes(render::texture_from_mip(e.desc, heading));
+        resident += heading == r->first_mip ? r->bytes : bytes_from(e, heading);
         e.wanted_mip = wanted_override ? wanted_override(ref) : r->wanted_mip;
-        // Never coarser than its tail; not drawn lately: its tail.
-        const u32 desired = std::min(e.wanted_mip, e.tail_mip);
-        const bool busy = e.reading || r->target_mip != r->first_mip;
+        held.push_back({ref, *r, std::min(e.wanted_mip, e.tail_mip)});
+        at_goals += bytes_from(e, held.back().goal);
+    }
+    // More wanted than the budget holds: every texture's detail capped at one
+    // size, the largest at which all fit, then the rest of the budget spent
+    // on the next size up, those wanted sharpest first. Before, the reads
+    // that came first took the budget to their finest level: with 3 GB of
+    // maps wanted and 1 GB to hold them, 67 were sharp and 1,064 stayed at
+    // their tails (texture stress, 2027-01-01).
+    const bool squeezed = at_goals > gpu_budget_bytes;
+    if (squeezed) {
+        const auto level_within = [](const rhi::TextureDesc& desc, u32 side) {
+            u32 level = 0;
+            while (level + 1 < desc.mips && std::max(desc.width, desc.height) >> level > side) ++level;
+            return level;
+        };
+        const auto goal_at = [&](const Held& h, u32 side) {
+            const Entry& e = m_entries[h.ref];
+            return std::max(h.goal, std::min(level_within(e.desc, side), e.tail_mip));
+        };
+        const auto total_at = [&](u32 side) {
+            u64 total = 0;
+            for (const Held& h : held) total += bytes_from(m_entries[h.ref], goal_at(h, side));
+            return total;
+        };
+        // (The largest power of two side that fits; side 1 is every texture at its tail, or
+        // coarser wanted: if even that does not fit the biggest lose their finest level below.)
+        u32 low = 0;
+        u32 high = 15; // 1 << 15 holds every texture's want: it did not fit
+        while (high - low > 1) {
+            const u32 mid = (low + high) / 2;
+            (total_at(1u << mid) <= gpu_budget_bytes ? low : high) = mid;
+        }
+        const u32 side = 1u << low;
+        u64 total = total_at(side);
+        // (Wanted sharpest first, then by ref, as held is: one pass a wanted level, no sort.)
+        std::vector<u32> goals(held.size());
+        for (usize i = 0; i < held.size(); ++i) goals[i] = goal_at(held[i], side);
+        for (u32 level = 0; level < 16; ++level) {
+            for (usize i = 0; i < held.size(); ++i) {
+                if (std::min(held[i].goal, 15u) != level) continue;
+                const u32 up = goal_at(held[i], side * 2);
+                if (up >= goals[i]) continue;
+                const Entry& e = m_entries[held[i].ref];
+                const u64 more = bytes_from(e, up) - bytes_from(e, goals[i]);
+                if (total + more > gpu_budget_bytes) continue;
+                total += more;
+                goals[i] = up;
+            }
+        }
+        for (usize i = 0; i < held.size(); ++i) held[i].goal = goals[i];
+    }
+    for (const Held& h : held) {
+        Entry& e = m_entries[h.ref];
+        const render::TextureResidency& r = h.r;
+        // (Not while a newer version is on its way: it may replace the file.)
+        const bool readable =
+            (!e.file.empty() || e.contents != nullptr) && !e.queued && e.cooking == 0 && e.uploading == 0;
+        const u32 desired = h.goal;
+        const bool busy = e.reading || r.target_mip != r.first_mip;
         if (desired < e.first_mip) {
             e.coarser_since = 0;
-            if (!busy && readable) finer.push_back({ref, e.first_mip, desired, e.first_mip - desired});
+            if (!busy && readable) finer.push_back({h.ref, e.first_mip, desired, e.first_mip - desired});
         } else if (desired > e.first_mip) {
             if (e.coarser_since == 0) e.coarser_since = m_updates;
             if (!busy) {
-                const u64 kept = rhi::texture_bytes(render::texture_from_mip(e.desc, desired));
-                coarser.push_back({ref, desired, r->bytes > kept ? r->bytes - kept : 0});
+                const u64 kept = bytes_from(e, desired);
+                coarser.push_back({h.ref, desired, r.bytes > kept ? r.bytes - kept : 0});
             }
         } else {
             e.coarser_since = 0;
         }
         if (!busy && desired <= e.first_mip && e.first_mip < e.tail_mip) {
-            const u64 kept = rhi::texture_bytes(render::texture_from_mip(e.desc, e.first_mip + 1));
-            wanted.push_back({ref, e.first_mip + 1, r->bytes > kept ? r->bytes - kept : 0});
+            const u64 kept = bytes_from(e, e.first_mip + 1);
+            wanted.push_back({h.ref, e.first_mip + 1, r.bytes > kept ? r.bytes - kept : 0});
+        }
+    }
+    // What those under their share wait for: squeezed, what is over its own goes for it at once
+    // (only as far as that room needs: a want that crosses the budget and back does not
+    // trim everyone and read them again).
+    u64 waiting = 0;
+    if (squeezed) {
+        for (const Finer& f : finer) {
+            const Entry& e = m_entries[f.ref];
+            waiting += bytes_from(e, f.to) - bytes_from(e, f.from);
         }
     }
     m_over_budget = resident > gpu_budget_bytes; // (before what is drawn is trimmed: what is only kept goes first)
@@ -1537,7 +1667,7 @@ void TextureLibrary::stream() {
     std::sort(coarser.begin(), coarser.end(), [](const Coarser& a, const Coarser& b) { return a.freed > b.freed; });
     for (const Coarser& c : coarser) {
         Entry& e = m_entries[c.ref];
-        if (resident > gpu_budget_bytes || m_updates - e.coarser_since >= trim_after_updates) {
+        if (resident + waiting > gpu_budget_bytes || m_updates - e.coarser_since >= trim_after_updates) {
             if (m_renderer->trim_texture(e.id, c.to)) {
                 resident -= std::min(resident, c.freed);
                 e.coarser_since = 0;
@@ -1639,8 +1769,11 @@ void TextureLibrary::update() {
     m_to_upload.erase(m_to_upload.begin(), m_to_upload.begin() + static_cast<std::ptrdiff_t>(taken));
     take_levels();
     stream();
-    // Textures no drawn material has used for a while leave the GPU.
+    // Textures no drawn material has used for a while leave the GPU, a few a call: leaving a
+    // town let 1,125 go in one call, an 18 ms frame (texture stress, 2027-01-01).
+    u32 unloads = 0;
     for (Entry& e : m_entries) {
+        if (unloads >= std::max(unloads_per_update, 1u)) break;
         if (!e.used && (!e.kept || m_over_budget || e.bytes > k_most_kept_bytes) && e.status == Status::ready && !e.queued && e.cooking == 0 && e.uploading == 0 &&
             m_updates - e.unused_since >= unload_after_updates) {
             if (m_renderer != nullptr) m_renderer->remove_texture(e.id);
@@ -1650,8 +1783,22 @@ void TextureLibrary::update() {
             e.contents.reset();
             e.reading = false; // (a read under way is dropped: the id is gone)
             ++m_version;
+            ++unloads;
         }
     }
+}
+
+u64 TextureLibrary::budget_for(u64 video_memory) {
+    constexpr u64 mib = u64{1} << 20;
+    constexpr u64 gib = u64{1} << 30;
+    // (What the rest takes, its voxels, geometry, targets, grows far less with the card.)
+    if (video_memory == 0) return gib;
+    if (video_memory < 3 * gib + gib / 2) return 384 * mib;
+    if (video_memory < 7 * gib) return 768 * mib;
+    if (video_memory < 10 * gib) return gib;
+    if (video_memory < 14 * gib) return gib + gib / 2;
+    if (video_memory < 20 * gib) return 2 * gib;
+    return 3 * gib;
 }
 
 void TextureLibrary::reload() {

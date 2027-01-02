@@ -51,6 +51,7 @@ gpu::Decal to_gpu(const Decal& d, const DVec3& camera, const DecalTexture& textu
     // A press (an image with its height map) keeps the surface's look, its depth in millimetres.
     const bool press = d.press && d.shape == DecalShape::image && out.maps[3] != rhi::k_no_descriptor;
     if (press) out.shape |= k_decal_press_bit;
+    if (d.patch && d.shape == DecalShape::wet) out.shape |= k_decal_patch_bit | (d.foot == 0 ? 0u : d.foot > 0 ? k_decal_foot_bit | k_decal_left_bit : k_decal_foot_bit);
     if (d.press && d.shape == DecalShape::image && !press) out.color_opacity[3] = 0.0f; // (a print whose picture is gone shows nothing, not a card)
     if (holed && d.depth > 0.0f && std::isfinite(d.depth)) {
         const float units = press ? std::min(d.depth, k_max_press_depth) * 1000.0f : std::min(d.depth, k_max_decal_depth) * 100.0f;

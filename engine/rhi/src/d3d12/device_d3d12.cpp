@@ -2175,6 +2175,14 @@ HRESULT D3D12Device::compile_pipeline(const GraphicsPipelineDesc& desc, DxPipeli
             blend.SrcBlendAlpha = D3D12_BLEND_ONE;
             blend.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
             blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+        } else if (desc.blend == BlendMode::add) {
+            blend.BlendEnable = TRUE;
+            blend.SrcBlend = D3D12_BLEND_ONE;
+            blend.DestBlend = D3D12_BLEND_ONE;
+            blend.BlendOp = D3D12_BLEND_OP_ADD;
+            blend.SrcBlendAlpha = D3D12_BLEND_ZERO;
+            blend.DestBlendAlpha = D3D12_BLEND_ONE;
+            blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
         } else if (desc.blend == BlendMode::weighted_transparency) {
             blend.BlendEnable = TRUE;
             blend.SrcBlend = i == 0 ? D3D12_BLEND_ONE : D3D12_BLEND_ZERO;

@@ -1,5 +1,8 @@
 #include "mesh_library.h"
 
+#include "blockout.h"
+#include "model_mesh.h"
+
 #include "broken_images.h"
 #include "giant/geometry/roughen.h"
 
@@ -45,6 +48,7 @@
 #include <string>
 #include <system_error>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -392,7 +396,6 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
         out.glass = true;
         out.two_sided = true;
         out.metallic = 0.0f;
-        out.emissive = {};
         // Bent by how thick it is: a 2.5 mm tumbler wall barely (0.05), a 2.5 cm glass block or
         // a solid paperweight fully (0.5). A cup's walls are thin, so it must not lens like a ball.
         out.refraction = std::clamp(m.thickness * 20.0f, 0.05f, 0.5f);
@@ -404,9 +407,7 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
         out.glass = true;
         out.two_sided = true;
         out.metallic = 0.0f;
-        out.emissive = {};
-        out.maps.emissive.clear(); // (glass draws neither: kept, they would only cost cooking)
-        out.maps.through.clear();
+        out.maps.through.clear(); // (glass draws none: kept, it would only cost cooking)
         out.through_color.reset();
         out.translucency = 0.0f;
         out.base_color = {1.0f + (m.base_color.x - 1.0f) * tint, 1.0f + (m.base_color.y - 1.0f) * tint,
@@ -1406,6 +1407,7 @@ void stretch_keeping_picture(geometry::TriangleMesh& mesh, Vec3 by, Vec3 about) 
 std::optional<geometry::ImportResult> MeshLibrary::made_import(std::string_view path) {
     if (const std::optional<Vec3> box = box_size(path)) return box_import(*box);
     if (const std::optional<Wedge> wedge = wedge_size(path)) return wedge_import(*wedge);
+    if (const std::optional<Block> block = block_from_path(path); block && block_problem(*block).empty()) return block_import(*block);
     if (const std::optional<Stretched> stretched = stretched_name(path)) {
         const std::filesystem::path file = from_utf8(stretched->mesh);
         geometry::ImportResult read = geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
@@ -1559,7 +1561,81 @@ struct MeshLibrary::Job {
     ~Job() { stop.store(true); } // (its future's own end waits for the thread)
 };
 
+void MeshLibrary::give_model(const std::string& path) {
+    if (!is_model_path(path) || !m_model_source) return;
+    {
+        const std::lock_guard lock(m_models_mutex);
+        if (m_models.contains(path)) return;
+    }
+    std::optional<geometry::ImportResult> made = m_model_source(path);
+    if (!made) return;
+    const std::lock_guard lock(m_models_mutex);
+    if (!m_models.emplace(path, std::make_shared<const geometry::ImportResult>(std::move(*made))).second) return;
+    // Every edit is a new version: only the newest are kept (a version is needed only until its mesh is made, and
+    // the model source makes the scene's own again if asked).
+    m_model_order.push_back(path);
+    while (m_model_order.size() > k_kept_models) {
+        m_models.erase(m_model_order.front());
+        m_model_order.pop_front();
+    }
+}
+
+std::shared_ptr<const geometry::ImportResult> MeshLibrary::given_model(const std::string& path) const {
+    const std::lock_guard lock(m_models_mutex);
+    const auto it = m_models.find(path);
+    return it == m_models.end() ? nullptr : it->second;
+}
+
+void MeshLibrary::superseded(const std::string& path, const world::Scene& scene) {
+    if (!is_model_path(path) && !is_block_path(path)) return;
+    std::erase(m_superseded, path);
+    m_superseded.push_back(path);
+    if (m_superseded.size() < k_spare_made * 2) return;
+    // (All but the newest at once: one look through the scene for many.)
+    const auto keep = m_superseded.end() - static_cast<std::ptrdiff_t>(k_spare_made);
+    std::unordered_set<std::string_view> old(m_superseded.begin(), keep);
+    const auto used = [&](const std::string& mesh) {
+        if (mesh.starts_with('@')) old.erase(mesh);
+    };
+    for (const world::Entity& e : scene.entities()) used(e.mesh);
+    for (const world::Kit& k : scene.kits) {
+        for (const world::KitPiece& p : k.pieces) used(p.mesh);
+    }
+    for (const world::ScatterLayer& l : scene.scatter) {
+        for (const world::ScatterItem& i : l.items) used(i.mesh);
+    }
+    for (const world::BuildingSet& s : scene.building_sets) {
+        for (const world::BuildingPiece& p : s.pieces) used(p.mesh);
+    }
+    for (const world::Prefab& p : scene.prefabs) {
+        for (const world::Entity& e : p.parts) used(e.mesh);
+    }
+    bool any = false;
+    for (const std::string_view one : old) {
+        const std::string file(one);
+        forget_loading(file);
+        if (job(file) != nullptr) continue; // (on its way: somebody asked for it)
+        const auto it = m_by_path.find(file);
+        if (it == m_by_path.end()) continue;
+        release(*it->second);
+        std::erase_if(m_meshes, [&](const std::unique_ptr<Mesh>& m) { return m.get() == it->second; });
+        m_by_path.erase(it);
+        any = true;
+    }
+    m_superseded.erase(m_superseded.begin(), keep);
+    if (any) ++m_made_version;
+}
+
+MeshLibrary::Loaded MeshLibrary::load_made(std::string_view path) {
+    m_making_quietly = (is_model_path(path) || is_block_path(path)) && job(std::string(path)) == nullptr;
+    const Loaded out = load(path);
+    m_making_quietly = false;
+    return out;
+}
+
 MeshLibrary::Loaded MeshLibrary::load(std::string_view path) {
+    give_model(normalize(path));
+    if (path.starts_with('@')) std::erase(m_superseded, path); // (drawn again)
     if (const Mesh* mesh = find(path); mesh != nullptr && !mesh->resting) {
         return {mesh, {}};
     }
@@ -1580,6 +1656,7 @@ MeshLibrary::Loaded MeshLibrary::load(std::string_view path) {
 
 MeshLibrary::Loaded MeshLibrary::reload(std::string_view path) {
     const std::string file = normalize(path);
+    give_model(file);
     // (One on its way may have read the file before it changed: let go, and read anew.)
     let_go(file);
     const Loaded again = import(file, const_cast<Mesh*>(find_normalized(file)));
@@ -2310,17 +2387,27 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& a
             }
             imported = cut_piece_import(*cut_made, cut_piece, cut_faces);
         } else {
+            const bool model = is_model_path(path);
+            const std::shared_ptr<const geometry::ImportResult> given = model ? given_model(path) : nullptr;
+            if (model && given == nullptr) return fail(path + ": no such model (or an older version of it)");
             const std::optional<Vec3> box = box_size(path);
             if (!box && path.starts_with(k_box_prefix)) return fail(path + ": not a box's name (\"@box/<width>x<height>x<depth>\", whole millimetres)");
+            const std::optional<Block> block = block_from_path(path);
+            if (!block && is_block_path(path)) return fail(path + ": not a block's name (\"@block/<shape>/<width>x<height>x<depth>\", whole millimetres; add_block makes them)");
+            if (block) {
+                if (std::string why = block_problem(*block); !why.empty()) return fail(path + ": " + why);
+            }
             const std::optional<Wedge> wedge = wedge_size(path);
             if (!wedge && path.starts_with(k_wedge_prefix)) {
                 return fail(path + ": not a wedge's name (\"@wedge/<width>x<height>x<height>x<depth>\", whole millimetres, and its mapping if any)");
             }
             // (A file read to be stretched is read once for all its stretches: the cuts' kept copy.)
             std::string kept_why;
-            const CutSource kept = stretched && !box && !wedge && !is_assembly_file(path) ? cut_source(path, false, kept_why) : CutSource{};
+            const CutSource kept = stretched && !box && !wedge && !block && !model && !is_assembly_file(path) ? cut_source(path, false, kept_why) : CutSource{};
             if (kept.read != nullptr) imported = *kept.read;
-            else imported = box     ? box_import(*box)
+            else imported = given ? *given
+                       : block   ? block_import(*block)
+                       : box     ? box_import(*box)
                        : wedge ? wedge_import(*wedge)
                        : geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
             if (imported.ok()) stamp = stamp_of(imported.mesh, imported.triangle_materials);
@@ -2498,6 +2585,23 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& a
                     if (!std::isnan(openings[p][0])) break;
                 }
             }
+        }
+    }
+    // (The pink inner corners of a character's eyes, wet under the tear line's shells, which are not drawn.)
+    std::vector<std::vector<std::array<float, 4>>> eye_corners(sources.size());
+    float tears = 0.0f;
+    if (cc && in_parts) {
+        std::vector<u16> shells;
+        for (usize m = 0; m < imported.materials.size() && m < geometry::k_default_material; ++m) {
+            const CcMaterial* material = imported.materials[m].triangles != 0 ? cc_of(static_cast<u16>(m)) : nullptr;
+            if (material == nullptr || material->shader != CcShader::tearline || cc_tear_strength(*material) <= 0.0f) continue;
+            shells.push_back(static_cast<u16>(m));
+            tears = std::max(tears, cc_tear_strength(*material));
+        }
+        for (usize p = 0; p < sources.size() && !shells.empty(); ++p) {
+            const CcMaterial* material = sources[p].material != geometry::k_default_material ? cc_of(sources[p].material) : nullptr;
+            if (material == nullptr || material->shader != CcShader::skin) continue;
+            eye_corners[p] = cc_eye_corners(imported.mesh, imported.triangle_materials, sources[p].material, shells);
         }
     }
     step("clusters");
@@ -2785,6 +2889,10 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& a
                 if (part.material->eye && !part.hidden && !std::isnan(lid_angles[p])) {
                     cc_lid_shade(*cc, name, lid_angles[p], openings[p][0], openings[p][1], *part.material->eye);
                     cc_tear_line(*cc, name, lid_angles[p], *part.material->eye);
+                }
+                if (part.material->skin && !eye_corners[p].empty()) {
+                    part.material->skin->shine.wet_spots = eye_corners[p];
+                    part.material->skin->shine.wet = tears;
                 }
                 // Eyelashes cast no shadow (world::Material::casts_shadow); drawn solid they keep theirs.
                 part.material->casts_shadow = !(part.cut_out && (material->lash_node || named_as_lashes(name)));
@@ -3231,7 +3339,7 @@ MeshLibrary::Loaded MeshLibrary::commit(Prepared& prepared, Mesh* replace, bool 
     Mesh* const made = m_meshes.back().get();
     m_by_path[made->path] = made;
     if (choppable) commit_chops(*made, prepared);
-    if (!within) ++m_version;
+    if (!within) ++(m_making_quietly ? m_made_version : m_version);
     return {made, {}};
 }
 
@@ -3252,6 +3360,7 @@ MeshLibrary::Loading MeshLibrary::how_far(const Job& job) {
 
 MeshLibrary::Loading MeshLibrary::load_later(std::string_view path, bool again, bool ahead) {
     const std::string file = normalize(path);
+    give_model(file);
     const Mesh* const there = find_normalized(file);
     // (Resting: asked for, it is woken; the answer is done once it is drawn again.)
     if (there != nullptr && there->resting && !again) {

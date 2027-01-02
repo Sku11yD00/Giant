@@ -1,6 +1,8 @@
 // PhysicsWorld on Jolt: layers, the job system bridge and the conversions.
 #include "giant/sim/physics.h"
 
+#include "hull_distance.h"
+
 #include "giant/core/assert.h"
 #include "giant/core/log.h"
 #include "giant/world/water.h"
@@ -12,6 +14,8 @@
 #include <Jolt/Core/IssueReporting.h>
 #include <Jolt/Core/JobSystemWithBarrier.h>
 #include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Geometry/ConvexSupport.h>
+#include <Jolt/Geometry/GJKClosestPoint.h>
 #include <Jolt/Physics/Body/BodyActivationListener.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyFilter.h>
@@ -28,6 +32,7 @@
 #include <Jolt/Physics/Collision/CollidePointResult.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/ManifoldBetweenTwoFaces.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
@@ -2415,6 +2420,8 @@ struct PhysicsWorld::Impl {
         // Plain types, not Jolt's SIMD ones (no alignment padding).
         Vec3 velocity{}; // how it moved in the last step (Jolt keeps the speed asked for)
         float vertical = 0.0f; // the speed up it was given in the last step
+        float ground_rise = 0.0f; // the speed up of what it stood on, as its last step began
+        Vec3 along{}; // what it goes along with (see Deck), as its last step began: what it stood on, or hopped off
         DVec3 previous{}; // where it was before the last step
         bool held = false;
         // Climbing (CharacterInput::climb): on the wall with this normal (flat, unit).
@@ -2535,6 +2542,144 @@ struct PhysicsWorld::Impl {
         }
     }
     bool is_character_body(JPH::BodyID b) const { return character_bodies.contains(b.GetIndexAndSequenceNumber()); }
+    // Who stands on something that moves (a boat's deck, a lift) takes its step as if that stood still and all else went
+    // past it, and is carried along with it once all have stepped (`carried_along`). Stepped as the world sees it, what
+    // it meets would be where it was a step ago and itself ahead of that by the deck's way, and how far it got be judged
+    // with that way in it: no step is climbed on a deck faster than one walks.
+    // One in the air goes on so with what they hopped off, and who stands on somebody goes with them.
+    static bool aboard(const Character& c, JPH::BodyID deck) { return !deck.IsInvalid() && c.body->GetGroundBodyID() == deck; }
+    // (Padded to what its vectors are aligned to: meant, C4324.)
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324)
+#endif
+    struct Deck final : JPH::CharacterContactListener {
+        const Impl* impl = nullptr;
+        JPH::BodyID id;
+        JPH::RVec3 centre = JPH::RVec3::sZero(); // of what is stood on, and how it moves
+        JPH::Vec3 linear = JPH::Vec3::sZero();
+        JPH::Vec3 angular = JPH::Vec3::sZero();
+        void OnAdjustBodyVelocity(const JPH::CharacterVirtual*, const JPH::Body& body, JPH::Vec3& v, JPH::Vec3& w) override {
+            // (Others' own bodies are put where they are, with no speed: theirs is what carries them.)
+            if (const auto it = impl->character_bodies.find(body.GetID().GetIndexAndSequenceNumber()); it != impl->character_bodies.end()) {
+                v = aboard(*it->second, id) ? JPH::Vec3::sZero() : to_jolt(it->second->along) - linear - angular.Cross(JPH::Vec3(body.GetCenterOfMassPosition() - centre));
+                w = JPH::Vec3::sZero(); // (round: how they turn is nothing to who meets them)
+                return;
+            }
+            v -= linear + angular.Cross(JPH::Vec3(body.GetCenterOfMassPosition() - centre));
+            w -= angular;
+        }
+    };
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+    Deck deck;
+    struct Ride {
+        Character* who = nullptr;
+        JPH::BodyID on;
+        Vec3 speed{};
+    };
+    std::vector<Ride> carried_along; // in this step
+    // What may be in the way of one carried along: all that does not go with it (the deck itself, others aboard,
+    // what is loaded on it).
+    struct PassedBy final : JPH::BodyFilter {
+        const Impl& impl;
+        JPH::BodyID deck;
+        JPH::Vec3 speed;
+        const NotItsOwn& others;
+        PassedBy(const Impl& i, JPH::BodyID on, JPH::Vec3Arg v, const NotItsOwn& o) : impl(i), deck(on), speed(v), others(o) {}
+        bool ShouldCollide(const JPH::BodyID& id) const override {
+            if (id == deck || !others.ShouldCollide(id)) return false;
+            const auto it = impl.character_bodies.find(id.GetIndexAndSequenceNumber());
+            if (it == impl.character_bodies.end()) return true;
+            if (aboard(*it->second, deck)) return false;
+            const JPH::Vec3 along = to_jolt(it->second->along);
+            const float apart = along.LengthSq() > 0.0f ? k_passing : k_ashore;
+            return (along - speed).LengthSq() > apart * apart;
+        }
+        bool ShouldCollideLocked(const JPH::Body& b) const override {
+            return !b.IsSensor() && (b.IsStatic() || (b.GetLinearVelocity() - speed).LengthSq() > k_passing * k_passing || impl.is_character_body(b.GetID()));
+        }
+    };
+    static constexpr float k_ashore = 0.1f;  // m/s; carried faster than that, one meets those who stand on still ground on the way
+    static constexpr float k_carried = 1.0f; // m/s; slower, a light thing stood on is taken as the world sees it
+    static constexpr float k_off = 8.0f;     // m/s; going so much otherwise, one in the air has left what it hopped off
+    static constexpr float k_throws_up = 3.5f; // m/s; what goes up faster and stops lets go of who stands on it
+    static constexpr float k_passing = 3.0f; // m/s; slower past each other, they meet in their own steps
+    // What it goes along with in this step, at `ground` what it stands on; none: false (else `deck` is that).
+    bool on_deck(Character& c, const JPH::Vec3& ground) {
+        const JPH::CharacterVirtual& cv = *c.body;
+        const JPH::Vec3 was = to_jolt(c.along);
+        c.along = {};
+        deck.impl = this;
+        deck.id = {};
+        deck.linear = deck.angular = JPH::Vec3::sZero();
+        deck.centre = cv.GetPosition();
+        if (cv.GetGroundBodyID().IsInvalid()) { // in the air: until it lands, or something stopped it
+            const JPH::Vec3 over(c.velocity.x - was.GetX(), 0.0f, c.velocity.z - was.GetZ());
+            if (over.LengthSq() > k_off * k_off) return false;
+            deck.linear = JPH::Vec3(was.GetX(), 0.0f, was.GetZ());
+        } else if (is_character_body(cv.GetGroundBodyID())) {
+            deck.linear = ground;
+        } else {
+            if (!(ground.LengthSq() > 1e-6f)) return false;
+            const JPH::BodyLockRead lock(system.GetBodyLockInterface(), cv.GetGroundBodyID());
+            if (!lock.Succeeded()) { // (taken away from under it)
+                deck.linear = JPH::Vec3(was.GetX(), 0.0f, was.GetZ());
+                c.along = from_jolt(deck.linear);
+                return deck.linear.LengthSq() > 1e-6f;
+            }
+            if (lock.GetBody().IsStatic()) return false;
+            const JPH::Body& on = lock.GetBody();
+            if (on.IsDynamic() && on.GetMotionProperties()->GetInverseMass() * cv.GetMass() > 1.0f) {
+                // (What is lighter than who stands on it, a box, a plank, somebody lying there, trembles under the
+                // weight: only the way it is carried itself counts.)
+                deck.linear = JPH::Vec3(ground.GetX(), 0.0f, ground.GetZ());
+                if (!(deck.linear.LengthSq() > k_carried * k_carried)) return false;
+            } else {
+                deck.id = on.GetID();
+                deck.centre = on.GetCenterOfMassPosition();
+                deck.linear = on.GetLinearVelocity();
+                deck.angular = on.GetAngularVelocity();
+            }
+        }
+        c.along = from_jolt(deck.id.IsInvalid() ? deck.linear : ground);
+        return to_jolt(c.along).LengthSq() > 1e-6f;
+    }
+    void carry_along(float dt) {
+        const auto broad = system.GetDefaultBroadPhaseLayerFilter(layers::moving);
+        const auto layer = system.GetDefaultLayerFilter(layers::moving);
+        for (const Ride& r : carried_along) {
+            Character& c = *r.who;
+            JPH::CharacterVirtual& cv = *c.body;
+            const JPH::Vec3 speed = to_jolt(r.speed), by = speed * dt;
+            const NotItsOwn others(*this, c.desc.user, &c);
+            const PassedBy passed(*this, r.on, speed, others);
+            struct Any final : JPH::CastShapeCollector {
+                bool met = false;
+                void AddHit(const JPH::ShapeCastResult&) override {
+                    met = true;
+                    ForceEarlyOut();
+                }
+            } way;
+            const JPH::RShapeCast cast = JPH::RShapeCast::sFromWorldTransform(cv.GetShape(), JPH::Vec3::sOne(), cv.GetCenterOfMassTransform(), by + speed.NormalizedOr(JPH::Vec3::sZero()) * (2.0f * cv.GetCharacterPadding()));
+            system.GetNarrowPhaseQuery().CastShape(cast, {}, cv.GetPosition(), way, broad, layer, passed);
+            if (way.met) { // (a quay's wall, a tunnel's mouth: along it, or left behind by what it stood on)
+                const JPH::RVec3 from = cv.GetPosition();
+                const JPH::Vec3 asked = cv.GetLinearVelocity();
+                cv.SetLinearVelocity(speed);
+                cv.Update(dt, JPH::Vec3::sZero(), broad, layer, passed, {}, temp);
+                const JPH::Vec3 went(cv.GetPosition() - from);
+                c.velocity = from_jolt(to_jolt(c.velocity) - speed + went / dt);
+                cv.SetLinearVelocity(asked);
+                cv.RefreshContacts(broad, layer, others, {}, temp);
+            } else {
+                cv.SetPosition(cv.GetPosition() + by);
+            }
+            cv.UpdateGroundVelocity(); // (where it is now)
+        }
+        carried_along.clear();
+    }
     void index_character(const Character& c) { character_bodies.insert_or_assign(c.body->GetInnerBodyID().GetIndexAndSequenceNumber(), &c); }
     CharacterId next_character = 1;
 
@@ -2561,6 +2706,7 @@ struct PhysicsWorld::Impl {
     // how high it lifts the seas at most (sea_lift: the highest sea's waves).
     world::Swell swell;
     double swell_seconds = 0.0;
+    std::vector<PhysicsWorld::BodyRipple> ripples; // set_water_ripples, by body
     float sea_lift = 0.0f;
     double woken_reach = 0.0; // the swell's reach when sleepers in the seas were last woken
     // How far over its still level any sea may rise now.
@@ -2943,6 +3089,13 @@ struct PhysicsWorld::Impl {
             // between steps): most bodies are in no water.
             std::optional<world::WaterHere> here;
             bool roofed_over = false; // (in a room under the water: not dry)
+            const PhysicsWorld::BodyRipple* ripple = nullptr;
+            if (!ripples.empty()) {
+                const BodyId own = to_id(id);
+                const auto at = std::lower_bound(ripples.begin(), ripples.end(), own,
+                                                 [](const PhysicsWorld::BodyRipple& r, BodyId body) { return r.body < body; });
+                if (at != ripples.end() && at->body == own) ripple = &*at;
+            }
             {
                 const JPH::BodyLockRead look(system.GetBodyLockInterfaceNoLock(), id);
                 if (!look.Succeeded() || !look.GetBody().IsDynamic()) continue;
@@ -2950,7 +3103,9 @@ struct PhysicsWorld::Impl {
                 const JPH::RVec3 centre = b.GetCenterOfMassPosition();
                 const JPH::AABox& box = b.GetWorldSpaceBounds();
                 here = water_over(static_cast<double>(centre.GetX()), static_cast<double>(centre.GetZ()),
-                                  static_cast<double>(box.mMin.GetY()));
+                                  // (A small wave standing over the still level still holds it: a thin plank lies
+                                  // less deep than one lifts it, and fell off every crest.)
+                                  static_cast<double>(box.mMin.GetY()) - (ripple != nullptr ? std::max(static_cast<double>(ripple->height), 0.0) : 0.0));
                 // All under: a roof between it and the surface keeps the water out.
                 if (here && static_cast<double>(box.mMax.GetY()) < static_cast<double>(here->level) &&
                     roofed(JPH::RVec3(centre.GetX(), static_cast<JPH::Real>(box.mMax.GetY()) + 0.01f, centre.GetZ()),
@@ -2962,6 +3117,11 @@ struct PhysicsWorld::Impl {
             if (!here) {
                 if (!roofed_over) seen_dry(id);
                 continue;
+            }
+            if (ripple != nullptr) {
+                here->level += ripple->height;
+                here->slope_x += ripple->slope_x;
+                here->slope_z += ripple->slope_z;
             }
             const JPH::BodyLockWrite lock(system.GetBodyLockInterface(), id);
             if (!lock.Succeeded()) continue;
@@ -3006,7 +3166,13 @@ struct PhysicsWorld::Impl {
                         e.speed = against;
                         e.across = std::hypot(v.GetX(), v.GetZ());
                         e.mass = own_mass(b);
-                        e.size = std::max(box.mMax.GetX() - box.mMin.GetX(), box.mMax.GetZ() - box.mMin.GetZ());
+                        const float bx = box.mMax.GetX() - box.mMin.GetX(), bz = box.mMax.GetZ() - box.mMin.GetZ();
+                        e.size = std::max(bx, bz);
+                        // (A log lying askew fills little of its box: no wider than its own two longest sides.)
+                        const JPH::Vec3 own = b.GetShape()->GetLocalBounds().GetSize();
+                        const float least = std::min({own.GetX(), own.GetY(), own.GetZ()});
+                        const float sides = least > 0.0f ? own.GetX() * own.GetY() * own.GetZ() / least : 0.0f;
+                        e.round = std::sqrt(std::max(std::min(bx * bz, sides), 0.0f));
                     }
                 }
             }
@@ -3081,7 +3247,8 @@ struct PhysicsWorld::Impl {
             if (!(large > most * 0.5f) || !std::isfinite(large)) return std::isfinite(large) ? v : Vec3{};
             const Vec3 unit = v * (1.0f / large);
             const float l = length(unit) * large;
-            return l > most ? unit * (0.999f * most / length(unit)) : v;
+            // (As fast as it may by this sum is over it by Jolt's own, one time in many: what flew apart at full spin.)
+            return l > 0.999f * most ? unit * (0.999f * most / length(unit)) : v;
         };
         s.mLinearVelocity = to_jolt(within(d.linear_velocity, s.mMaxLinearVelocity));
         s.mAngularVelocity = to_jolt(within(d.angular_velocity, s.mMaxAngularVelocity));
@@ -3737,6 +3904,7 @@ struct PhysicsWorld::Impl {
             c.climbing = false;
         }
         if (climb_step(c, dt)) {
+            c.along = {};
             c.swimming = false; // (holding on, out of it)
             return;
         }
@@ -3747,6 +3915,7 @@ struct PhysicsWorld::Impl {
                 c.swimming = false;
                 return;
             }
+            c.along = {};
             swim_step(c, water_here, dt);
             return;
         }
@@ -3757,7 +3926,10 @@ struct PhysicsWorld::Impl {
         // How it really moved: a wall, a ceiling or a slope stopped what it asked for.
         JPH::Vec3 v = to_jolt(c.velocity);
         const JPH::Vec3 was = v;
-        const JPH::Vec3 ground = cv.GetGroundVelocity();
+        JPH::Vec3 ground = cv.GetGroundVelocity();
+        if (const auto under = character_bodies.find(cv.GetGroundBodyID().GetIndexAndSequenceNumber()); under != character_bodies.end()) {
+            ground = to_jolt(under->second->along); // (somebody's own body has no speed)
+        }
         JPH::Vec3 want = asks(c);
         if (calm) {
             const JPH::Vec3 over_ground(v.GetX() - ground.GetX(), 0.0f, v.GetZ() - ground.GetZ());
@@ -3774,7 +3946,12 @@ struct PhysicsWorld::Impl {
         }
         // Not on its way up off the ground (a jump), by the speed it was
         // given: walking up a slope rises without leaving it.
-        const bool towards_ground = c.vertical - ground.GetY() < 0.1f;
+        // (What it stands on may start down all at once, or stop going up, a lift: it goes down with that as down a step.
+        // What goes up faster throws it, and so does what is loose: a plank, a crate kicked from under it.)
+        const bool sinks = ground.GetY() < c.ground_rise && c.ground_rise < k_throws_up && (c.ground_rise - ground.GetY()) * dt < c.desc.step_height &&
+                           system.GetBodyInterface().GetMotionType(cv.GetGroundBodyID()) != JPH::EMotionType::Dynamic;
+        const bool towards_ground = c.vertical - (sinks ? c.ground_rise : ground.GetY()) < 0.1f;
+        c.ground_rise = ground.GetY();
         JPH::Vec3 out;
         // On ground it can walk, gravity presses it into the ground and no more: none of it along a
         // slope, down which it would creep (a giant's instep) while standing still.
@@ -3825,18 +4002,29 @@ struct PhysicsWorld::Impl {
         // A fall's speed has an end (air): no endless speed-up into a world still empty.
         out.SetY(std::clamp(out.GetY(), -k_max_character_speed, k_max_character_speed));
         c.vertical = out.GetY();
-        cv.SetLinearVelocity(out);
+        const JPH::BodyID on = cv.GetGroundBodyID();
+        const bool rides = on_deck(c, ground);
+        const JPH::Vec3 along = rides ? to_jolt(c.along) : JPH::Vec3::sZero();
+        const JPH::Vec3 over_deck = out - along;
+        if (rides) cv.SetListener(&deck);
+        cv.SetLinearVelocity(over_deck);
         JPH::CharacterVirtual::ExtendedUpdateSettings update;
         update.mStickToFloorStepDown = JPH::Vec3(0.0f, -std::max(c.desc.step_height, 0.05f), 0.0f);
         update.mWalkStairsStepUp = JPH::Vec3(0.0f, c.desc.step_height, 0.0f);
         const JPH::RVec3 from = cv.GetPosition();
         cv.ExtendedUpdate(dt, gravity, update, system.GetDefaultBroadPhaseLayerFilter(layers::moving),
                           system.GetDefaultLayerFilter(layers::moving), NotItsOwn(*this, c.desc.user, &c), {}, temp);
-        const bool over = towards_ground && !calm && over_corner(c, from, out, want, gravity, dt);
+        const bool over = towards_ground && !calm && over_corner(c, from, over_deck, want, gravity, dt);
         c.velocity = from_jolt(JPH::Vec3(cv.GetPosition() - from) / dt);
         if (over) { // (put down on the edge's rim it may be pushed off it: no speed of its own, which would build up step by step)
-            const float fast = std::hypot(c.velocity.x, c.velocity.z), most = std::hypot(out.GetX(), out.GetZ());
+            const float fast = std::hypot(c.velocity.x, c.velocity.z), most = std::hypot(over_deck.GetX(), over_deck.GetZ());
             if (fast > most) c.velocity = {c.velocity.x * most / fast, c.velocity.y, c.velocity.z * most / fast};
+        }
+        if (rides) {
+            cv.SetListener(nullptr);
+            cv.SetLinearVelocity(out);
+            c.velocity = from_jolt(to_jolt(c.velocity) + along);
+            carried_along.push_back({&c, on, from_jolt(along)});
         }
         if (calm) { // (pushed out of what it grew into: no run into it)
             c.against.clear();
@@ -5027,6 +5215,7 @@ u32 PhysicsWorld::step(double seconds) {
                 // (Held: not moved, so wet or not as it was: let go in the water, no splash. Carried:
                 // as where it is carried, after the step.)
             }
+            if (!c.carrier.IsInvalid() || c.held) c.along = c.held ? Vec3{} : c.velocity;
             if (!c.carrier.IsInvalid()) {
                 c.jump_wait = 0.0f; // (carried after the step, below)
             } else if (!c.held) {
@@ -5052,7 +5241,7 @@ u32 PhysicsWorld::step(double seconds) {
                     e.speed = down - c.surface_fall;
                     e.across = std::isfinite(across) ? across : 0.0f;
                     e.mass = c.desc.mass;
-                    e.size = 2.0f * c.desc.radius;
+                    e.size = e.round = 2.0f * c.desc.radius;
                 }
                 c.was_wet = wet;
             } else {
@@ -5060,6 +5249,7 @@ u32 PhysicsWorld::step(double seconds) {
                 c.jump_wait = std::max(0.0f, c.jump_wait - static_cast<float>(k_step_seconds));
             }
         }
+        m_impl->carry_along(static_cast<float>(k_step_seconds));
         m_impl->steady(static_cast<float>(k_step_seconds));
         m_impl->keep_middles();
         m_impl->let_ride();
@@ -5165,6 +5355,34 @@ void PhysicsWorld::set_part_of(BodyId body, u64 user) {
     } else {
         m_impl->part_of_user[body] = user;
     }
+}
+
+float distance_to_hull(std::span<const Vec3> corners, const Vec3& scale, const Vec3& from) {
+    if (corners.empty()) return std::numeric_limits<float>::max();
+    // (From the point itself: near it the numbers are small, and exact.)
+    struct Corners {
+        std::span<const Vec3> all;
+        Vec3 scale, from;
+        Vec3 at(usize i) const { return Vec3{all[i].x * scale.x, all[i].y * scale.y, all[i].z * scale.z} - from; }
+        JPH::Vec3 GetSupport(JPH::Vec3Arg way) const {
+            const Vec3 d{way.GetX(), way.GetY(), way.GetZ()};
+            usize best = 0;
+            float most = -std::numeric_limits<float>::max();
+            for (usize i = 0; i < all.size(); ++i) {
+                if (const float along = dot(at(i), d); along > most) {
+                    most = along;
+                    best = i;
+                }
+            }
+            return to_jolt(at(best));
+        }
+    };
+    const Corners hull{corners, scale, from};
+    JPH::GJKClosestPoint gjk;
+    JPH::Vec3 apart = to_jolt(hull.at(0)), on_hull, on_point;
+    if (apart.IsNearZero()) return 0.0f;
+    const float squared = gjk.GetClosestPoints(hull, JPH::PointConvexSupport{JPH::Vec3::sZero()}, 1e-4f, FLT_MAX, apart, on_hull, on_point);
+    return squared < FLT_MAX ? std::sqrt(squared) : std::numeric_limits<float>::max();
 }
 
 float PhysicsWorld::mass(BodyId body) const {
@@ -5360,6 +5578,7 @@ void PhysicsWorld::set_character_position(CharacterId id, const DVec3& position)
     it->second.drawn = false; // (drawn there at once, nothing eased)
     it->second.body->SetLinearVelocity(JPH::Vec3::sZero());
     it->second.velocity = {};
+    it->second.along = {};
     it->second.vertical = 0.0f;
     it->second.jump_wait = 0.0f;
     it->second.climbing = false;
@@ -5660,6 +5879,22 @@ void PhysicsWorld::set_swell(const world::Swell& swell, double seconds) {
         m_impl->woken_reach = reach;
     } else if (reach < m_impl->woken_reach) {
         m_impl->woken_reach = reach; // (fallen: what it left falls, awake as it rides)
+    }
+}
+
+void PhysicsWorld::set_water_ripples(std::span<const BodyRipple> given) {
+    std::vector<BodyRipple>& ripples = m_impl->ripples;
+    ripples.clear();
+    for (const BodyRipple& r : given) {
+        if (r.body == k_no_body || !std::isfinite(r.height) || !std::isfinite(r.slope_x) || !std::isfinite(r.slope_z)) continue;
+        ripples.push_back(r);
+    }
+    std::sort(ripples.begin(), ripples.end(), [](const BodyRipple& a, const BodyRipple& b) { return a.body < b.body; });
+    for (const BodyRipple& r : ripples) {
+        if (std::fabs(r.height) < 0.01f && std::hypot(r.slope_x, r.slope_z) < 0.02f) continue;
+        const JPH::BodyID id = from_id(r.body);
+        if (!m_impl->bodies_interface().IsAdded(id) || m_impl->bodies_interface().IsActive(id)) continue;
+        if (m_impl->bodies_interface().GetMotionType(id) == JPH::EMotionType::Dynamic) m_impl->bodies_interface().ActivateBody(id);
     }
 }
 

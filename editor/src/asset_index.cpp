@@ -145,15 +145,16 @@ AssetTypes default_asset_types() {
         if (!drop.unpaintable.empty()) return AssetUse{"", {}, drop.unpaintable};
         const TextureMap guess = texture_map_for(std::string_view(path).substr(path.find_last_of('/') + 1));
         if (guess.map.empty()) {
-            return AssetUse{"", {}, "Not a map a material takes (height, specular, gloss and emissive images are not)"};
+            return AssetUse{"", {}, "Not a map a material takes (height, specular and gloss images are not)"};
         }
         const std::string map(guess.map);
         ai::Json args{{"id", drop.entity}, {"maps", {{map, path}}}};
-        std::string what = map == "base_color" ? "colour" : map == "roughness_metal" ? "packed roughness-metal" : map;
+        std::string what = map == "base_color" ? "colour" : map == "roughness_metal" ? "packed roughness-metal" : map == "emissive" ? "glow" : map;
         // The plain value the map multiplies, made 1 so it shows as painted.
         if (map == "base_color") args["base_color"] = ai::Json::array({1.0, 1.0, 1.0});
         if (map == "roughness" || map == "roughness_metal") args["roughness"] = 1.0;
         if (map == "metallic" || map == "roughness_metal") args["metallic"] = 1.0;
+        if (map == "emissive" && !drop.glows) args["emissive"] = ai::Json::array({1.0, 1.0, 1.0}); // (one that glows keeps its brightness)
         if (map == "normal") args["maps"]["normal_green_down"] = guess.green_down; // (never kept from the last one)
         // A separate roughness or metal map is read only without a packed one: it takes that one's place.
         if ((map == "roughness" || map == "metallic") && drop.packed_map) {
@@ -249,7 +250,7 @@ TextureMap texture_map_for(std::string_view file_name) {
         // Maps no material here takes.
         {"height", ""}, {"disp", ""}, {"displacement", ""}, {"bump", ""}, {"parallax", ""}, {"gloss", ""},
         {"glossiness", ""}, {"smoothness", ""}, {"metallicsmoothness", ""}, {"maskmap", ""}, {"specular", ""},
-        {"spec", ""}, {"cavity", ""}, {"emissive", ""}, {"emission", ""}, {"translucency", ""}, {"sss", ""},
+        {"spec", ""}, {"cavity", ""}, {"emissive", "emissive"}, {"emission", "emissive"}, {"emissivecolor", "emissive"}, {"emis", "emissive"}, {"emit", "emissive"}, {"selfillum", "emissive"}, {"translucency", ""}, {"sss", ""},
         {"curvature", ""}, {"id", ""},
     };
     // The last word decides (suffixes name maps: "metal_plate_diff" is a colour map, "metal_plate" a picture

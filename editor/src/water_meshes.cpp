@@ -807,6 +807,8 @@ render::WaterLook water_look(const world::Water& w) {
         const float t = std::clamp((l.waves - 0.3f) / 0.7f, 0.0f, 1.0f);
         l.caps = w.kind == world::WaterKind::river ? 0.0f : t * t * (3.0f - 2.0f * t);
     }
+    l.litter = w.kind == world::WaterKind::sea ? 0.0f : w.litter;
+    l.flow = w.kind == world::WaterKind::river ? w.flow : 0.0f;
     return l;
 }
 
@@ -1283,39 +1285,51 @@ void WaterMeshes::update(std::span<const world::Water> water, const Ground& grou
                 for (usize q = 0; q + 1 < n; ++q) {
                     if (!(stretch_rapids[q] > 0.0f) || in_fall[q] != 0 || !(drop_of(q) > 0.0)) continue;
                     const float white = stretch_rapids[q];
-                    // How far it has come down as one rapid with those before it (after it): about as white at least
-                    // (half), so that small steps joined by water a little steep do not add up to a great one.
+                    // How far it has come down as one rapid with those before it (after it): as far as they are about
+                    // as white (by degrees, as above), so that small steps joined by water a little steep do not add up to
+                    // a great one.
+                    struct Fell {
+                        double drop, run;
+                    };
                     const auto fell = [&](usize e, bool above) {
-                        double drop = drop_of(q);
+                        double drop = drop_of(q), run = run_at(q);
                         const double enough = std::max(1.0, static_cast<double>(w.path[e].width) / k_white_carried);
                         for (usize p = q; drop < enough;) {
                             if (above ? p == 0 : p + 2 >= n) break;
                             p = above ? p - 1 : p + 1;
                             if (no_run(p)) continue;
-                            if (in_fall[p] != 0 || !(drop_of(p) > 0.0) || !(stretch_rapids[p] >= 0.5f * white)) break;
-                            drop += drop_of(p);
+                            if (in_fall[p] != 0 || !(drop_of(p) > 0.0)) break;
+                            const double like = std::clamp((static_cast<double>(stretch_rapids[p] / white) - 0.25) * 2.0, 0.0, 1.0);
+                            const double part = like * like * (3.0 - 2.0 * like);
+                            if (!(part > 0.0)) break;
+                            drop += part * drop_of(p);
+                            run += part * run_at(p);
                         }
-                        return drop;
+                        return Fell{drop, run};
                     };
-                    const auto length_at = [&](usize e, double drop, double by_drop) {
+                    const auto length_at = [&](usize e, const Fell& is, double by_drop, double share) {
                         const double over = static_cast<double>(w.path[e].width) - k_white_broad_from;
                         if (!(over > 0.0)) return 0.0;
                         const double broad = k_white_broad * over;
                         const double length = broad + std::max(by_drop - broad, 0.0) * std::clamp(over / k_white_broad_whole, 0.0, 1.0);
-                        return std::min(length * std::clamp((drop - 0.5) / 0.5, 0.0, 1.0), k_white_broad_most);
+                        // (One that came down less than a metre, as far as it did: over half its own length each way at most.
+                        // Over its drop alone its patches, 16 m long, were all cut off at one line across the river, PC
+                        // water_place12. A short step stays one: no white stairs.)
+                        const double low = std::min(0.5 * is.run, share * length);
+                        return std::min(low + (share * length - low) * std::clamp((is.drop - 0.5) / 0.5, 0.0, 1.0), k_white_broad_most);
                     };
                     const auto next_calmer = [&](usize p) { return in_fall[p] == 0 && !(stretch_rapids[p] >= white); };
                     if (q + 2 < n && next_calmer(q + 1)) {
-                        const double drop = fell(q + 1, true);
-                        const double by_drop = std::min(std::max(4.0, static_cast<double>(w.path[q + 1].width)), std::max(k_white_carried * drop, 0.5));
-                        const Thinning down{course[q + 1], length_at(q + 1, drop, by_drop), white};
+                        const Fell is = fell(q + 1, true);
+                        const double by_drop = std::min(std::max(4.0, static_cast<double>(w.path[q + 1].width)), std::max(k_white_carried * is.drop, 0.5));
+                        const Thinning down{course[q + 1], length_at(q + 1, is, by_drop, 1.0), white};
                         // (No further than its own fade goes in the stretch below: nothing to add.)
                         if (down.length > std::min(by_drop, 0.5 * run_at(q + 1)) + 1e-6)
                             for (usize p = q + 1; p + 1 < n && next_calmer(p) && course[p] < down.from + down.length; ++p) thinning[p].push_back(down);
                     }
                     if (q > 0 && next_calmer(q - 1)) {
-                        const Thinning up{course[q], -0.5 * length_at(q, fell(q, false), 0.0), white};
-                        if (-up.length > std::min(k_white_gathers, 0.5 * run_at(q - 1)) + 1e-6)
+                        const Thinning up{course[q], -length_at(q, fell(q, false), 0.0, 0.5), white};
+                        if (-up.length > std::min(std::clamp(rapid_below[q], 0.2, k_white_gathers), 0.5 * run_at(q - 1)) + 1e-6)
                             for (usize p = q; p-- > 0 && next_calmer(p) && course[p + 1] > up.from + up.length;) thinning[p].push_back(up);
                     }
                 }

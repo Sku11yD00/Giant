@@ -38,6 +38,7 @@ KNOBS = {
     "no screen reflections": {"screen_space_reflections": False},
     "no reflections": {"reflections": False},
     "no occlusion": {"ambient_occlusion": False},
+    "no near light": {"near_light": False},
     "no contact shadows": {"contact_shadows": False},
     "hard sun edges": {"shadow_softness": 0.0},
     "24 shadow pages": {"shadow_pages_per_frame": 24},
@@ -52,6 +53,7 @@ KNOBS = {
     "no cloud shadows": {"cloud_shadows": False},
     "no bloom": {"bloom": False},
     "no grime": {"grime": False},
+    "local exposure on": {"local_exposure": True},  # (off by default: its cost shows as a negative saving)
     "far field 1500 m": {"far_field_distance": 1500.0},
 }
 # (As lay_graphics_quality lays them over a world's own settings as they come: kept in step by hand;

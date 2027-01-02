@@ -114,6 +114,8 @@ void set_textures(render::Material& r, const TextureLibrary::MaterialRefs& refs,
     r.occlusion_texture = textures.id(refs[3]);
     r.emissive_texture = textures.id(refs[4]);
     r.emissive_mapped = refs[4] != TextureLibrary::k_no_ref;
+    const TextureLibrary::Entry* lit = r.emissive_texture != render::k_no_texture ? textures.entry(refs[4]) : nullptr;
+    r.emissive_average = lit != nullptr ? lit->summary.average_at(0.0f) : Vec3{1.0f, 1.0f, 1.0f};
     r.through_texture = textures.id(refs[5]);
     // The voxel world's view of the base colour texture, while it is drawn.
     const TextureLibrary::Entry* e = r.base_color_texture != render::k_no_texture ? textures.entry(refs[0]) : nullptr;
@@ -166,13 +168,17 @@ u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<con
     const world::ColourShade shade = maps.base_color.empty() ? world::ColourShade{} : maps.shade.drawn();
     const TextureLibrary::Key over = TextureLibrary::normal_key(maps); // (its second normal map, if one is drawn)
     const float over_strength = over.second.empty() ? 0.0f : over.strength;
+    world::SkinShine shine; // (as glossy by area, and as wet, as the skin it lies over)
+    shine.areas = skin.shine.areas;
+    shine.wet_spots = skin.shine.wet_spots;
+    if (!shine.wet_spots.empty()) shine.wet = skin.shine.wet;
     for (usize i = 0; i < out.faces.size(); ++i) {
         const SceneFrame::Face& f = out.faces[i];
-        if (f.entity == entity && f.wrinkles == wrinkles && f.areas == skin.shine.areas && f.shade == shade && f.normal_second == over.second &&
+        if (f.entity == entity && f.wrinkles == wrinkles && f.shine == shine && f.shade == shade && f.normal_second == over.second &&
             f.normal_second_strength == over_strength) {
             return static_cast<u32>(i);
         }
-        // (The entity's mesh or its skin's areas changed: its slot goes on to the new one's, as nothing drawn
+        // (The entity's mesh or its skin's shine changed: its slot goes on to the new one's, as nothing drawn
         // names the old any more.)
         if (out.faces[i].entity == entity) {
             free_slot = static_cast<u32>(i);
@@ -189,7 +195,7 @@ u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<con
     face = {};
     face.entity = entity;
     face.wrinkles = wrinkles;
-    face.areas = skin.shine.areas;
+    face.shine = shine;
     face.shade = shade;
     face.normal_second = over.second;
     face.normal_second_strength = over_strength;
@@ -205,7 +211,7 @@ u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<con
             face.maps[set] = out.textures->request(normal);
             TextureLibrary::Key rough(wrinkles->roughness[set], TextureLibrary::Slot::roughness_metal);
             rough.grey = 1;
-            rough.shine.areas = skin.shine.areas; // (as glossy by area as the skin it lies over)
+            rough.shine = shine;
             rough.normal = wrinkles->normal[set]; // (rougher far off by its own creases, as a material's is by its normal map)
             face.maps[3 + set] = out.textures->request(rough);
             face.maps[6 + set] = out.textures->request(TextureLibrary::colour_key(wrinkles->base_color[set], shade));
@@ -262,7 +268,16 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     const TextureLibrary::MaterialRefs refs = texture_refs(m, textured, out);
     std::copy(refs.begin(), refs.begin() + 4, key.bits + 10);
     key.bits[14] = (terrain ? 1u : 0u) | (ground ? 8u : 0u);
-    key.bits[15] = (w.two_sided ? 1u : 0u) | (w.casts_shadow ? 0u : 2u) | (m.soft_reflections ? 4u : 0u);
+    key.bits[15] = (w.two_sided ? 1u : 0u) | (w.casts_shadow ? 0u : 2u) | (m.soft_reflections ? 4u : 0u) |
+                   (w.glow_light ? 0u : 1u << 22);
+    // (Its glow's motion, to the 128th: only what glows and moves is told apart by it.)
+    const bool glow_moves = w.glow_motion != world::GlowMotion::steady && !terrain && !(m.emissive == Vec3{});
+    const u32 glow_phase = glow_moves && w.glow_motion == world::GlowMotion::flicker ? out.glow_phase % 8u : 0u;
+    if (glow_moves) {
+        key.bits[15] |= static_cast<u32>(w.glow_motion) << 3 | glow_phase << 5 |
+                        static_cast<u32>(std::clamp(w.glow_dip, 0.0f, 1.0f) * 127.0f + 0.5f) << 8 |
+                        static_cast<u32>(std::clamp(w.glow_speed, 0.0f, world::k_most_glow_speed) * 127.0f + 0.5f) << 15;
+    }
     std::memcpy(&key.bits[16], &w.translucency, 4);
     std::memcpy(&key.bits[17], &w.alpha_cutoff, 4);
     std::memcpy(&key.bits[18], &w.canopy, 4);
@@ -396,7 +411,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     key.bits[14] |= glass ? 2u : 0u;
     if (glass) std::memcpy(&key.bits[16], &m.refraction, 4); // (in translucency's place: glass has none)
     // (The glow of what carries a lamp lit only at night: a material of its own, lit_at_night's.)
-    const bool night_glow = out.carries_night_lamp && !terrain && !(m.emissive == Vec3{});
+    const bool night_glow = (out.carries_night_lamp || w.glow_at_night) && !terrain && !(m.emissive == Vec3{});
     key.bits[14] |= night_glow ? 16u : 0u;
     // How its green turns with the year: a part's own word, else the entity's (every part's, as its wind), else by
     // name. (Only what is two-sided turns by itself: render::turns_as.)
@@ -422,6 +437,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.skin_sized = (key.bits[14] & 4u) != 0u;
         r.two_sided = w.two_sided;
         r.casts_shadow = w.casts_shadow;
+        r.glow_light = w.glow_light;
         r.translucency = w.translucency;
         r.soft_reflections = m.soft_reflections;
         r.through_tinted = through_tinted;
@@ -616,7 +632,10 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         const Vec3 r_base = r.base_color; // (as set_textures finds it, before)
         const float road_dry = road != nullptr ? road->dry_roughness : SceneFrame::k_not_a_road;
         if (out.textures != nullptr) set_textures(r, refs, *out.textures, w.alpha_cutoff, road_dry, r.glass, road != nullptr ? road->image : RoadImageLook{}, r.base_color);
-        if (night_glow) out.night_glows.push_back({static_cast<u32>(out.materials.size()), r.emissive});
+        if (night_glow || glow_moves) {
+            out.moving_glows.push_back({static_cast<u32>(out.materials.size()), r.emissive, night_glow,
+                                        glow_moves ? w.glow_motion : world::GlowMotion::steady, w.glow_dip, w.glow_speed, glow_phase});
+        }
         out.materials.push_back(r);
         out.material_textures.push_back(refs);
         out.material_kind.push_back({w.two_sided, w.alpha_cutoff, w.casts_shadow, r.skin_look, r.eye_look, r.hair_card_look, r.glass, road_dry, road != nullptr ? road->image : RoadImageLook{}, r_base});
@@ -934,6 +953,17 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
         decal.roughness = m.roughness;
         decal.metallic = m.metallic;
         decal.emissive = m.emissive;
+        if (!(m.emissive == Vec3{}) && (out.carries_night_lamp || m.glow_at_night || m.glow_motion != world::GlowMotion::steady)) {
+            // Its glow changes by itself: as a material's would, whose row it follows (lit_at_night).
+            world::Material glow;
+            glow.emissive = m.emissive;
+            glow.glow_motion = m.glow_motion;
+            glow.glow_dip = m.glow_dip;
+            glow.glow_speed = m.glow_speed;
+            glow.glow_at_night = m.glow_at_night;
+            decal.glow_from = material_index(glow, out) + 1;
+            --out.users[decal.glow_from - 1]; // (counted per instance)
+        }
         decal.opacity = d.opacity;
         decal.softness = d.softness;
         decal.shape = decal_shape(d.shape);
@@ -1580,9 +1610,11 @@ const KitMade& kit_made(const world::Kit& kit, std::optional<float> abandoned, K
         m.first_decal = static_cast<u32>(scratch.decals.size());
         m.drawn = world::piece_drawn(p, whole_kit, false, false, false);
         if (!m.drawn) continue;
+        out.glow_phase = static_cast<u32>((i) % 8u);
         out.carries_night_lamp = p.lamp.on && p.lamp.at_night;
         emit(p.shape, p.mesh, p.transform, p.material, p.decal, renderer, meshes, out, scratch);
         out.carries_night_lamp = false;
+        out.glow_phase = 0;
         m.instances = static_cast<u32>(scratch.instances.size()) - m.first_instance;
         m.decals = static_cast<u32>(scratch.decals.size()) - m.first_decal;
         k.glass = k.glass || glass_any(p.shape, p.mesh, p.material, meshes);
@@ -1714,10 +1746,12 @@ void emit_road_props(const world::Scene& scene, const render::Renderer& renderer
                 if (middle < thin) continue;
             }
             const world::Transform t = place(at, piece.transform);
+            out.glow_phase = static_cast<u32>((p->id + i + 1) % 8u);
             out.carries_night_lamp = piece.lamp.on && piece.lamp.at_night;
             emit(piece.shape, piece.mesh, t, piece.material, piece.decal, renderer, meshes, out, cell, render::k_no_mesh,
                  slight(piece), nullptr, nullptr, 0, copy_seed(p->id, i + 1));
             out.carries_night_lamp = false;
+            out.glow_phase = 0;
             emit_lamp(piece.lamp, t, cell, lamp_shadow_id(piece.lamp, lamp_owner, i + 1), piece.shape);
         }
         if (!broken) continue;
@@ -1825,10 +1859,12 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
                 const auto c = out.ropes->find(id);
                 if (c != out.ropes->end()) own = c->second;
             }
+            out.glow_phase = static_cast<u32>((id) % 8u);
             out.carries_night_lamp = e->lamp.on && e->lamp.at_night;
             emit(e->shape, e->mesh, at, e->material, e->decal, renderer, meshes, out, cell, own, moves, own_parts,
                  e->parts.empty() ? nullptr : &e->parts, id, copy_seed(id), blotches);
             out.carries_night_lamp = false;
+            out.glow_phase = 0;
             emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), e->shape);
             if (mirror_shape(e->shape)) emit_mirror(e->mirror, at, cell);
             if (glass_mirrors(*e) && own == render::k_no_mesh) emit_glass(e->shape, e->mesh, e->material, e->parts.empty() ? nullptr : &e->parts, at, meshes, cell);
@@ -1857,6 +1893,17 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
                 const KitMade::Piece& m = made.pieces[i];
                 if (!m.drawn || (m.instances == 0 && m.decals == 0 && !p.lamp.on)) continue;
                 const world::Transform t = place(at, p.transform);
+                if (p.material.glow_motion == world::GlowMotion::flicker) {
+                    // (What flickers does so its own way at each placement: not the copy all of them share.)
+                    out.glow_phase = static_cast<u32>((id + i + 1) % 8u);
+                    out.carries_night_lamp = p.lamp.on && p.lamp.at_night;
+                    emit(p.shape, p.mesh, t, p.material, p.decal, renderer, meshes, out, cell, render::k_no_mesh, moves, nullptr, nullptr, 0,
+                         copy_seed(id, i + 1), blotches);
+                    out.carries_night_lamp = false;
+                    out.glow_phase = 0;
+                    emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1), p.shape);
+                    continue;
+                }
                 for (u32 k = m.first_instance; k < m.first_instance + m.instances; ++k) {
                     render::Instance inst = made.instances[k];
                     inst.position = t.position;
@@ -1894,6 +1941,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             // (A pre-cut file's pieces: the whole look until it breaks, cut pieces once their parent split.)
             if (!world::piece_drawn(p, whole_kit, broken, fell, fell && (*loose)[next].split)) continue;
             const world::Transform t = fell ? (*loose)[next].at : place(at, p.transform);
+            out.glow_phase = static_cast<u32>((i) % 8u);
             out.carries_night_lamp = p.lamp.on && p.lamp.at_night;
             out.abandoned = e->material.grime.abandoned;
             emit(p.shape, p.mesh, t, p.material, p.decal, renderer, meshes, out, cell, render::k_no_mesh,
@@ -1901,6 +1949,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
                  fell ? render::Blotches::own : blotches);
             out.abandoned.reset();
             out.carries_night_lamp = false;
+            out.glow_phase = 0;
             emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1), p.shape);
             glassy = glassy || (e->mirror.glass && !(e->mirror.on && kit->breakable) && glass_any(p.shape, p.mesh, p.material, meshes));
         }
@@ -2230,7 +2279,7 @@ void start_over(const world::Scene& scene, const TerrainMeshes* terrain, const F
     out.where.clear();
     out.lookup.clear();
     out.materials.clear();
-    out.night_glows.clear();
+    out.moving_glows.clear();
     out.skin_looks.clear();
     out.skin_detail.clear();
     out.skin_displacement.clear();
@@ -2545,6 +2594,9 @@ bool same_kit(const world::Kit& a, const world::Kit& b) {
             p.material.season != q.material.season ||
             !(p.material.maps == q.material.maps) || !(p.material.skin == q.material.skin) ||
             !(p.material.eye == q.material.eye) || p.material.casts_shadow != q.material.casts_shadow ||
+            p.material.glow_light != q.material.glow_light || p.material.glow_motion != q.material.glow_motion ||
+            p.material.glow_dip != q.material.glow_dip || p.material.glow_speed != q.material.glow_speed ||
+            p.material.glow_at_night != q.material.glow_at_night ||
             !(p.material.hair_cards == q.material.hair_cards) || p.material.surface != q.material.surface ||
             !(p.material.grime == q.material.grime) ||
             !(p.decal == q.decal) ||
@@ -3284,13 +3336,23 @@ float darkness_out(float sun_elevation_degrees, float cloud_cover) {
     return 3.0f + 9.0f * cover * cover * cover - sun; // (an overcast sky at dusk: lamps come on well before sunset)
 }
 
-std::span<const render::LocalLight> lit_at_night(SceneFrame& frame, float darkness) {
+std::span<const render::LocalLight> lit_at_night(SceneFrame& frame, float darkness, double seconds) {
     // Degrees of sun over which they come up to their whole light, all together (as a street's do),
     // so each and the glow of what carries it (a material the lamps of one kit share) keep step.
     constexpr float k_warm = 0.6f;
     const float share = std::clamp(darkness / k_warm, 0.0f, 1.0f);
-    for (const SceneFrame::NightGlow& g : frame.night_glows) {
-        if (g.material < frame.materials.size()) frame.materials[g.material].emissive = g.emissive * share;
+    for (const SceneFrame::MovingGlow& g : frame.moving_glows) {
+        if (g.material >= frame.materials.size()) continue;
+        // (What blinks never goes wholly out: the renderer keeps what glows listed, and a list that
+        // changed at each blink would be made again each time. A thousandth is not seen.)
+        constexpr float k_least = 1.0f / 1024.0f;
+        const float now = g.motion == world::GlowMotion::steady ? 1.0f : std::max(world::glow_share(g.motion, g.dip, g.speed, seconds, g.phase), k_least);
+        frame.materials[g.material].emissive = g.emissive * ((g.at_night ? share : 1.0f) * now);
+    }
+    if (!frame.moving_glows.empty()) {
+        for (render::Decal& d : frame.decals) {
+            if (d.glow_from != 0 && d.glow_from <= frame.materials.size()) d.emissive = frame.materials[d.glow_from - 1].emissive;
+        }
     }
     const auto night = [](const render::LocalLight& l) { return l.mark == SceneFrame::k_night_lamp; };
     if (share >= 1.0f || std::none_of(frame.lights.begin(), frame.lights.end(), night)) return frame.lights;

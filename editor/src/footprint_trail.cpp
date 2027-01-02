@@ -563,6 +563,7 @@ void FootprintTrail::update(const world::Scene& scene, const AnimationState* ani
                             const world::Ground& weather, bool simulating, u64 runs, double seconds) {
     ++m_frame;
     m_pictures_this_frame = 0;
+    if (seconds > 0.0) m_follows_player = false;
     if (!simulating || scene.identity() != m_scene || runs != m_run) {
         const bool other_scene = scene.identity() != m_scene;
         clear();
@@ -618,6 +619,7 @@ void FootprintTrail::update(const world::Scene& scene, const AnimationState* ani
                 t.right = {};
             }
             if (!t.joints || t.left_joint >= a.model.size() || t.right_joint >= a.model.size()) continue;
+            if (player && id == player->figure) m_follows_player = t.left_sole != nullptr && t.right_sole != nullptr;
             // Its feet's heights at the scene's size (its growth taken out), in its clips' own time.
             const float size = growth != nullptr ? std::max(growth->size(id), 1e-3f) : 1.0f;
             const float tall = std::fabs(at.scale.y) / size;
@@ -629,6 +631,9 @@ void FootprintTrail::update(const world::Scene& scene, const AnimationState* ani
                 if (sole == nullptr) continue;
                 const std::optional<PosedSole> posed = pose_sole(*sole, a.model, at);
                 if (!posed) continue;
+                if (on_player_step && player && id == player->figure) {
+                    on_player_step(sole_middle(*posed), posed->forward, sole_length(*posed), left);
+                }
                 // The footfalls press this one into the terrain itself (grown, and wide enough to show).
                 if (footfalls != nullptr && footfalls->settings().on && growth != nullptr && growth->find(id) != nullptr &&
                     size >= footfalls->settings().least_size) {
@@ -655,14 +660,15 @@ void FootprintTrail::update(const world::Scene& scene, const AnimationState* ani
         return;
     }
     const DVec3 feet = player->feet;
+    const DVec3 seen = feet - eye;
+    m_follows_player = seen.x * seen.x + seen.y * seen.y + seen.z * seen.z <= reach2;
     if (!m_player_last) {
         m_player_last = feet;
         return;
     }
     const double dx = feet.x - m_player_last->x, dz = feet.z - m_player_last->z;
     const double moved = std::hypot(dx, dz);
-    const DVec3 seen = feet - eye;
-    if (moved > 5.0 || !std::isfinite(moved) || seen.x * seen.x + seen.y * seen.y + seen.z * seen.z > reach2) {
+    if (moved > 5.0 || !std::isfinite(moved) || !m_follows_player) {
         // (Put somewhere else: no step. Out of reach: none.)
         m_player_last = feet;
         m_player_walked = 0.0;
@@ -677,7 +683,9 @@ void FootprintTrail::update(const world::Scene& scene, const AnimationState* ani
     // (Walking toward +z, its left is toward +x, as a walker's.)
     const double aside = (m_player_left ? 1.0 : -1.0) * k_player_aside;
     const DVec3 at{feet.x + static_cast<double>(way.z) * aside, feet.y, feet.z - static_cast<double>(way.x) * aside};
-    print(scene, shoe(at, way, m_player_left), nullptr, nullptr, weather, m_player_left);
+    const PosedSole sole = shoe(at, way, m_player_left);
+    if (on_player_step) on_player_step(at, way, sole_length(sole), m_player_left);
+    print(scene, sole, nullptr, nullptr, weather, m_player_left);
     m_player_left = !m_player_left;
 }
 

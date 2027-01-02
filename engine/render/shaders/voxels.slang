@@ -55,7 +55,8 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
         float3 lit;
         if (push.light_on != 0u) {
             const uint slot = hit_slot(hit_at, packed, -dir);
-            lit = voxel_radiance(f, packed, normal, write_buffer(push.light).Load(slot * 4), voxel_lamp(w, slot)) *
+            const uint lamp = voxel_lamp_word(w, slot);
+            lit = (voxel_radiance(f, packed, normal, write_buffer(push.light).Load(slot * 4), lamp_light(lamp)) + lamp_glow(lamp)) *
                   f.exposure;
         } else {
             const float3 sun = f.sun_light.xyz * max(dot(normal, f.sun_direction.xyz), 0.0);

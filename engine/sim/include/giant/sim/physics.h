@@ -286,6 +286,7 @@ struct WaterEntry {
     float across = 0.0f;
     float mass = 0.0f;
     float size = 0.0f;
+    float round = 0.0f; // metres across, were it round and its level extent the same (a log: between its length and its thickness)
 };
 
 // A body or a character with some of it under water in a fixed step
@@ -889,6 +890,18 @@ public:
     static constexpr usize k_most_water_obstacles = 256;
     void set_water_obstacles(std::span<const world::WaterObstacle> obstacles);
     std::span<const world::WaterObstacle> water_obstacles() const;
+    // The small waves under what floats (a wake passing, the wind's chop), over the still water and the swell:
+    // for each body how much higher the surface stands round it and how it leans, as the caller found them
+    // for that body's breadth (what is shorter than the body does not move it). In force until the next call:
+    // a body not among them floats on the water as it is. One asleep that a wave of a centimetre reaches is
+    // woken. Bad numbers: left out.
+    struct BodyRipple {
+        BodyId body = k_no_body;
+        float height = 0.0f;  // metres
+        float slope_x = 0.0f; // its rise a metre along x and z
+        float slope_z = 0.0f;
+    };
+    void set_water_ripples(std::span<const BodyRipple> ripples);
     const world::Swell& swell() const;
     double swell_seconds() const;
     // Whether water whose surface is at `level` reaches `point` under it:

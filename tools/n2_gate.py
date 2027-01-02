@@ -285,10 +285,10 @@ def main() -> int:
             if frame["overflow"] or frame["voxels"]["overflow"] or frame["decal_overflow"]:
                 overflow.append(stop)
             # GPU culling with occlusion: two raster passes, multisampling's
-            # sorting and shading, then screen reflections, tone mapping and
-            # SMAA's three.
+            # sorting and shading, then the near light, screen reflections, tone
+            # mapping and SMAA's three.
             # (A mirror's or water's mirrored view, drawn while one shows, is two more draws.)
-            if frame["draws"] - (2 if frame["planar_reflection"] else 0) != 4 or frame["post_draws"] != 5:
+            if frame["draws"] - (2 if frame["planar_reflection"] else 0) != 4 or frame["post_draws"] != 6:
                 bad_draws.append((stop, frame["draws"], frame["post_draws"]))
             # (What the renderer ran, not what is on screen: that needs a look.)
             if not (frame["gi"]["on"] and frame["reflections"]["voxel"] and frame["reflections"]["screen"]):

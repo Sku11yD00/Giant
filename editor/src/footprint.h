@@ -41,6 +41,9 @@ std::optional<PosedSole> pose_sole(const anim::FootSole& sole, std::span<const M
 // its toes point, as press_sole lays the print out; y: its lowest point).
 DVec3 sole_middle(const PosedSole& sole);
 
+// How long it is along the way its toes point, over the ground (metres; 0: no points).
+double sole_length(const PosedSole& sole);
+
 // The print it presses: a dent (world::Dent with its stamp) centred on sole_middle. Its lowest point
 // sinks `depth` metres times the ground's give into the ground (k_max_print_depth at most), every
 // other point as much less as it stands higher (the arch, a heel's waist, a toe lifted: none once

@@ -131,6 +131,7 @@ public:
         u32 tail_mip = 0;        // the finest kept with nothing wanting more (sides up to tail_size)
         u32 wanted_mip = render::TextureResidency::k_not_seen; // what drawn pixels wanted lately
         u64 full_bytes = 0;      // all its levels
+        std::array<u64, 16> bytes_from{}; // its levels from each on (streaming's sums, made once)
         bool reading = false;    // finer levels being read (then uploaded by the renderer)
         u32 read_to = 0;         // the level a read under way brings it to
         u64 trimmed_at = 0;      // the update() that last trimmed it (no read in the same one)
@@ -217,11 +218,15 @@ public:
     void update();
     u64 upload_bytes_per_update = u64{16} << 20; // tails a call (at least one)
     u64 unload_after_updates = 600;               // about 10 s at 60 fps
+    u32 unloads_per_update = 16;                  // the most that leave in one call
     // 4096 a side (about 22 MiB as BC7, 5.3 MiB at 2048) keeps a cook's
     // memory (two at once) in hand; streaming no longer needs the cap.
     u32 max_size = 4096;
     u32 tail_size = 256;                    // largest side uploaded at first
-    u64 gpu_budget_bytes = u64{1} << 30;    // all textures' levels on the GPU
+    u64 gpu_budget_bytes = u64{1} << 30;    // all textures' levels on the GPU (budget_for the card)
+    // The budget for a card with this much memory of its own (0: not known, 1 GiB): 1 GiB on an
+    // 8 GB card, 1.5 on a 12 GB one (the RTX 3060, Steam's most used), 384 MiB under 4 GB.
+    static u64 budget_for(u64 video_memory);
     u64 trim_after_updates = 120;           // more detail than wanted this long: dropped
     u32 max_level_reads = 4;                // finer levels read at once
     // Tests: the level a texture is wanted at, instead of the GPU's
@@ -298,6 +303,9 @@ public:
     static void add_normals(texture::Image& image, const texture::Image& second, float strength);
     static void pack_shine(texture::Image& image, const world::SkinShine& shine, const texture::Image* mask,
                            const texture::Image* cavity, std::span<const texture::Image* const> areas);
+    // A normal map levelled where the shine's wet spots are, by how wet: for roughening a texture by its
+    // bumps alone (the film's surface is smooth over them), never to draw.
+    static void level_under_water(texture::Image& normals, const world::SkinShine& shine);
     // A colour image's alpha made its own times a grey opacity image's (white: there; any size).
     static void take_opacity(texture::Image& image, const texture::Image& opacity, u32 max_side = 16384);
     // The same with another image's alpha (`of_alpha`) or red.
@@ -310,8 +318,8 @@ private:
     void stream();
     void take_levels();
     void start_waiting();
-    void cook(Key key, Ref ref, u32 generation, u32 max_side, u32 preview_side);
-    void cook_into(const Key& key, u32 max_side, u32 preview_side, Done& done);
+    void cook(Key key, Ref ref, u32 generation, u32 max_side, u32 preview_side, u32 tail_side);
+    void cook_into(const Key& key, u32 max_side, u32 preview_side, u32 tail_side, Done& done);
     std::filesystem::path cache_file(const Key& key, u32 max_side) const;
     void upload(Done& done, bool whole);
     // The finest level whose sides are within tail_size (and that a

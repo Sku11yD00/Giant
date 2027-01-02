@@ -145,6 +145,7 @@ def write_pictured_folder(folder):
         "SM_Wall_Brick.glb": pictured_glb((0, 0, -0.1), (3.0, 3.0, 0.1), "SM_Wall_Brick", "brick", png(192, 128, brick_pixel), 1.5, 1.0),
         "SM_Roof_Tile.glb": pictured_glb((0, -0.15, 0), (3.0, 0, 3.0), "SM_Roof_Tile", "roof tiles", png(128, 128, tile_pixel), 1.5, 1.5),
         "SM_Gutter.glb": pictured_glb((0, -0.14, 0), (3.0, 0, 0.12), "SM_Gutter", "zinc", png(192, 128, brick_pixel), 1.5, 1.0),
+        "SM_Fascia.glb": boxes_glb([((0, -0.2, 0), (3.0, 0, 0.05))], "SM_Fascia", "white board"),
         "SM_Floor_Wood.glb": boxes_glb([((0, -0.2, 0), (3.0, 0, 3.0))], "SM_Floor_Wood", "wood"),
     }
     for name, data in files.items():
@@ -430,14 +431,31 @@ def main() -> int:
             # A side a module does not fill: its last wall is cut to 1.2 m, its bricks as large as the others'
             # and in line with them; and the roof's eaves and gable end past the walls, from under them.
             cut = probe.run_behind("build_building", {"set": "pictured kit", "points": [[-90, 0, 60], [-79.8, 0, 60], [-79.8, 0, 66], [-90, 0, 66]], "roof": "gable"})
-            gutters = [i for i in (cut or {}).get("ids", []) if tool("get_entity", {"id": i}).get("name") == "roof_edge"]
-            say(f"  its eaves have {len(gutters)} gutters")
-            if cut and len(gutters) != 8:
+            lined = [tool("get_entity", {"id": i}) for i in (cut or {}).get("ids", [])]
+            lined = [str(e.get("kit")) for e in lined if e.get("name") == "roof_edge"]
+            gutters, boards = sum("Gutter" in k for k in lined), sum("Fascia" in k for k in lined)
+            say(f"  its eaves have {gutters} gutters, its slanting ends {boards} boards")
+            if cut and gutters != 8:
                 probe.bad("the pictured house's eaves are not all lined with its gutter")
+            if cut and boards != 8:
+                probe.bad("the pictured house's slanting ends are not all lined with its board")
             if cut and not cut.get("walls_cut"):
                 probe.bad("the pictured house of 10.2 m has no wall cut to fit")
             probe.look("pictured_cut_wall", [-81.5, 1.8, 54.5], [-81.5, 1.6, 60.0])
             probe.look("pictured_eaves", [-76.0, 1.7, 56.0], [-81.0, 3.4, 61.0])
+            # (Its gable's slanting boards: meeting at the ridge, their low ends closed by the gutters.)
+            probe.look("pictured_rake", [-75.5, 5.2, 63.4], [-79.4, 4.6, 63.0])
+            probe.look("pictured_rake_corner", [-77.6, 3.6, 57.6], [-79.3, 2.8, 59.5])
+            # A flat roof round an L with a corner cut off, no side a whole number of modules: boards all round.
+            flat = probe.run_behind("build_building", {"set": "pictured kit", "points": [[-90, 0, 78], [-78, 0, 78], [-78, 0, 84], [-82, 0, 87], [-84, 0, 87], [-84, 0, 91], [-90, 0, 91]], "roof": "flat"})
+            if flat and flat.get("no_roof_edges"):
+                probe.bad(f"the flat roof has no boards: {flat['no_roof_edges']}")
+            probe.look("pictured_flat", [-72.0, 8.0, 72.0], [-83.0, 2.8, 83.0])
+            probe.look("pictured_flat_slant", [-80.0, 7.0, 90.0], [-83.0, 3.0, 85.0])
+            probe.look("pictured_flat_corner", [-76.6, 3.9, 76.6], [-78.2, 2.9, 78.2])
+            # And one of 10.4 by 7.3 m: its tiles end at its walls, none stands out through its boards.
+            probe.run_behind("build_building", {"set": "pictured kit", "points": [[-66, 0, 78], [-55.6, 0, 78], [-55.6, 0, 85.3], [-66, 0, 85.3]], "roof": "flat"})
+            probe.look("pictured_flat_cut", [-50.0, 8.5, 74.0], [-60.0, 2.5, 82.0])
 
         # 4c. Heavy files, as a scanned art pack has: walls of single bricks. No frame may wait for them.
         heavy = tempfile.mkdtemp(prefix="giant_building_probe_heavy_")

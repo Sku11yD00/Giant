@@ -457,6 +457,183 @@ GIANT_TEST("textures: unused ones leave the GPU after a while and come back when
     GIANT_CHECK(textures.request({spelled, TextureLibrary::Slot::base_color, false, {}}) == a);
 }
 
+GIANT_TEST("textures: many left unused go a few a call, not all in one frame") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    const std::filesystem::path dir = fresh_dir("giant_texture_unload_spread");
+    TextureLibrary textures(renderer.get(), dir / "cache");
+    textures.unload_after_updates = 2;
+    textures.unloads_per_update = 16;
+    std::vector<TextureLibrary::Ref> refs;
+    for (int i = 0; i < 40; ++i) {
+        const std::string path = write_png(dir / ("t" + std::to_string(i) + ".png"), 8, 8, static_cast<u8>(i), 0, 0);
+        refs.push_back(textures.request({path, TextureLibrary::Slot::base_color, false, {}}));
+    }
+    textures.finish();
+    textures.set_used({});
+    const auto on_gpu = [&] {
+        usize n = 0;
+        for (const auto ref : refs) n += textures.id(ref) != render::k_no_texture ? 1u : 0u;
+        return n;
+    };
+    GIANT_CHECK(on_gpu() == 40);
+    textures.update();
+    GIANT_CHECK(on_gpu() == 40); // not yet
+    textures.update();
+    GIANT_CHECK(on_gpu() == 24); // (leaving a town let 1,125 go in one 18 ms frame)
+    textures.update();
+    GIANT_CHECK(on_gpu() == 8);
+    textures.update();
+    GIANT_CHECK(on_gpu() == 0);
+}
+
+GIANT_TEST("textures: a map whose sides do not halve evenly is cooked to a size that streams from its tail") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    const std::filesystem::path dir = fresh_dir("giant_texture_odd_stream");
+    // (508 as 4092: 254, 127 are no multiples of 4, so it could only go up whole.)
+    const std::string path = write_png(dir / "odd.png", 508, 508, 40, 80, 120);
+    for (const bool again : {false, true}) { // cooked, then read back from the cache
+        TextureLibrary textures(renderer.get(), dir / "cache");
+        textures.tail_size = 64;
+        const TextureLibrary::Ref a = textures.request({path, TextureLibrary::Slot::base_color, false, {}});
+        textures.wait_cooked();
+        textures.update();
+        const TextureLibrary::Entry* e = textures.entry(a);
+        GIANT_CHECK(e->status == TextureLibrary::Status::ready && e->from_cache == again);
+        GIANT_CHECK(e->width == 512 && e->height == 512 && e->tail_mip == 3 && e->first_mip == 3);
+        GIANT_CHECK(e->bytes < e->full_bytes / 32);
+    }
+    // A cache file of the old size (cooked whole at 508) is cooked again, not put up whole.
+    {
+        TextureLibrary textures(renderer.get(), dir / "cache");
+        textures.tail_size = 64;
+        const TextureLibrary::Key key{path, TextureLibrary::Slot::base_color, false, {}};
+        texture::Image image;
+        image.width = image.height = 508;
+        image.rgba.assign(usize{508} * 508 * 4, 200);
+        texture::Cooked old;
+        std::string error;
+        GIANT_CHECK(texture::cook(image, {}, old, error) && old.desc.width == 508);
+        const std::vector<u8> file = texture::write_file(old);
+        std::ofstream(textures.cache_file(key), std::ios::binary | std::ios::trunc)
+            .write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
+        const TextureLibrary::Ref a = textures.request(key);
+        textures.wait_cooked();
+        textures.update();
+        GIANT_CHECK(!textures.entry(a)->from_cache && textures.entry(a)->width == 512 && textures.entry(a)->tail_mip == 3);
+    }
+}
+
+GIANT_TEST("textures: more wanted than the budget holds, every texture gets an even share") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    rhi::TextureDesc t;
+    t.width = 16;
+    t.height = 16;
+    t.format = rhi::Format::rgba8_srgb;
+    t.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle image = device->create_texture(t);
+    const auto draw = [&] {
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd == nullptr) return;
+        render::FrameInput frame;
+        renderer->render(*cmd, image, frame);
+        device->end_frame();
+    };
+    const std::filesystem::path dir = fresh_dir("giant_texture_even_share");
+    TextureLibrary textures(renderer.get(), dir / "cache");
+    textures.tail_size = 32; // 256 -> 128 -> 64 -> 32: level 3
+    u32 wanted = render::TextureResidency::k_not_seen;
+    textures.wanted_override = [&wanted](TextureLibrary::Ref) { return wanted; };
+    std::vector<TextureLibrary::Ref> refs;
+    for (int i = 0; i < 8; ++i) {
+        const std::string path = write_png(dir / ("t" + std::to_string(i) + ".png"), 256, 256, static_cast<u8>(30 * i), 9, 9);
+        refs.push_back(textures.request({path, TextureLibrary::Slot::base_color, false, {}}));
+    }
+    textures.set_used(refs);
+    textures.wait_cooked();
+    // Until nothing moves: no cook, read or level change under way, and every texture's
+    // levels as they were a while ago (the feedback's and trims' waits pass in updates).
+    const auto settle = [&] {
+        std::vector<u32> last;
+        int still = 0;
+        const auto start = std::chrono::steady_clock::now();
+        while (still < 300 && std::chrono::steady_clock::now() - start < std::chrono::seconds(60)) {
+            textures.update();
+            draw();
+            std::vector<u32> now;
+            for (const auto ref : refs) now.push_back(textures.entry(ref)->first_mip);
+            const bool moving = textures.pending() > 0 || renderer->last_stats().textures_changing > 0 || now != last;
+            still = moving ? 0 : still + 1;
+            last = std::move(now);
+            if (moving) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        GIANT_CHECK(still >= 300);
+    };
+    settle();
+    const TextureLibrary::Entry* first = textures.entry(refs[0]);
+    GIANT_CHECK(first->status == TextureLibrary::Status::ready && first->tail_mip == 3);
+    const rhi::TextureDesc whole = first->desc;
+    const auto bytes_from = [&](u32 mip) { return rhi::texture_bytes(render::texture_from_mip(whole, mip)); };
+    // Room for all eight at 128 (level 1) and three of them at 256: not all at 256.
+    textures.gpu_budget_bytes = 8 * bytes_from(1) + 3 * (bytes_from(0) - bytes_from(1));
+    wanted = 0;
+    settle();
+    u64 held = 0;
+    usize sharp = 0;
+    for (const auto ref : refs) {
+        const TextureLibrary::Entry* e = textures.entry(ref);
+        GIANT_CHECK(e->first_mip <= 1); // (before: the first reads took it all, some stayed at their tails)
+        sharp += e->first_mip == 0 ? 1u : 0u;
+        held += e->bytes;
+    }
+    GIANT_CHECK(sharp == 3);
+    GIANT_CHECK(held <= textures.gpu_budget_bytes);
+    // Steady: nothing more moves.
+    u64 streamed = 0;
+    for (int i = 0; i < 60; ++i) {
+        textures.update();
+        draw();
+        streamed += renderer->last_stats().texture_stream_bytes;
+    }
+    GIANT_CHECK(streamed == 0);
+    // Half the budget: still even, each at 64 or 128.
+    textures.gpu_budget_bytes /= 2;
+    settle();
+    held = 0;
+    for (const auto ref : refs) {
+        const TextureLibrary::Entry* e = textures.entry(ref);
+        GIANT_CHECK(e->first_mip >= 1 && e->first_mip <= 2);
+        held += e->bytes;
+    }
+    GIANT_CHECK(held <= textures.gpu_budget_bytes);
+}
+
+GIANT_TEST("textures: the budget follows the card's own memory") {
+    constexpr u64 gib = u64{1} << 30;
+    GIANT_CHECK(TextureLibrary::budget_for(0) == gib);          // not known: as before
+    GIANT_CHECK(TextureLibrary::budget_for(2 * gib) == 384ull << 20);
+    GIANT_CHECK(TextureLibrary::budget_for(6 * gib) == 768ull << 20);
+    GIANT_CHECK(TextureLibrary::budget_for(8 * gib) == gib);
+    GIANT_CHECK(TextureLibrary::budget_for(12 * gib) == gib + gib / 2); // an RTX 3060
+    GIANT_CHECK(TextureLibrary::budget_for(16 * gib) == 2 * gib);
+    GIANT_CHECK(TextureLibrary::budget_for(32 * gib) == 3 * gib);
+}
+
 GIANT_TEST("textures: a ground layer's height image streams in to the size it is read at, and is read only from then on") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::null;
@@ -2817,7 +2994,46 @@ GIANT_TEST("textures: skin's shine cooks into its roughness: areas glossier or d
         TextureLibrary::pack_shine(out, shine, first, first, odd);
         GIANT_CHECK(out.rgba.size() == plain.rgba.size());
     }
+    // Wet spots: smooth and whole where water lies, by how wet; nothing outside them, nor at 0.
+    world::SkinShine damp;
+    damp.wet_spots = {{0.0f, 0.0f, 0.25f, 0.5f}, {0.75f, 0.5f, 1.0f, 1.0f}};
+    out = plain;
+    TextureLibrary::pack_shine(out, damp, &mask, nullptr, {});
+    GIANT_CHECK(green(0, 0) == 0 && green(3, 1) == 0 && green(1, 0) == 155 && green(0, 1) == 155 && green(3, 0) == 155);
+    GIANT_CHECK(out.rgba[2] == 255 && std::abs(int{out.rgba[6]} - 204) <= 1);
+    damp.wet = 0.5f;
+    out = plain;
+    TextureLibrary::pack_shine(out, damp, &mask, nullptr, {});
+    GIANT_CHECK(green(0, 0) == 78 && std::abs(int{out.rgba[2]} - 230) <= 1);
+    damp.wet = 0.0f;
+    out = plain;
+    TextureLibrary::pack_shine(out, damp, nullptr, nullptr, {});
+    GIANT_CHECK(green(0, 0) == 155);
+    damp.wet = std::nanf("");
+    damp.wet_spots = {{std::nanf(""), 0.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 0.0f, 0.0f}}; // (odd ones: of nothing)
+    out = plain;
+    TextureLibrary::pack_shine(out, damp, nullptr, nullptr, {});
+    GIANT_CHECK(green(0, 0) == 155 && green(3, 1) == 155);
+    // Its bumps are levelled there for the roughening alone: whole, by half, and nowhere else.
+    damp.wet = 1.0f;
+    damp.wet_spots = {{0.0f, 0.0f, 0.25f, 0.25f}};
+    const texture::Image bumps = flat(64, 64, {28, 228, 155, 255});
+    texture::Image smooth = bumps;
+    TextureLibrary::level_under_water(smooth, damp);
+    const auto texel = [&](u32 x, u32 y) { return std::array<int, 3>{smooth.rgba[(y * 64 + x) * 4], smooth.rgba[(y * 64 + x) * 4 + 1], smooth.rgba[(y * 64 + x) * 4 + 2]}; };
+    GIANT_CHECK((texel(0, 0) == std::array<int, 3>{128, 128, 255} && texel(15, 15) == texel(0, 0)));
+    GIANT_CHECK((texel(20, 5) == std::array<int, 3>{28, 228, 155} && texel(5, 20) == texel(20, 5)));
+    damp.wet = 0.5f;
+    smooth = bumps;
+    TextureLibrary::level_under_water(smooth, damp);
+    GIANT_CHECK((texel(3, 3) == std::array<int, 3>{78, 178, 205}));
+    damp.wet = 1.0f;
+    damp.wet_spots = {{std::nanf(""), 0.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f, 1.0f}};
+    smooth = bumps;
+    TextureLibrary::level_under_water(smooth, damp); // (odd spots, and one at the very edge: in range)
+    GIANT_CHECK(texel(0, 0)[0] == 28 && texel(63, 63)[0] == 128);
     texture::Image none;
+    TextureLibrary::level_under_water(none, damp);
     TextureLibrary::pack_shine(none, shine, &all, &all, {});
     GIANT_CHECK(none.rgba.empty());
 
@@ -2837,6 +3053,11 @@ GIANT_TEST("textures: skin's shine cooks into its roughness: areas glossier or d
     world::SkinLook other = skin;
     other.shine.areas[0].gloss[0] = 0.5f;
     GIANT_CHECK(textures.request(maps, &other)[2] != shiny);
+    world::SkinLook teary = skin;
+    teary.shine.wet_spots = {{0.0f, 0.0f, 0.5f, 0.5f}};
+    const TextureLibrary::Ref tears = textures.request(maps, &teary)[2];
+    teary.shine.wet = 0.5f;
+    GIANT_CHECK(tears != shiny && textures.request(maps, &teary)[2] != tears);
     textures.finish();
     const TextureLibrary::Entry* entry = textures.entry(shiny);
     GIANT_CHECK(entry != nullptr && entry->status == TextureLibrary::Status::ready && entry->warning.empty());
@@ -2851,6 +3072,29 @@ GIANT_TEST("textures: skin's shine cooks into its roughness: areas glossier or d
     GIANT_CHECK(textures.entry(lacking)->status == TextureLibrary::Status::ready &&
                 textures.entry(lacking)->warning.find("gone.png") != std::string::npos);
     GIANT_CHECK(textures.request(world::MaterialMaps{}, &skin)[2] == TextureLibrary::k_no_ref);
+    // Cooked with a bump map four times finer, as a head's is: wet skin comes out smooth all the same. (Its bumps
+    // roughened it again, and her eyes' corners looked dry: the owner's PC, 2027-01-01.)
+    {
+        texture::Image rough_bumps = flat(64, 64, {128, 128, 255, 255});
+        for (u32 i = 0; i < 64 * 64; ++i) {
+            const u8 lean = (i + i / 64) % 2 == 0 ? u8{200} : u8{56};
+            rough_bumps.rgba[i * 4] = lean;
+            rough_bumps.rgba[i * 4 + 2] = 230;
+        }
+        world::MaterialMaps bumpy = maps;
+        bumpy.normal = (dir / "bumps.png").generic_string();
+        const std::string png = encode_png_rgba(64, 64, rough_bumps.rgba);
+        std::ofstream(dir / "bumps.png", std::ios::binary).write(png.data(), static_cast<std::streamsize>(png.size()));
+        world::SkinLook face;
+        face.shine.wet_spots = {{0.0f, 0.0f, 1.0f, 1.0f}};
+        face.shine.wet = 0.0f;
+        const TextureLibrary::Ref dry = textures.request(bumpy, &face)[2];
+        face.shine.wet = 1.0f;
+        const TextureLibrary::Ref damp_skin = textures.request(bumpy, &face)[2];
+        textures.finish();
+        GIANT_CHECK(textures.entry(dry)->roughness_mean > 0.5f);
+        GIANT_CHECK(textures.entry(damp_skin)->roughness_mean >= 0.0f && textures.entry(damp_skin)->roughness_mean < 0.05f);
+    }
     // Set, read back and cleared as set_entity takes it.
     std::optional<world::SkinLook> set;
     Json given = Json::object();
@@ -2866,6 +3110,13 @@ GIANT_TEST("textures: skin's shine cooks into its roughness: areas glossier or d
     GIANT_CHECK(!apply_skin(Json{{"shine", {{"mask", (dir / "gone.png").generic_string()}}}}, again).empty() && again->shine == set->shine);
     GIANT_CHECK(apply_skin(Json{{"shine", {{"mask", ""}, {"areas", Json::array()}}}}, again).empty() && again->shine == world::SkinShine{});
     GIANT_CHECK(!skin_json(*again).contains("shine"));
+    given = Json::object();
+    given["shine"]["wet"] = 0.25;
+    given["shine"]["wet_spots"][0] = std::vector<float>{0.0f, 0.5f, 0.25f, 1.0f};
+    GIANT_CHECK(apply_skin(given, again).empty() && again->shine.wet == 0.25f && again->shine.wet_spots.size() == 1);
+    GIANT_CHECK((again->shine.wet_spots == std::vector<std::array<float, 4>>{{0.0f, 0.5f, 0.25f, 1.0f}}));
+    std::optional<world::SkinLook> third;
+    GIANT_CHECK(apply_skin(Json{{"shine", skin_json(*again)["shine"]}}, third).empty() && third->shine == again->shine);
 }
 
 GIANT_TEST("textures: a colour's shade is worked into its texture: kinds apart, front to back, hollows; cooked again "

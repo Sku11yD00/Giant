@@ -71,8 +71,13 @@ struct FrameConstants {
     float season[4];
     // How many of the leaves that turn have fallen (FrameInput::season_fallen; y to w unused).
     float bare[4];
+    // Snow on what light bounces off (voxel_gi.slang's snowed_at): x how much of the open ground it
+    // covers (0: none is looked for), y the bits of the cover map's read descriptor, z metres to add
+    // to its wide square's heights, w unused; then that square's corner (x, z), camera-relative.
+    float snow[4];
+    float snow_corner[4];
 };
-static_assert(sizeof(FrameConstants) == 592);
+static_assert(sizeof(FrameConstants) == 624);
 inline constexpr float k_no_sea = -1.0e30f;
 
 // 64 bytes, kept on the GPU from frame to frame (InstanceStore). The
@@ -242,7 +247,7 @@ struct Decal {
     float emissive_roughness[4];
     float metallic;
     float softness;
-    u32 shape; // the shape in the low 16 bits, the hole's depth (centimetres) in the high 16
+    u32 shape; // the shape in the low 8 bits, its flags (decals.h) above it, the hole's depth (centimetres) in the high 16
     u32 seed;
     // An image decal's read descriptors (rhi::k_no_descriptor: none): colour, normal,
     // roughness, height.
@@ -274,9 +279,12 @@ struct Light {
     u32 boxed;
     float box_lo[3];
     float box_hi[3];
-    float pad[2];
+    u32 glow; // a glowing surface's (LocalLight::glow; voxel_light.slang alone reads it)
+    float pad;
 };
 static_assert(sizeof(Light) == 112);
+inline constexpr u32 k_light_glows_together = 2; // Light::glow: several glowing surfaces as one light, which lies on none of them
+inline constexpr u32 k_lamp_entry_own = 0x80000000u; // a brick's lamp entry (src/voxel_lamps.h): for the glow of its own voxels alone, its light is in another's
 
 // A local light's shadow tiles (src/local_shadows.h): the first tile (a
 // spot has one, a point light six: +x, -x, +y, -y, +z, -z), which are
@@ -920,8 +928,13 @@ struct ResolveExtras {
     u32 wear_on;
     // Frost's feathers on glass (frost_map.h): r8_unorm, wrapped, with its levels.
     u32 frost_map;
+    // The near light (near_light.slang): write descriptor of the full-size rgba8 target shading
+    // writes each pixel's diffuse colour left for ambient light into (near_on 0: none written).
+    u32 near_albedo;
+    u32 near_on;
 };
-static_assert(sizeof(ResolveExtras) == 732);
+static_assert(sizeof(ResolveExtras) == 740);
+static_assert(offsetof(ResolveExtras, near_albedo) == 732); // (shading_extras.slang's load)
 static_assert(offsetof(ResolveExtras, wear_snow) == 712); // (shading_extras.slang's load)
 static_assert(offsetof(ResolveExtras, frost_map) == 728); // (shading_extras.slang's load)
 static_assert(offsetof(ResolveExtras, roads) == 696); // (shading_extras.slang's load; far_light its fourth)
@@ -1314,8 +1327,14 @@ struct FogLightPush {
     float land_x;
     float land_z;
     u32 land_on; // 1: the camera is under the ground (only the fog over the land is lit)
+    // What glows (src/glow_lights.h), binned as the lamps are: LocalLights' buffer, count and offsets.
+    u32 glows;
+    u32 glow_count;
+    u32 glow_offset;
+    u32 glow_cluster_offset;
+    u32 glow_entry_offset;
 };
-static_assert(sizeof(FogLightPush) == 52);
+static_assert(sizeof(FogLightPush) == 72);
 
 // air_shelter.slang's push.
 struct ShelterPush {
@@ -1373,7 +1392,7 @@ struct PostPush {
     u32 target; // write descriptor: the level made, or the histogram's bins
     u32 width;  // of what is made (the histogram: the image)
     u32 height;
-    u32 flags;  // (depth of field's pass: a read descriptor, the light its taps gather) bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read); bits 6-7: a colour-blind filter's kind, bits 8-15 its strength in 255ths; bit 16: weather on the lens
+    u32 flags;  // (depth of field's pass: a read descriptor, the light its taps gather) bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read); bits 6-7: a colour-blind filter's kind, bits 8-15 its strength in 255ths; bit 16: weather on the lens; bit 17: local exposure
     float strength;
     float levels;
     float grain;       // the image, with flags bit 4: film grain's strength
@@ -1385,13 +1404,15 @@ struct PostPush {
     float inverse_gamma[3];
     float grain_cell;  // frame pixels a grain (supersampling's scale)
     float gain[3];
-    float aspect;      // width over height
-    float lens_wet;    // the image, with flags bit 16 (FrameInput's lens_*)
-    float lens_frost;
+    u32 local_grid;    // the image, with flags bit 17 (local exposure): read descriptor of its blurred grid
+    u32 lens_wet_frost; // the image, with flags bit 16 (FrameInput's lens_*): wet and frost as 16-bit fractions, wet low
+    // Local exposure, with flags bit 17: highlights (bits 0-7) and shadows (8-15) in 255ths, where global exposure put the
+    // view's mean (16-31: stops, exposed, -12 to +4 in 65535ths). Its grid: local_grid.
+    u32 local_look;
     float lens_clock;
     float lens_run;
 };
-static_assert(sizeof(PostPush) == 128);
+static_assert(sizeof(PostPush) == 128); // (the most push constants rhi allows)
 static_assert(offsetof(PostPush, balance) == 48 && offsetof(PostPush, lift) == 64 && offsetof(PostPush, inverse_gamma) == 80 &&
               offsetof(PostPush, gain) == 96); // (each three a register's start, as post.slang's float3s)
 
@@ -1438,6 +1459,23 @@ struct AoPush {
     u32 pad[3];
 };
 static_assert(sizeof(AoPush) == 64);
+
+// near_light.slang's NearPush.
+struct NearPush {
+    u32 frame;
+    u32 frame_offset;
+    u32 depth;
+    u32 radiance; // cs_gather
+    u32 source;   // cs_denoise's input, ps_add's light
+    u32 target;
+    u32 width; // half size
+    u32 height;
+    u32 albedo; // ps_add
+    float radius;
+    float strength;
+    u32 pad;
+};
+static_assert(sizeof(NearPush) == 48);
 
 // terrain.slang's TerrainPush.
 struct TerrainPush {
@@ -1631,7 +1669,8 @@ struct WaterLook {
     float waves;
     float surf; // 0 to 1
     float caps; // 0 to 1
-    float pad[2];
+    float litter;  // 0 to 1
+    float carried; // metres downstream its litter has gone, wrapped at k_water_course_period; under 0: it does not run
 };
 static_assert(sizeof(WaterLook) == 48);
 // One travelling wave: height steepness / k * sin(k * dot(dir, xz) + phase),
@@ -1695,10 +1734,14 @@ struct WaterChop {
     float wake_at_x[2]; // the camera's place in each
     float wake_at_z[2];
     float wake_centre[2]; // the squares' middle, camera-relative (x, z)
-    u32 pad[2];
+    float shafts;         // RenderSettings::water_shafts and water_specks
+    float specks;
+    float line; // RenderSettings::water_line
+    u32 shaft_beams; // where the shafts' beams are (water_shaft_beams), bytes after this; 0: none
+    float spare[2];
 };
-static_assert(sizeof(WaterChop) == 160);
-inline constexpr u32 k_water_chop_bytes = 160;
+static_assert(sizeof(WaterChop) == 176);
+inline constexpr u32 k_water_chop_bytes = 176;
 struct WaterPush {
     u32 frame;
     u32 frame_offset;

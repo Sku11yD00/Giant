@@ -97,7 +97,7 @@ struct SceneFrame {
     struct Face {
         world::EntityId entity = 0; // 0: a free slot
         std::shared_ptr<const FaceWrinkles> wrinkles;
-        std::vector<world::SkinShineArea> areas; // its skin's, cooked into the roughness maps
+        world::SkinShine shine; // its skin's areas and wet spots alone, cooked into the roughness maps
         // Its skin's colour shade and second normal map, cooked into the sets' colour and normal
         // maps too (they lie over the skin's own: a mouth's shading stays under a crease).
         world::ColourShade shade;
@@ -269,14 +269,21 @@ struct SceneFrame {
     // Lamps lit only at night (world::Lamp::at_night): marked k_night_lamp in `lights`, and the
     // materials of what carries them, with the glow they were given (lit_at_night).
     static constexpr u32 k_night_lamp = 1;
-    struct NightGlow {
+    // With them what glows only at night or changes by itself (world::Material::glow_motion).
+    struct MovingGlow {
         u32 material = 0;
         Vec3 emissive{};
+        bool at_night = false;
+        world::GlowMotion motion = world::GlowMotion::steady;
+        float dip = 1.0f;
+        float speed = 1.0f;
+        u32 phase = 0; // (flickers: one of eight, so neighbours are out of step)
     };
-    std::vector<NightGlow> night_glows;
+    std::vector<MovingGlow> moving_glows;
     std::vector<render::LocalLight> lit_lights; // (lit_at_night's, when there are any such lamps)
     std::optional<float> abandoned;  // Grime::abandoned of the kit placement whose pieces are emitted
     bool carries_night_lamp = false; // (while what carries one is emitted)
+    u32 glow_phase = 0;              // (while a thing is emitted: which of the flickers is its own)
     bool evergreen_mesh = false;     // (while what is drawn from a file named after an evergreen is emitted)
 
     struct MaterialKey {
@@ -509,7 +516,7 @@ float darkness_out(float sun_elevation_degrees, float cloud_cover);
 // The frame's lights with the lamps lit only at night (world::Lamp::at_night) by that: left out by
 // day, coming up together at dusk, and the glow of what carries them with them. Called
 // once a frame, after scene_frame; good until the next call of either.
-std::span<const render::LocalLight> lit_at_night(SceneFrame& frame, float darkness);
+std::span<const render::LocalLight> lit_at_night(SceneFrame& frame, float darkness, double seconds = 0.0);
 
 // Keeps the renderer's painted terrain tiles (Renderer::set_terrain_paint)
 // the terrain's, with the ground recipe's trails and roads painted over

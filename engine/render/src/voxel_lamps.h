@@ -12,7 +12,10 @@
 // coarse brick (voxels k_voxel_lamp_merge or more across) with more takes
 // the small lamps inside each eighth of it merged into one (summed, at
 // their centre, reaching as far as they all do; a spot as the point light
-// sending as much light), so a town far off lights it whole. Lamps
+// sending as much light), so a town far off lights it whole. Of what glows
+// (LocalLight::glow) nothing is left out on finer bricks either (share_out): a
+// wall full of signs has its own beside each brick, which light nothing of it,
+// and those across the street, which light it. Lamps
 // are found through grids of cells k_voxel_lamp_cell across and doubling
 // to k_voxel_lamp_grids sizes: a brick looks in the finest whose cells are
 // at least its size (a few cells), a lamp too big for a grid's cells is
@@ -32,7 +35,8 @@
 
 namespace giant::render {
 
-inline constexpr u32 k_max_voxel_lamps = 8;        // per brick
+inline constexpr u32 k_max_voxel_lamps = 8;        // per brick, and as many of what glows (LocalLight::glow); what glows in the brick itself is listed besides
+inline constexpr u32 k_max_voxel_near_glows = 16;  // ...of more glows, those that reach no further than the brick's size, besides
 inline constexpr double k_voxel_lamp_cell = 32.0;  // metres: the finest grid's cells
 inline constexpr u32 k_voxel_lamp_grids = 7;       // 32 m to 2048 m cells
 inline constexpr double k_voxel_lamp_merge = 2.0;  // metres: voxels this big merge lamps
@@ -79,8 +83,30 @@ private:
     };
     u32 record(u32 lamp, std::span<const LocalLight> lights, const DVec3& camera); // its index in m_lights
     void count(Lamp& lamp);
-    void merge(gpu::LightJob& j, std::span<const Pick> picks, std::span<const LocalLight> lights, const DVec3& lo,
+    void merge(std::span<const Pick> picks, std::span<const LocalLight> lights, const DVec3& lo,
                double size, const DVec3& camera);
+    // What glows, more of it than a fine brick's places: all of it, in as many lights (those that face one way
+    // and lie together as one; the ones that count most at the brick, and nearest, alone).
+    void share_out(std::span<const Pick> picks, std::span<const LocalLight> lights, const DVec3& lo, double size,
+                   const DVec3& camera);
+    struct Part { // one of them, for share_out
+        u32 lamp;
+        double gives; // what it gives the brick for each of its intensity (its distance, its way, its range)
+        double score; // ...and for all of it
+        u32 way;      // the way it faces (1 to 6: along an axis; 0: all round)
+    };
+    struct Group { // m_shares[first, first + count)
+        u32 first, count;
+        double score;
+        double worth; // how much its being one light may matter: its score by how far apart they are, seen from the brick
+        u32 axis;     // where they are furthest apart
+        double middle;
+    };
+    Group group(u32 first, u32 count, const DVec3& centre) const;
+    std::vector<Pick> m_own;  // what lies in the brick itself
+    std::vector<Pick> m_near; // what reaches only a part of it
+    std::vector<Part> m_shares;
+    std::vector<Group> m_groups;
     std::vector<Item> m_items;
     std::vector<Lamp> m_lamps;
     std::vector<Pick> m_picks;

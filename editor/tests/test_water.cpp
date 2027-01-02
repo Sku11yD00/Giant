@@ -57,6 +57,8 @@ GIANT_TEST("water commands: made, changed, renamed, removed, undone, refused whe
     GIANT_CHECK(f.run("set_water", {{"name", "pond"}, {"level", 2.5}, {"color", {0.1, 0.2, 0.3}}}).ok);
     GIANT_CHECK(f.state.scene.water[0].level == 2.5f && f.state.scene.water[0].outline.size() == 4 &&
                 f.state.scene.water[0].color.z == 0.3f);
+    GIANT_CHECK(f.run("set_water", {{"name", "pond"}, {"litter", 0.75}}).ok && f.state.scene.water[0].litter == 0.75f);
+    GIANT_CHECK(!f.run("set_water", {{"name", "pond"}, {"litter", 1.5}}).ok && f.state.scene.water[0].litter == 0.75f);
     GIANT_CHECK(!f.run("set_water", {{"name", "pond"}, {"new_name", "brook"}}).ok);
     GIANT_CHECK(f.run("set_water", {{"name", "pond"}, {"new_name", "mere"}}).ok && f.state.scene.water[0].name == "mere");
     GIANT_CHECK(!f.run("set_water", {{"name", "mere"}, {"kind", "river"}}).ok); // a river needs a path

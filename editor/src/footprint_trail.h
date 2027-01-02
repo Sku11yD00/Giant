@@ -86,6 +86,11 @@ public:
     // Without them no picture is made and no print is drawn.
     std::function<render::TextureId(const rhi::TextureDesc&, std::span<const u8>)> make_texture;
     std::function<void(render::TextureId)> drop_texture;
+    // The player's foot come down (its sole's middle, the way it points, how long it is in metres), whether the
+    // ground there takes a print or not; within reach, and while they are on.
+    std::function<void(const DVec3& at, const Vec3& way, double length, bool left)> on_player_step;
+    // Whether the last update followed the player's feet (else on_player_step is not called, however they walk).
+    bool follows_player() const { return m_follows_player; }
     // Where things are drawn while simulating (walkers, physics, ragdolls, ...: the scene keeps
     // where they started): a character's prints are laid where it is drawn. None set: where the
     // animation has it (grown) or the scene does.
@@ -185,6 +190,7 @@ private:
     std::optional<DVec3> m_player_last;
     double m_player_walked = 0.0;
     bool m_player_left = true;
+    bool m_follows_player = false;
     u32 m_pictures_this_frame = 0;
     u64 m_frame = 0;
     u64 m_scene = 0;

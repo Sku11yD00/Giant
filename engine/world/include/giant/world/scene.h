@@ -15,13 +15,16 @@
 #include "giant/world/effects.h"
 #include "giant/world/material_maps.h"
 #include "giant/world/look_zone.h"
+#include "giant/world/building.h"
 #include "giant/world/building_set.h"
+#include "giant/world/model.h"
 #include "giant/world/soundscape.h"
 #include "giant/world/ground_recipe.h"
 #include "giant/world/terrain.h"
 #include "giant/world/weather_zone.h"
 
 #include <algorithm>
+#include <array>
 #include <map>
 #include <optional>
 #include <span>
@@ -358,18 +361,24 @@ std::optional<Surface> surface_from_string(std::string_view name);
 // `cavity` (0 to 1) of it. `areas` (at most 3): masks of parts of it, one
 // in each of an image's four channels, and how much smoother (over 1) or
 // rougher each part is: its smoothness (1 - roughness) times `gloss` (0 to 2).
+// `wet_spots` (at most 4): boxes of its uvs (least u and v, most u and v; 0
+// to 1) where clear water lies on it (the pink inner corners of the eyes),
+// by `wet` (0 to 1): at 1 as smooth as the skin's `gloss` lets it be.
 struct SkinShineArea {
     std::string mask;
     float gloss[4] = {1.0f, 1.0f, 1.0f, 1.0f};
     bool operator==(const SkinShineArea&) const = default;
 };
 inline constexpr usize k_max_skin_shine_areas = 3;
+inline constexpr usize k_max_skin_wet_spots = 4;
 struct SkinShine {
     std::string mask;
     std::string cavity_map;
     float cavity = 0.5f;
     std::vector<SkinShineArea> areas;
-    bool empty() const { return mask.empty() && cavity_map.empty() && areas.empty(); }
+    float wet = 1.0f;
+    std::vector<std::array<float, 4>> wet_spots;
+    bool empty() const { return mask.empty() && cavity_map.empty() && areas.empty() && wet_spots.empty(); }
     bool operator==(const SkinShine&) const = default;
 };
 struct SkinLook {
@@ -546,6 +555,16 @@ enum class SeasonTurn : u8 { automatic, evergreen, leaves, grass };
 const char* to_string(SeasonTurn turn);
 std::optional<SeasonTurn> season_turn_from_string(std::string_view name);
 
+// How what glows changes by itself: a failing tube or a flame's embers, a slow breath, a beacon.
+enum class GlowMotion : u8 { steady, flicker, pulse, blink };
+const char* to_string(GlowMotion motion);
+std::optional<GlowMotion> glow_motion_from_string(std::string_view name);
+inline constexpr float k_least_glow_speed = 0.1f;
+inline constexpr float k_most_glow_speed = 4.0f;
+// The share (1 - dip to 1) of its glow it has at `seconds`: a pulse takes 2 s and a blink 1 s at
+// speed 1; `seed` sets flickers apart (the others keep step). Steady: 1.
+float glow_share(GlowMotion motion, float dip, float speed, double seconds, u64 seed);
+
 // Grime and wear laid over a material where it is drawn (the layering GTA VI's art leans on):
 // cheap per-pixel touches that keep many copies of one thing, and one thing's large faces, from
 // looking cloned or factory clean. Automatic: a value not given is the material's surface's
@@ -675,6 +694,16 @@ struct Material {
     // the sun when grown), where a real lash's thin strands cast almost nothing. Contact shadows
     // still darken near them.
     bool casts_shadow = true;
+    // What it gives off (emissive) lights what is round it, as bounce light (true; needs global
+    // illumination). False: it glows itself alone.
+    bool glow_light = true;
+    // Its glow by itself: how it changes (GlowMotion), how far down it goes (0 not at all, 1 out),
+    // how fast (k_least_glow_speed to k_most_glow_speed), and whether it glows only once it is
+    // dark (as Lamp::at_night: signs, windows).
+    GlowMotion glow_motion = GlowMotion::steady;
+    float glow_dip = 1.0f;
+    float glow_speed = 1.0f;
+    bool glow_at_night = false;
     // Glass (windows, bottles, visors, ice): seen through, tinted by the
     // base colour (white: clear), blurred by its roughness, bending what is
     // behind it by `refraction` (0 to 1: a pane 0.05, a bottle 0.5). It
@@ -805,6 +834,19 @@ struct PrefabLink {
     bool operator==(const PrefabLink&) const = default;
 };
 
+// A piece of a living building (building.h): which one, which of its places the piece fills (the same number each time
+// the building is made, while the place is there), and what it was made as: its kit (a hash of the name; 0: another by
+// hand) and its place in the building's own frame. A piece that is no longer so was changed by hand, and stays as it is
+// when its building is made again. Building 0: none. Kept by the building commands; saved with the entity.
+struct BuildingLink {
+    u64 building = 0;
+    u64 key = 0;
+    u64 kit = 0;
+    Vec3 at{};
+    Quat turn;
+    bool operator==(const BuildingLink&) const = default;
+};
+
 struct Entity {
     EntityId id = 0;
     std::string name;
@@ -838,6 +880,7 @@ struct Entity {
     // is person_entity_id(person), and the scene keeps such entities after
     // all others in its list (so the others' places never depend on them).
     PersonId person = 0;
+    BuildingLink building; // a living building's piece
     PrefabLink prefab; // in a prefab's instance (prefab.h); never on one standing for a person
     bool operator==(const Entity&) const = default;
 };
@@ -1882,6 +1925,7 @@ struct Water {
     Vec3 absorption{0.45f, 0.09f, 0.065f}; // light lost a metre through it, per channel (clear water: red first)
     float turbidity = 0.1f;           // 0 clear to 1 muddy: how much light it scatters back
     float waves = 1.0f;               // 0 still to 4: how high the wind raises its waves
+    float litter = 0.3f;              // lake and river: leaves and twigs afloat on it, 0 none to 1 as under trees in autumn
     bool visible = true;              // hidden: not there (not drawn, nothing floats)
     bool from_recipe = false;         // made by the ground recipe's rivers (made again when it changes)
     float bed_depth = 0.0f;           // lake and river: how deep (metres) the editor keeps its bed dug, and its banks; 0: its ground is its author's
@@ -2053,6 +2097,10 @@ public:
     // Modular building sets (building_set.h), by name in creation order, at most
     // k_max_building_sets (not tracked: compare).
     std::vector<BuildingSet> building_sets;
+    // Living buildings (building.h), in the order made, at most k_max_buildings (not tracked: compare).
+    std::vector<Building> buildings;
+    // Models made in the editor (model.h), by name in creation order, at most k_max_models (not tracked: compare).
+    std::vector<Model> models;
     // Places with a weather of their own (weather_zone.h), by name in creation order (a later one
     // over an earlier where they meet), at most k_max_weather_zones (not tracked: compare).
     std::vector<WeatherZone> weather_zones;
@@ -2230,6 +2278,9 @@ struct WorldIndex {
     std::vector<ReverbZone> reverb_zones;
     std::vector<LookZone> look_zones;
     std::vector<BuildingSet> building_sets;
+    // Living buildings (building.h), in the order made, at most k_max_buildings (not tracked: compare).
+    std::vector<Building> buildings;
+    std::vector<Model> models;
     std::vector<WeatherZone> weather_zones;
     bool weather_everywhere = false; // as Scene::weather_everywhere
     float weather_on_lens = 0.0f;    // as Scene::weather_on_lens

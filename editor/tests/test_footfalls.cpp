@@ -905,6 +905,14 @@ GIANT_TEST("footprint trail: none off the ground, off the terrain, too shallow, 
 
 GIANT_TEST("footprint trail: the player leaves a print each stride, left and right in turn, the way they walk") {
     Trail t;
+    struct Step {
+        DVec3 at;
+        Vec3 way;
+        double length;
+        bool left;
+    };
+    std::vector<Step> steps;
+    t.trail.on_player_step = [&steps](const DVec3& at, const Vec3& way, double length, bool left) { steps.push_back({at, way, length, left}); };
     // Walking toward +z, 6 m at 6 cm a frame.
     for (int i = 0; i <= 100; ++i) t.frame(FootprintTrail::Player{0, {30.0, 2.0, 30.0 + 0.06 * i}});
     const auto prints = t.trail.prints();
@@ -917,12 +925,33 @@ GIANT_TEST("footprint trail: the player leaves a print each stride, left and rig
         GIANT_CHECK(std::fabs(d.position.x - 30.0 - aside) < 0.03);
         if (k > 0) GIANT_CHECK(std::fabs(d.position.z - prints[k - 1].position.z - FootprintTrail::k_player_stride) < 0.07);
     }
+    // Each told of as it came down, where its print lies.
+    GIANT_CHECK(t.trail.follows_player() && steps.size() == prints.size());
+    for (usize k = 0; k < std::min(steps.size(), prints.size()); ++k) {
+        GIANT_CHECK(steps[k].left == (k % 2 == 0) && steps[k].way.z > 0.999f && std::fabs(steps[k].length - 0.26) < 1e-3);
+        GIANT_CHECK(std::fabs(steps[k].at.x - prints[k].position.x) < 0.03 && std::fabs(steps[k].at.z - prints[k].position.z) < 0.03);
+    }
     // A left and a right picture (their arches on their own inner sides).
     t.drawn();
     GIANT_CHECK(t.pictures.size() == 2);
     // Put somewhere else: no step.
     t.frame(FootprintTrail::Player{0, {35.0, 2.0, 35.0}});
     GIANT_CHECK(t.trail.prints().size() == 8);
+    // Out of reach, nobody playing, or off: their feet are not followed (and it says so), until they are again.
+    const DVec3 eye = t.eye;
+    t.eye = {500.0, 4.0, 500.0};
+    for (int i = 0; i < 40; ++i) t.frame(FootprintTrail::Player{0, {35.0, 2.0, 35.0 + 0.06 * i}});
+    GIANT_CHECK(!t.trail.follows_player() && steps.size() == 8);
+    t.eye = eye;
+    t.frame();
+    GIANT_CHECK(!t.trail.follows_player());
+    t.frame(FootprintTrail::Player{0, {35.0, 2.0, 35.0}});
+    GIANT_CHECK(t.trail.follows_player());
+    FootprintTrail::Settings s = t.trail.settings();
+    s.on = false;
+    t.trail.set_settings(s);
+    t.frame(FootprintTrail::Player{0, {35.0, 2.0, 35.1}});
+    GIANT_CHECK(!t.trail.follows_player());
 }
 
 GIANT_TEST("footprint trail: pictures are bounded; one no print uses goes first; another scene's go with their files") {

@@ -21,6 +21,9 @@ static const uint k_decal_image = 6;
 static const uint k_decal_dent = 7;
 static const uint k_decal_web = 8;
 static const uint k_decal_fracture = 9;
+static const uint k_decal_patch = 0x200u; // k_decal_patch_bit: a wet decal that is a patch on the ground
+static const uint k_decal_foot = 0x400u;  // k_decal_foot_bit: a patch shaped as a sole
+static const uint k_decal_left = 0x800u;  // k_decal_left_bit: a left foot's
 static const uint k_decal_press = 0x100u; // src/decals.h k_decal_press_bit
 static const uint k_decal_no_map = 0xFFFFFFFFu; // rhi::k_no_descriptor
 static const uint k_decal_tile = 16;
@@ -215,6 +218,16 @@ float decal_distance(uint shape, float2 q, uint seed) {
     return decal_distance_at(shape, q, seed, (shape == 3 || shape == k_decal_dent) ? splat_phase(seed) : 0.0);
 }
 
+// As decal_distance, a bare sole's: its heel, the outer side of its arch and its ball with the toes (q.y 1: the
+// toes' end; q.x toward a left foot's outer side).
+float sole_distance(float2 q, bool left) {
+    const float2 p = float2(left ? q.x : -q.x, q.y);
+    const float heel = (1.0 - length((p - float2(0.0, -0.64)) / float2(0.60, 0.34))) * 0.34;
+    const float arch = (1.0 - length((p - float2(0.24, -0.14)) / float2(0.40, 0.60))) * 0.40;
+    const float ball = (1.0 - length((p - float2(-0.06, 0.44)) / float2(0.86, 0.52))) * 0.52;
+    return max(heel, max(arch, ball));
+}
+
 // How far (0 to 1 of its depth) a hole decal sinks at q: its shape's distance inside, over the
 // walls' width (softness, at least a pixel `aa` so the lip never aliases), eased so the floor
 // is flat and the walls round off at the lip.
@@ -339,6 +352,17 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
             // Wet: all of the box, its top edge (the waterline) soft; how
             // wet is handed on (weather_surface wets the surface with it,
             // as the rain does, after the voxel cones' dry roughness).
+            if ((d.shape & k_decal_patch) != 0u) {
+                // A patch: a splat's or a sole's outline, on what faces up from it; the box's height fades it out, so a
+                // kerb's side or a shoe's toe in it takes none.
+                const float3 patch_up = safe_normalize(d.rows[1].xyz, float3(0.0, 1.0, 0.0));
+                const float soft = max(d.softness, pixel_size * 2.0 * max(length(d.rows[0].xyz), length(d.rows[2].xyz)));
+                const float within = (d.shape & k_decal_foot) != 0u ? sole_distance(p.xz * 2.0, (d.shape & k_decal_left) != 0u)
+                                                                   : decal_distance(3u, p.xz * 2.0, d.seed);
+                wet = max(wet, d.color_opacity.a * smoothstep(0.0, soft, within) *
+                                   saturate((dot(n, patch_up) - 0.5) * 4.0) * saturate((0.5 - abs(p.y)) * 4.0));
+                continue;
+            }
             wet = max(wet, d.color_opacity.a * saturate((0.5 - p.y) / max(d.softness, 1e-3)));
             continue;
         }

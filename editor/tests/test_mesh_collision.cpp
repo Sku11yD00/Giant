@@ -3,6 +3,7 @@
 #include "../src/editor_commands.h"
 #include "../src/mesh_collision.h"
 #include "../src/mesh_keeper.h"
+#include "../src/model_mesh.h"
 #include "../src/nav_state.h"
 #include "../src/physics_state.h"
 #include "../src/walker_state.h"
@@ -1802,4 +1803,50 @@ GIANT_TEST("mesh keeper: save_world marks plain meshes to read later; open_world
     GIANT_CHECK(h.commands.execute("save_world").ok);
     const std::vector<std::string>& kept = again.index().meshes_later;
     GIANT_CHECK(std::find(kept.begin(), kept.end(), rock) != kept.end());
+GIANT_TEST("mesh collision: a modelled block collides as it is after each edit, and after an undo") {
+    Fixture f;
+    register_blockout_commands(f.commands, f.state);
+    register_model_commands(f.commands, f.state);
+    // Where one stands over (x, z). (Off the middle: a ray right down a shared triangle edge can slip through.)
+    const auto stand = [&](double x, double z) { return 10.0 - f.down(x, 10.0, z); };
+    ai::CommandResult r = f.commands.execute("add_block", {{"shape", "box"}, {"size", {2, 2, 2}}, {"position", {0, 0, 0}}});
+    GIANT_CHECK(r.ok);
+    const world::EntityId id = r.value["id"].get<world::EntityId>();
+    const double was = stand(0.13, 0.17); // the top, where one stands
+    GIANT_CHECK(was > 0.0 && was < 3.0);
+    GIANT_CHECK(f.commands.execute("make_model", {{"id", id}}).ok);
+    GIANT_CHECK_NEAR(stand(0.13, 0.17), was, 1e-3);
+    // The top face pulled up 1.5 m: one stands 1.5 m higher, at once.
+    const world::Model& m = f.state.scene.models.at(0);
+    u32 top = 0;
+    for (u32 i = 0; i < m.faces.size(); ++i) {
+        if (face_normal(m, m.faces[i]).y > 0.5f) top = i;
+    }
+    GIANT_CHECK(f.commands.execute("edit_model", {{"id", id}, {"op", "extrude"}, {"faces", {top}}, {"by", 1.5}}).ok);
+    GIANT_CHECK_NEAR(stand(0.13, 0.17), was + 1.5, 1e-3);
+    // A loop cut round the sides, then the top inset and pushed down: a dip in the middle, the rim as it was.
+    r = f.commands.execute("edit_model", {{"id", id}, {"op", "inset"}, {"faces", {top}}, {"by", 0.3}});
+    GIANT_CHECK(r.ok);
+    const u32 middle = r.value["picked"].at(0).get<u32>();
+    GIANT_CHECK(f.commands.execute("edit_model", {{"id", id}, {"op", "extrude"}, {"faces", {middle}}, {"by", -0.5}}).ok);
+    GIANT_CHECK_NEAR(stand(0.13, 0.17), was + 1.0, 1e-3);
+    GIANT_CHECK_NEAR(stand(0.9, 0.17), was + 1.5, 1e-3);
+    // Undone: as before.
+    GIANT_CHECK(f.commands.undo() && f.commands.undo());
+    GIANT_CHECK_NEAR(stand(0.13, 0.17), was + 1.5, 1e-3);
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK_NEAR(stand(0.13, 0.17), was, 1e-3);
+    // Edited again and again (as coming back to it many times): each time it stands where it is drawn.
+    for (int round = 1; round <= 12; ++round) {
+        GIANT_CHECK(f.commands.execute("make_model", {{"id", id}}).ok); // (Tab again: the same model, nothing made anew)
+        const world::Model& now = f.state.scene.models.at(0);
+        u32 up = 0;
+        for (u32 i = 0; i < now.faces.size(); ++i) {
+            if (face_normal(now, now.faces[i]).y > 0.5f) up = i;
+        }
+        GIANT_CHECK(f.commands.execute("edit_model", {{"id", id}, {"op", "extrude"}, {"faces", {up}}, {"by", 0.25}}).ok);
+        GIANT_CHECK_NEAR(stand(0.13, 0.17), was + 0.25 * round, 1e-3);
+    }
+    GIANT_CHECK(f.state.scene.models.size() == 1);
+    GIANT_CHECK(f.shapes->stats().failed == 0 && f.shapes->stats().waiting == 0);
 }

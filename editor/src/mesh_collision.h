@@ -146,6 +146,7 @@ private:
     const sim::PhysicsWorld& m_physics;
     std::unordered_map<std::string, Entry> m_entries;
     u64 m_seen = 0;         // the library's version
+    u64 m_seen_made = 0;    // its made_version
     u64 m_seen_loading = 0; // and its loading_serial
     void count(const Entry& e) {
         m_coming += e.coming ? 1u : 0u;

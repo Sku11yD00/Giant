@@ -28,6 +28,7 @@
 #include "damage_marks.h"
 #include "destruction_quality.h"
 #include "water_movers.h"
+#include "water_drips.h"
 #include "wet_things.h"
 
 #include <deque>
@@ -75,6 +76,8 @@ public:
     // handed out.
     void flush(world::Scene& scene);
     std::function<world::SceneChanges()> take_frame_changes;
+    // Run first by flush and catch_up (when set): what changed since the frame has its meshes made (follow_made_meshes).
+    std::function<void()> before_flush;
     // Whether a tree's wood has the meshes that draw it cut (MeshLibrary::Mesh::chop); none: not
     // read yet. Not set: by its name alone.
     std::function<std::optional<bool>(std::string_view mesh)> has_cut_meshes;
@@ -441,6 +444,10 @@ public:
     std::function<void(std::span<const sim::WaterEntry>)> on_splashes;
     // What went in the water, wet a while after (drawn with wet decals).
     const WetThings& wet() const { return m_wet; }
+    WetThings& wet() { return m_wet; }
+    // What drips off them, and the wet marks they leave (event_effects_frame keeps it).
+    WaterDrips& drips() { return m_drips; }
+    const WaterDrips& drips() const { return m_drips; }
     WaterMovers& water_movers() { return m_movers; } // what makes waves in the water
     const WaterMovers& water_movers() const { return m_movers; }
     // The cracks, dents and gouges of what has hit what since the simulation began.
@@ -554,6 +561,7 @@ private:
     sim::Forest m_forest; // after the world: its trunks go first
     sim::Ballistics m_ballistics;
     WetThings m_wet;
+    WaterDrips m_drips;
     WaterMovers m_movers;
     DamageMarks m_marks;
     void mark_blast(const DVec3& point, float radius, float impulse);

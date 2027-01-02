@@ -1,6 +1,7 @@
 #include "panels.h"
 
 #include "../building_commands.h"
+#include "../living_building.h"
 #include "../mesh_library.h"
 #include "../path_draw_tool.h"
 #include "../road_edit.h"
@@ -142,6 +143,7 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     // Every panel, in one list (editor_layout.h): a new one is one more line here (or an add_panel from
     // its own file), and it is in the Window menu, the layouts and list_panels/show_panel by itself.
     add_foliage_card(m_state);
+    add_block_card(m_state);
     if (m_state.unreal != nullptr) {
         m_file_menu.add({"Import from Unreal project...", "Brings meshes, trees, materials and textures out of an Unreal project on this computer, ready to place.",
                          [this] { m_unreal.open(); }, {}});
@@ -204,6 +206,21 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
         [this] { m_profiler.draw(); }, false);
     add(LeakPanel::k_name, "Debug", DockSlot::bottom, "Memory made and never let go: snapshots of what is held, and what grew between them.",
         [this] { m_leaks.draw(); }, false);
+    m_file_menu.add({"Blockout for Blender", "Sends the blockout to Blender at true scale, and brings back the pieces modelled there, each in its place.", {}, [this] {
+        if (ImGui::MenuItem("Export the blockout to Blender")) {
+            const ai::CommandResult r = m_commands.execute("export_blockout", ai::Json::object(), {});
+            if (r.ok) log_info("editor", "Blockout exported to " + r.value["file"].get<std::string>());
+            else log_warning("editor", "export_blockout: " + r.error);
+        }
+        item_help("Export the blockout to Blender", "Writes exports/blockout.glb (and blockout.giant.json beside it): every block, cube and grey-box "
+                  "piece in metres, +Y up, each its own object. Open it in Blender with the Giant Blockout add-on.");
+        if (ImGui::MenuItem("Bring back pieces made in Blender")) {
+            const ai::CommandResult r = m_commands.execute("import_blockout_pieces", {{"file", "exports/blockout_pieces/giant_pieces.json"}}, {});
+            if (!r.ok) log_warning("editor", "import_blockout_pieces: " + r.error);
+        }
+        item_help("Bring back pieces made in Blender", "Reads exports/blockout_pieces/giant_pieces.json (the add-on's Export Pieces to Giant) "
+                  "and puts each piece where it was modelled, hiding the blocks it replaces. One undo step.");
+    }});
     m_file_menu.add({"Snapshots", "What the editor holds in memory, noted down and compared: finds what is never let go.", {}, [this] {
         // (Each shows its answer in the Leak finder panel.)
         const auto show = [this] { run("show_panel", {{"name", LeakPanel::k_name}, {"open", true}}); };
@@ -1243,6 +1260,24 @@ void EditorPanels::draw_toolbar() {
             item_help("More", "The Building panel: the sets' pieces and module, roof shape and pitch, windows, door and stairs.");
             ImGui::EndPopup();
         }
+        // Blockout: blocks drawn on the grid, faces pushed and pulled; its options (shape, colour, grid, Blender) on its arrow.
+        ImGui::SameLine(0.0f, tight);
+        if (bar_button(icons::box, nullptr, "Blockout", tool.kind == ViewportTool::Kind::blockout, "Blockout",
+                       "Drag on any surface to draw a block on the grid, let go and pull its height, click to place. Drag the "
+                       "squares on a picked block's faces to push and pull them (Shift: pull a new box out). 1 to 8 pick the "
+                       "shape, [ and ] the grid, T turns the picked block. The arrow beside it for shapes, colours and Blender.",
+                       "G")) {
+            run("set_viewport_tool", {{"tool", "blockout"}});
+        }
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("blockout settings");
+        ImGui::SameLine(0.0f, 0.0f);
+        if (bar_arrow("blockout_arrow", "Blockout options", "The shape and colour of new blocks, the grid, a person for scale, and the trip to Blender and back.")) {
+            ImGui::OpenPopup("blockout settings");
+        }
+        if (ImGui::BeginPopup("blockout settings")) {
+            draw_blockout_options(m_commands, m_state);
+            ImGui::EndPopup();
+        }
         bar_divider();
         {
             const bool sizing = tool.kind == ViewportTool::Kind::scale;
@@ -1268,7 +1303,7 @@ void EditorPanels::draw_toolbar() {
             ImGui::OpenPopup("snap settings");
         }
         if (ImGui::BeginPopup("snap settings")) {
-            ImGui::BeginDisabled(m_state.scene.find(m_state.selected) == nullptr);
+            ImGui::BeginDisabled(m_state.scene.find(m_state.selected) == nullptr || picked_building(m_state) != nullptr);
             if (ImGui::Selectable("Snap the picked thing to the grid")) run("snap_to_grid", {{"ids", {m_state.selected}}});
             ImGui::EndDisabled();
             item_help("Snap the picked thing to the grid", "Line the picked thing up on the grid now, its turn on whole steps, flush with "
@@ -2246,6 +2281,8 @@ void EditorPanels::draw_outliner() {
     if (ImGui::SmallButton("Delete")) {
         if (placed_picked) {
             m_viewport.placed().delete_picked();
+        } else if (const world::Building* whole = picked_building(m_state)) {
+            run("delete_building", {{"building", whole->name}});
         } else {
             run("delete_entities", {{"ids", {m_state.selected}}});
         }
@@ -2458,6 +2495,10 @@ void EditorPanels::draw_properties() {
         return e != nullptr;
     };
     if (cards.begin("Transform", icons::move, {"Position", "Rotation", "Scale"})) {
+        // (A living building is moved as a whole: its ring, its card's Turn. Its piece only when picked alone.)
+        const bool whole = picked_building(m_state) != nullptr;
+        if (whole) ImGui::TextDisabled("This piece's. To change it alone, double click it.");
+        ImGui::BeginDisabled(whole);
         double position[3] = {e->transform.position.x, e->transform.position.y,
                               e->transform.position.z};
         room_for_numbers("Position");
@@ -2483,6 +2524,7 @@ void EditorPanels::draw_properties() {
             }
             set("scale", triple_json(scale));
         }
+        ImGui::EndDisabled();
         cards.end();
     }
     if (!added_cards(true)) {
@@ -2658,7 +2700,7 @@ void EditorPanels::draw_properties() {
         }
         cards.end();
     }
-    if (cards.begin("Look", icons::palette, {"Base colour", "Colour", "Roughness", "Metallic", "Emissive", "Glow", "Glow map", "Glass",
+    if (cards.begin("Look", icons::palette, {"Base colour", "Colour", "Roughness", "Metallic", "Emissive", "Glow", "Glow brightness", "Glow map", "Lights what is near", "Glow moves", "Glow dips", "Glow speed", "Glows only at night", "Glass",
                                               "Glass bends", "Glass tint", "Coating", "Two-sided", "Cut-out", "Light through", "Light through colour",
                                               "Light through map", "Visible", "Mirror", "Mirror faces", "Mirror size", "Mirror offset"})) {
         const world::Material plain{};
@@ -2681,6 +2723,28 @@ void EditorPanels::draw_properties() {
         if (ImGui::SliderFloat("Metallic", &metallic, 0.0f, 1.0f)) {
             set("metallic", std::clamp(metallic, 0.0f, 1.0f));
         }
+        // How bright its glow is, its colour kept (the brightest of the three; from none, its own colour glows).
+        const Vec3 glow = e->material.emissive;
+        const float bright_now = std::max({glow.x, glow.y, glow.z});
+        // (Its colour is kept while it is off, so one slid down to nothing comes back as it was.)
+        static world::EntityId hue_of = 0;
+        static Vec3 hue_was{};
+        if (bright_now > 0.0f) {
+            hue_of = e->id;
+            hue_was = glow;
+        }
+        float bright = bright_now;
+        if (Cards::reset_dot(!near(bright_now, std::max({plain.emissive.x, plain.emissive.y, plain.emissive.z})), "Glow brightness")) {
+            set("emissive", triple_json(plain.emissive));
+        }
+        if (ImGui::SliderFloat("Glow brightness", &bright, 0.0f, 1000.0f, bright > 0.0f ? "%.3f" : "off", ImGuiSliderFlags_Logarithmic)) {
+            bright = std::clamp(bright, 0.0f, 1000.0f);
+            const Vec3 of = bright_now > 0.0f ? glow : hue_of == e->id ? hue_was : !e->material.maps.emissive.empty() ? Vec3{1.0f, 1.0f, 1.0f} : e->material.base_color;
+            const float most = std::max({of.x, of.y, of.z});
+            const Vec3 hue = most > 1e-4f ? of * (1.0f / most) : Vec3{1.0f, 1.0f, 1.0f};
+            const Vec3 to = hue * bright;
+            set("emissive", triple_json(Vec3{std::min(to.x, 1000.0f), std::min(to.y, 1000.0f), std::min(to.z, 1000.0f)}));
+        }
         float emissive[3] = {e->material.emissive.x, e->material.emissive.y, e->material.emissive.z};
         if (Cards::reset_dot(!same3(e->material.emissive, plain.emissive), "Emissive")) set("emissive", triple_json(plain.emissive));
         room_for_numbers("Emissive");
@@ -2693,6 +2757,30 @@ void EditorPanels::draw_properties() {
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Light it gives off (Glow). With a glow map: the map's colour times this,\n"
                               "so [1, 1, 1] shows the map as painted.");
+        }
+        if (e->material.emissive.x > 0.0f || e->material.emissive.y > 0.0f || e->material.emissive.z > 0.0f) {
+            bool lights = e->material.glow_light;
+            if (Cards::reset_dot(!lights, "Lights what is near")) set("glow_light", true);
+            if (ImGui::Checkbox("Lights what is near", &lights)) set("glow_light", lights);
+            static constexpr const char* k_motions[] = {"Steady", "Flickers", "Pulses", "Blinks"}; // (world::GlowMotion's order)
+            int motion = static_cast<int>(e->material.glow_motion);
+            if (Cards::reset_dot(motion != 0, "Glow moves")) set("glow_motion", "steady");
+            if (ImGui::Combo("Glow moves", &motion, k_motions, IM_ARRAYSIZE(k_motions))) {
+                set("glow_motion", world::to_string(static_cast<world::GlowMotion>(motion)));
+            }
+            if (motion != 0) {
+                float dip = e->material.glow_dip;
+                if (Cards::reset_dot(!near(dip, 1.0f), "Glow dips")) set("glow_dip", 1.0f);
+                if (ImGui::SliderFloat("Glow dips", &dip, 0.0f, 1.0f)) set("glow_dip", std::clamp(dip, 0.0f, 1.0f));
+                float speed = e->material.glow_speed;
+                if (Cards::reset_dot(!near(speed, 1.0f), "Glow speed")) set("glow_speed", 1.0f);
+                if (ImGui::SliderFloat("Glow speed", &speed, world::k_least_glow_speed, world::k_most_glow_speed, "%.2f x")) {
+                    set("glow_speed", std::clamp(speed, world::k_least_glow_speed, world::k_most_glow_speed));
+                }
+            }
+            bool at_night = e->material.glow_at_night;
+            if (Cards::reset_dot(at_night, "Glows only at night")) set("glow_at_night", false);
+            if (ImGui::Checkbox("Glows only at night", &at_night)) set("glow_at_night", at_night);
         }
         // A map's file by name, with a button to take it off (set from a file's own look or by command).
         const auto map_line = [&](const char* label, const std::string& path, const char* field, const char* tip) {
@@ -3226,6 +3314,20 @@ void EditorPanels::draw_look() {
         run("set_render_settings", {{"bloom_strength", std::clamp(bloom_strength, 0.0f, 1.0f)}});
     }
     ImGui::EndDisabled();
+    bool local = r.local_exposure;
+    if (ImGui::Checkbox("Local exposure", &local)) {
+        run("set_render_settings", {{"local_exposure", local}});
+    }
+    ImGui::BeginDisabled(!r.local_exposure);
+    float highlights = r.local_exposure_highlights;
+    if (ImGui::SliderFloat("Bright places down", &highlights, 0.0f, 1.0f, "%.2f")) {
+        run("set_render_settings", {{"local_exposure_highlights", std::clamp(highlights, 0.0f, 1.0f)}});
+    }
+    float shadows = r.local_exposure_shadows;
+    if (ImGui::SliderFloat("Dark places up", &shadows, 0.0f, 1.0f, "%.2f")) {
+        run("set_render_settings", {{"local_exposure_shadows", std::clamp(shadows, 0.0f, 1.0f)}});
+    }
+    ImGui::EndDisabled();
     ImGui::SeparatorText("HDR screen");
     bool hdr = r.hdr_output;
     if (ImGui::Checkbox("HDR output", &hdr)) {
@@ -3354,6 +3456,9 @@ void EditorPanels::draw_look() {
                                     {"exposure_compensation", 0.0},
                                     {"bloom", true},
                                     {"bloom_strength", 0.04},
+                                    {"local_exposure", render::RenderSettings{}.local_exposure},
+                                    {"local_exposure_highlights", render::RenderSettings{}.local_exposure_highlights},
+                                    {"local_exposure_shadows", render::RenderSettings{}.local_exposure_shadows},
                                     {"grade_temperature", 0.0},
                                     {"grade_tint", 0.0},
                                     {"grade_lift", ai::Json::array({0.0, 0.0, 0.0})},

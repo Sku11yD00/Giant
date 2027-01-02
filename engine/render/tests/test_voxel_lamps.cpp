@@ -1,6 +1,7 @@
 // Lamps in the voxel world (src/voxel_lamps.h): which lamps each voxel
 // brick lit this frame takes.
 #include "voxel_lamps.h"
+#include "lights.h"
 
 #include "giant_test.h"
 
@@ -96,6 +97,33 @@ GIANT_TEST("voxel lamps: a brick takes at most eight, the brightest there first"
     GIANT_CHECK((got == std::vector<u32>{12, 13, 14, 15, 16, 17, 18, 19}));
     v.drop();
     GIANT_CHECK(v.jobs()[0].lamp_count == 0 && v.lit() == 0);
+}
+
+GIANT_TEST("voxel lamps: what glows has places of its own beside the lamps', and is never one with a lamp") {
+    const voxel::Clipmap clip;
+    std::vector<LocalLight> lights;
+    for (int i = 0; i < 24; ++i) {
+        lights.push_back(lamp({1.0 + 0.2 * i, 1.0, 2.0}, 3.0f, i % 2 == 0 ? 3.0f : 30.0f));
+        lights.back().glow = i % 2 == 0; // (the dimmer ones)
+    }
+    for (const u32 level : {0u, 3u}) {
+        const std::vector<gpu::LightJob> jobs{job_at(clip, level, {2.0, 1.0, 2.0})};
+        VoxelLamps v;
+        v.list(lights, jobs, clip, {});
+        const gpu::LightJob& j = v.jobs()[0];
+        u32 glows = 0, listed = 0;
+        for (u32 k = 0; k < j.lamp_count; ++k) {
+            const u32 entry = v.entries()[j.lamp_first + k];
+            if ((entry & gpu::k_lamp_entry_own) != 0) continue; // (for its own voxels' glow only)
+            const gpu::Light& g = v.lights()[entry];
+            glows += g.glow != 0 ? 1u : 0u;
+            ++listed;
+            // (A merged light's strength says of which it was made: a multiple of 3 under 30, or of 30.)
+            GIANT_CHECK(g.glow != 0 ? g.color[0] < 37.0f : g.color[0] > 29.0f);
+        }
+        GIANT_CHECK(glows > 0 && glows < listed && listed - glows <= k_max_voxel_lamps);
+        GIANT_CHECK(glows <= k_max_voxel_lamps + k_max_voxel_near_glows);
+    }
 }
 
 GIANT_TEST("voxel lamps: coarse bricks and lamps bigger than the grid still find each other") {
@@ -218,5 +246,81 @@ GIANT_TEST("voxel lamps: bricks of every size find the lamps reaching them throu
             GIANT_CHECK(std::includes(got.begin(), got.end(), want.begin(), want.end()));
             GIANT_CHECK(got.size() <= want.size() + 1);
         }
+    }
+}
+
+GIANT_TEST("voxel lamps: of a street's signs none is left out, so a wall full of them is lit by those across from it") {
+    const voxel::Clipmap clip;
+    const DVec3 camera{-40.0, 1.7, -2.0};
+    u32 seed = 7;
+    const auto random = [&](double lo, double hi) {
+        seed = seed * 1664525u + 1013904223u;
+        return lo + (hi - lo) * double(seed >> 8) / double(1u << 24);
+    };
+    std::vector<LocalLight> signs;
+    for (u32 i = 0; i < 160; ++i) {
+        const float side = i % 2 == 0 ? 1.0f : -1.0f;
+        LocalLight l = lamp({random(-58.0, 10.0), random(2.6, 9.0), side * 4.87}, 0.0f, float(random(1.0, 15.0)));
+        l.kind = LightKind::rect;
+        l.direction = {0.0f, 0.0f, -side};
+        l.width = l.height = 0.8f;
+        l.glow = true;
+        l.range = std::sqrt(l.intensity / (3.14159f * 0.004f));
+        l.color = i % 3 == 0 ? Vec3{1.0f, 0.1f, 0.4f} : Vec3{0.1f, 0.7f, 1.0f};
+        signs.push_back(l);
+    }
+    // What lights a point (voxel_light.slang's lamp_on_voxel, nothing between), from a brick's list and from all.
+    const auto lit = [&](const gpu::Light& g, const DVec3& p, const Vec3& n) {
+        const Vec3 to = Vec3{g.position[0], g.position[1], g.position[2]} - to_camera_relative(p, camera);
+        const float d2 = std::max(dot(to, to), 0.02f), d = std::sqrt(d2), q = d2 / (g.range * g.range);
+        const float window = std::clamp(1.0f - q * q, 0.0f, 1.0f);
+        const float cone = std::max(-dot(to, Vec3{g.direction[0], g.direction[1], g.direction[2]}) / d, 0.0f);
+        return Vec3{g.color[0], g.color[1], g.color[2]} *
+               (window * window * cone * std::max(dot(to, n) / d, 0.0f) / (d2 + g.source_radius * g.source_radius));
+    };
+    std::vector<gpu::Light> all;
+    for (const LocalLight& l : signs) all.push_back(to_gpu(l, camera));
+    VoxelLamps lists;
+    double off = 0.0, sum = 0.0, hottest = 0.0;
+    for (u32 wall = 0; wall < 3; ++wall) {
+        const Vec3 n = wall == 0 ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{0.0f, 0.0f, wall == 1 ? -1.0f : 1.0f};
+        for (double x = -50.0; x < 0.0; x += 0.77) {
+            for (double a = 0.3; a < 9.0; a += 1.3) {
+                const DVec3 p = wall == 0 ? DVec3{x, 0.1, a - 4.4} : DVec3{x, a, wall == 1 ? 5.1 : -5.1};
+                const std::vector<gpu::LightJob> jobs{job_at(clip, 0, p)};
+                lists.list(signs, jobs, clip, camera);
+                const gpu::LightJob& j = lists.jobs()[0];
+                Vec3 by_list{}, by_all{};
+                u32 listed = 0;
+                for (u32 k = 0; k < j.lamp_count; ++k) {
+                    const u32 entry = lists.entries()[j.lamp_first + k];
+                    if ((entry & gpu::k_lamp_entry_own) != 0) continue;
+                    by_list = by_list + lit(lists.lights()[entry], p, n);
+                    ++listed;
+                }
+                GIANT_CHECK(listed <= k_max_voxel_lamps);
+                for (const gpu::Light& g : all) by_all = by_all + lit(g, p, n);
+                const double was = by_all.x + by_all.y + by_all.z, is = by_list.x + by_list.y + by_list.z;
+                off += std::fabs(is - was);
+                sum += was;
+                hottest = std::max(hottest, is / std::max(was, 0.05));
+            }
+        }
+    }
+    GIANT_CHECK(off < 0.15 * sum); // (0.81 with the eight brightest at the brick)
+    GIANT_CHECK(hottest < 4.0);    // no spot by where several stand as one
+
+    // A sign lies in its own brick's list even where it lights nothing of it: its voxels glow by it.
+    for (usize i = 0; i < signs.size(); i += 7) {
+        const std::vector<gpu::LightJob> jobs{job_at(clip, 0, signs[i].position)};
+        lists.list(signs, jobs, clip, camera);
+        const gpu::LightJob& j = lists.jobs()[0];
+        bool found = false;
+        const Vec3 at = to_camera_relative(signs[i].position, camera);
+        for (u32 k = 0; k < j.lamp_count; ++k) {
+            const gpu::Light& g = lists.lights()[lists.entries()[j.lamp_first + k] & ~gpu::k_lamp_entry_own];
+            found = found || (g.glow == 1 && std::fabs(g.position[0] - at.x) + std::fabs(g.position[1] - at.y) + std::fabs(g.position[2] - at.z) < 1e-3f);
+        }
+        GIANT_CHECK(found);
     }
 }

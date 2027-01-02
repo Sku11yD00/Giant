@@ -22,7 +22,7 @@ constexpr u32 k_group = 8; // water_sim.slang's numthreads(8, 8, 1)
 constexpr u64 k_kept_frames = 8;
 constexpr u32 k_mesh_vertex_bytes = (k_water_mesh_quads + 1) * (k_water_mesh_quads + 1) * 32;
 constexpr u32 k_mesh_index_bytes = k_water_mesh_quads * k_water_mesh_quads * 6 * 4;
-constexpr u32 k_mesh_extras_bytes = 64 * 1024; // the frame's looks, waves, swell and sea rings
+constexpr u32 k_mesh_extras_bytes = 80 * 1024; // the frame's looks, waves, swell, sea rings and sun shafts
 
 u32 groups(u32 n) {
     return (n + k_group - 1) / k_group;

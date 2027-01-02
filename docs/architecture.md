@@ -218,8 +218,8 @@ follow without touching the renderer.
   its GPU, once: it keeps the result, and compiles again after a driver
   update or for a shader that changed. One after another the renderer's
   pipelines took 135 s that way on the owner's RTX 5090 (2026-12-25; 1 s on
-  the next start), nearly all of it the ten resolve shaders at 10 to 20 s
-  each, on one of 32 threads. So `Renderer::init` puts them on a
+  the next start), nearly all of it the ten resolve shaders (now fourteen, with
+  people's own) at 10 to 20 s each, on one of 32 threads. So `Renderer::init` puts them on a
   `PipelineList` and has them made together:
   `Device::create_pipelines` compiles on threads of its own
   (`src/pipeline_batch.h`: all of the processor's but one, 8 at the most: 31 s; more do
@@ -412,8 +412,14 @@ an offline cooker can use it without a device.
   version is on its way (its cook may replace the file). Levels sharper
   than wanted are trimmed after `trim_after_updates` (120, about 2 s, so a
   glance away does not reload them), or at once, most bytes first, while
-  all textures hold more than `gpu_budget_bytes` (1 GiB); still over, the
-  biggest lose their finest level even if wanted. The budget counts each
+  all textures hold more than `gpu_budget_bytes` (`budget_for` the card's
+  own memory: 1 GiB on 8 GB, 1.5 GiB on 12 GB, 384 MiB under 4 GB; 1 GiB
+  when not known); still over, the biggest lose their finest level even if
+  wanted. When more is wanted than the budget holds, each texture's goal is
+  capped at one size, the largest power of two at which all fit, and the
+  rest of the budget goes to the next size up, those wanted sharpest first
+  (before, the first reads took it all); what is over its goal is trimmed
+  at once only as far as those under theirs need the room. The budget counts each
   texture at the level it is heading for (reads and renderer uploads under
   way included, trims under way at their target), and a finer read is cut
   back to what fits, so levels on their way are neither trimmed again nor
@@ -427,10 +433,13 @@ an offline cooker can use it without a device.
   Feedback comes from the `lit` and `lighting` views only, so in other
   debug views textures fall back to their tails after a while, and a
   screenshot straight after a camera move shows what had streamed so far
-  (`get_textures` `wait` first for full detail). Textures whose sides stop
-  halving into multiples of 4 (e.g. 4092: 2046 is not) cannot start at a
-  finer level, so their tails are larger (up to the whole texture);
-  power-of-two maps stream fully. `get_textures` reports `first_mip`,
+  (`get_textures` `wait` first for full detail). A block-compressed
+  texture can only start at a level whose sides are multiples of 4, so a
+  cook sizes its top (`texture::streamable_sides`, `CookOptions::tail_side`)
+  to halve so down to its tail: a 4092 map becomes 4096, a 2000 x 3000 one
+  2048 x 3008 (a cache file of the old size cooks again). A thin strip
+  (4 x 4096), which would grow many times over, keeps its size and goes
+  up whole. `get_textures` reports `first_mip`,
   `tail_mip`, `wanted_mip`, `reading`, `bytes` (on the GPU now) and
   `full_bytes`. Tests set `wanted_override`, as the null device gives no
   feedback.
@@ -477,6 +486,51 @@ an offline cooker can use it without a device.
   "ambient occlusion"; `RenderStats::ambient_occlusion`; MCP
   `set_render_settings`. The sun is left alone (its shadows are the
   shadow pages' and the contact shadows').
+  Its helpers that read depth alone (view points, normals from depth,
+  octahedral packing) are in `view_depth.slang`, shared with the near
+  light.
+- **Near light (near bounce).** `near_light.slang`, after shading (and
+  skin's spread) and before the screen reflections, the lit view with
+  ambient occlusion on (`RenderSettings::near_light`, default on;
+  `near_light_strength`, 0 to 4, default 1): light bounced between
+  things nearer than `ambient_occlusion_radius`, which the voxels (0.25 m
+  at their finest) are too coarse to show: a red rug tints the foot of
+  the wall beside it, the sunlit floor lights a table's underside, folds
+  of cloth and the gap between crates light each other. Screen space
+  indirect lighting with a visibility bitmask (Therrien, Levesque and
+  Gilet 2023) on ambient occlusion's slices: `cs_gather` at half size
+  (the full-size pixel 2i, its point and normal from depth, two slices
+  turned by the same fixed 4x4 pattern, 8 steps a side out to the radius
+  as seen, capped at 96 pixels). Each sample is a surface 0.25 m deep
+  (`k_near_thickness`, so a thin pole lets the light behind it through),
+  and the slice's half circle round the normal is 32 sectors; the
+  sectors a sample covers that nothing nearer covered send its light in
+  (this frame's radiance there, before exposure, no tap brighter than 4
+  exposed so a highlight caught by one tap does not shimmer; times the
+  cosine at the receiver in the slice, and at the sample, its normal from
+  depth, so a sunlit crate top lights nothing on the floor beside it;
+  faded towards the radius as ambient occlusion's horizon is, so what that
+  takes out is what comes back), scaled so that a place lit by 1 all
+  round gathers 1. Ambient
+  occlusion takes the ambient light out where things stand that near;
+  this puts back what those things send, and past the radius the voxel
+  bounce light has it. `cs_denoise` averages each 4x4 block (all 16
+  turns) by depth, as ambient occlusion's does; nothing is kept between
+  frames (rule 2). A full-screen draw (`ps_add`, `BlendMode::add`, the
+  radiance's alpha kept) adds it to the radiance: the four half-size
+  texels round the pixel weighted by depth, times what shading left of
+  the pixel's diffuse colour for ambient light, dimmed by the air before
+  it as its other light is (`near_albedo`, rgba8 at
+  the frame's size, written by resolve.slang's `shade_pixel` through
+  `ResolveExtras::near_albedo` for every pixel: 0 where the pixel is
+  shown as it is; mirrored views write none). Hair, water, glass and
+  particles come after and neither give nor take it. What is off the
+  screen gives none (the voxel bounce still does). Targets made the first
+  frame it is on. Off on the Medium and Low graphics levels (0.14 / 0.22 / 0.47 ms at 1080p / 1440p / 4K on an RTX 5090, about 1 ms at 1440p on an RTX 3060). An edge pixel's own
+  surface's colour stands for the pixel; by night its light is not
+  greyed as the ambient light is (night vision). Timed as "near light"; `RenderStats::near_light`
+  (`last_frame.near_light`); MCP `set_render_settings`; the Lighting
+  panel's Bounce light card.
 - **Contact shadows (photoreal part 4c).** `ao.slang`'s `cs_contact`,
   a compute pass of its own at full size after ambient occlusion, lit
   views (`RenderSettings::contact_shadows`, default on;
@@ -524,6 +578,21 @@ an offline cooker can use it without a device.
   what `shade_bare` gives it. Compiled from Slang's HLSL by dxc with `-Zi`,
   the listing's `inlinedAt` chains tell how much each function takes and
   in how many copies.
+- **People are shaded by a shader of their own.** Skin, eyes and hair cards
+  take 70 KB of shading, and cost every other pixel 0.5 to 0.65 ms at 4K (the
+  owner's PC, 2026-12-31: nobody in view). So `ps_main` and its kin hold none
+  of it (`g_no_people` takes their bits out of a material's flags, and the
+  compiler the code behind them). The screen is shared out in squares, at
+  most 32 each way (`ScreenCells`): where one of them may be, by the bounds of what is
+  in the view, `ps_people` shades everything, for the rest `ps_main` does
+  (`RenderStats::people_pass`, `people_pixels`). Each pixel is shaded once,
+  so a face filling the screen costs what it did with one shader. (Two draws
+  over the same pixels, each leaving the other's, cost it 2.4 to 3.1 ms
+  more, 2027-01-01.) The bounds count wind, skin's relief and growing: a
+  person's pixel outside the squares would be shaded as a plain thing.
+  Nobody in the view, and skin's light spreading does not run either. Glass
+  holds none of it either; the edge pass and a mirrored view keep all of it
+  in one shader.
 - **How open to the sky (rain and snow under roofs).** Looked for beside
   the sun's shadows (`cs_sun_open`, where rain, snow or blown sand lies and the cover
   map is on, shadows or none), so shading holds only its reading: the
@@ -876,8 +945,9 @@ an offline cooker can use it without a device.
   textures on built-in shapes and on meshes whose file has uvs (once per
   material a call), fills in renderer ids as they become ready without
   rebuilding cells, and tells the library which textures drawn materials
-  use; one unused for 600 updates (about 10 s) leaves the GPU and comes
-  back from the cache when used again. Until ready a material draws its
+  use; one unused for 600 updates (about 10 s) leaves the GPU, at most
+  `unloads_per_update` (16) a call, and comes back from the cache when
+  used again. Until ready a material draws its
   plain values, a cut-out (hair, leaves) nothing: a clear texel stands in
   (`clear_until_ready`), and one whose image fails is drawn whole. A
   cut-out's colour image is asked for while its plants are still seen from
@@ -3421,6 +3491,34 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     multiplied in. It is one number, eased: no image history, so nothing
     smears. The light it measures is before exposure, so it never measures
     itself.
+  - **Local exposure** (`local_exposure`, default off until judged on
+    the owner's PC; `local_exposure_highlights` 0.25,
+    `local_exposure_shadows` 0.1). As the eye does, a bright place in the
+    view (a window or doorway seen from inside) is brought down and a dark
+    one up, each by its own mean brightness, while the detail inside each
+    stays. post.slang builds a bilateral grid (Chen, Paris and Durand 2007;
+    Unreal's local exposure works the same way) from this frame's exposed
+    light: cells of 32 x 32 pixels, 16 bins a stop apart from -12 to +4
+    stops, each bin the mean stops of the cell's lit pixels in it and their
+    share, each pixel shared between its two nearest bins so one crossing
+    between them changes nothing at once (one group a cell, shared-memory
+    sums: `cs_local_grid`), spread by a 5 x 5 tent over cells and 3 over
+    bins (`cs_local_blur`), with the cells' mean over all bins beside it.
+    The image's pass reads it trilinearly at the pixel's place and its own
+    brightness (before depth of field and bloom mix in, as the grid was
+    made), so a window and the dark wall beside it keep their own means
+    and no halo forms at the edge between them; where few pixels round it
+    are as bright (a lamp, a thin window) the cells' overall mean is eased
+    in instead. That mean's stops over where global exposure put the view's
+    mean (middle grey by day; under it where exposure holds a night or a
+    wood dark, so those stay dark) times `highlights` are taken back
+    (under it, times `shadows` given), at most 3 stops down and 2 up.
+    Known: the cells are 32 of the frame's pixels, so with supersampling
+    they cover fewer screen pixels. Rebuilt each frame from
+    this frame's light: nothing from earlier frames, so nothing smears or
+    trails. The background (alpha 0) and debug views are left as they are.
+    Two small dispatches (a 4K grid is 1920 x 68 texels) and 8 loads a
+    pixel in the image's pass.
   - **Bloom** (`bloom`, default on). The light halves six times (Jimenez's
     13-tap filter; on the first, each texel held to 64 times white once
     exposed, so a lone blazing pixel cannot flicker it, and only lit pixels
@@ -3546,7 +3644,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   (about 2.7 MB of extra targets at 1440p). The light stays in the
   engine's relative units (the sun about 3); auto exposure makes the
   absolute scale not matter, and real units (lux, EV100 cameras) are not
-  done. Not yet: lens flare, local exposure.
+  done. Not yet: lens flare.
 - **Rain, snow and wet ground (N3 part 8).** `world::falling` splits the
   weather's precipitation into rain and snow by temperature;
   `world::weather_ground` steps the ground's wetness and snow cover
@@ -3607,7 +3705,14 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   (darker by porosity, rougher surfaces most; glossier; puddles from a
   noise that repeats every 4096 m in the hollows of flat ground) and lays
   snow on what faces up, before shading, on meshes and far-field voxels
-  alike (walls judged from the air beside them). The map
+  alike (walls judged from the air beside them). Light bounces off that snow
+  too: `snowed_at` (voxel_gi.slang) whitens what a voxel facing up sends on, by
+  the mean share of it (`Frame::snow`) and where the map, as last drawn, has
+  nothing over it; seen from under a roof, nothing that high or up to 2 m
+  higher counts as snowed (the voxels where a wall meets the roof lit a hall
+  from inside); past the map's 128 m all is open. (By the camera's own
+  weather: a weather zone's edge is not looked for; no map, no snow there;
+  snow on a lake's ice is left out.) The map
   holds a second square under the first, a quarter metre a texel over
   64 m (`k_cover_near`), each on its own grid in the world and drawn
   every other frame in turns (`Renderer::CoverSquare`; both after a
@@ -3733,7 +3838,8 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   sun where rain falls (`Sky::rain`) in the sun's light (the cloud shadow a
   kilometre along the ray: none under a shut deck, one in a shower's gap):
   the bow at 40.6 to 42.4 degrees, red outside, a fainter second at 50.4 to
-  53.6 the other way round, the sky a little lighter inside the first, and what
+  53.6 the other way round, the sky a little lighter inside the first and darker
+  between the two (`k_rainbow_dark`), and what
   is behind a band tinted a little its colour (`k_rainbow_tint`, more behind its yellow to red: `k_rainbow_tint_warm`; added light alone was pastel on a blue sky, and its red rim pink); whole
   past 1.5 km of rain, nothing before things nearer than 150 m, none by the
   moon, with the sun down, from over the clouds or with the rain not drawn;
@@ -4699,7 +4805,16 @@ along walls, walking up steps, sticking to the floor going down them and
 sliding off slopes over its limit. Jolt keeps the speed it was asked for,
 not the one it got, so the character keeps both: how it really moved (a
 wall stops it) and its own speed up or down (so a step up is never taken
-for a leap). Walking up a slope it can stand on that also leans sideways (a giant's
+for a leap). Who stands on something that moves (a deck, a lift, a raft) takes
+its step as if that stood still and all else went past (`Impl::Deck`, which
+tells Jolt every body's speed as seen from the deck), and is carried along with
+it once all have stepped, stopped by what does not go with it (a quay's wall). A
+hop aboard keeps the deck's way until it lands, who stands on somebody goes with
+them, and light loose things (lighter than who stands on them) count only by the
+way they are carried themselves. So
+steps, rails and others aboard are met as on still ground at any speed (before,
+no step was climbed on a deck faster than a walk, and crowds aboard threw each
+other over the rail). Walking up a slope it can stand on that also leans sideways (a giant's
 instep), it is asked a little further into the slope across (by the
 contact's normal; not on a jump's step, not down a slope): Jolt takes
 the part into the slope off, and what is left is the way it was asked
@@ -4911,7 +5026,9 @@ don't wedge it) with a small tipping spin (so a wall falls rather than
 balancing). A building's own falling pieces never break the rest of it, so
 it does not shake itself apart. `impact` is the other way in: a blow at a
 point over a radius, for kinematic movers (a giant's feet) that make no
-contacts with fixed bodies.
+contacts with fixed bodies. What it reaches is measured to each piece's own
+hulls, or to its box as it is turned (`piece_apart`), not to its bounds:
+those of a slanted piece of a cut wall hold half of each neighbour.
 
 As with all simulating, it is view state: loose pieces are drawn from
 `piece_poses`, the scene is untouched, stopping (`reset_poses`) mends every
@@ -6485,6 +6602,16 @@ much of its highlights and reflections the skin keeps in the second channel,
 where other materials have metal (`render::SkinLook::shine` says so to the
 shader; skin is no metal). So it takes no texture, no memory and no sample
 more. Where it is wet the film fills the pores and the mask gives way.
+The pink inner corners of the eyes are wet always: Character Creator's tear
+line shell lies over them too, and it is no part here. `cc_eye_corners`
+finds them by it on import: the pieces of the head's uvs that lie whole by
+a shell (a fifth of its size; in the two exports measured the corners reach
+a tenth, the sockets two fifths). They are kept as boxes of the uvs
+(`SkinShine::wet_spots`), and the cook takes the roughness there down by
+the shell's strength, to what the skin's gloss leaves, with its bumps
+levelled for the roughening a finer normal map brings
+(`level_under_water`; the normal map drawn keeps them): they glint as the
+shell does, for nothing.
 
 Skin at giant sizes. A giant's skin is a person's drawn hundreds of times
 larger: her pores grow with her, and a camera near her shin sees the
@@ -8885,7 +9012,11 @@ holds its own air, which is taken off before the water dims it, and the
 screen's reflection is added over it as reflect.slang's is.
 
 The editor draws its water (W2c, editor/src/water_meshes.h): each visible
-body gets its own look (colour, absorption, turbidity, waves); a lake's
+body gets its own look (colour, absorption, turbidity, waves, litter:
+the leaves and twigs afloat on it, drawn in water.slang's litter_here, one
+at most to a square of 0.64 m, moved down a river's course by its flow, at
+rest on a lake in loose drifts; none in a river's mouth, on a river over
+63 m wide, or where water simulated live runs); a lake's
 shore is cut into triangles at its level by ear clipping (a shore that
 crosses itself is not drawn, counted in the stats panel and
 `last_frame.water.broken_lakes`; the water commands refuse one,
@@ -9132,7 +9263,9 @@ own slope, turning to the next one's within half a metre of where they meet
 (`k_slope_turns`; averaged there, so the lighting leans smoothly where the
 geometry folds, and a pool between two steps lies level), a waterfall's
 corners its own, the steepest: 10. Below a small step the white thins out
-over three times its drop (`k_white_carried`). Two
+over three times its drop (`k_white_carried`), and a long low rapid on a broad
+river over half its own length each way at most; the river's strands of foam run on
+into its white until that covers them. Two
 corners a cut, six cuts a stretch and three more for each pool on it (eighteen at most): the vertex cap (2^18) holds
 7,281 stretches at worst (65,536 where none fades or turns). The waves on running water are carried downstream as a
 flow map's two phases would carry a texture: the wave sum taken where
@@ -9544,8 +9677,34 @@ faces too steep break, waves die over a square's rim, and what is driven
 fast leaves foam lying in its own water. It runs on two worker threads,
 a square each, only while something stirs or waves are left, and is
 copied to the GPU as half floats with its smaller levels. The waves are
-in the water's slope alone (the surface's own height stays), pass
-through banks, and do not rock what floats: known gaps.
+in the water's slope alone (the surface's own height stays) and pass
+through banks: known gaps. What floats rides them, and a sea's chop with
+them (`WaterMovers::rock`, `PhysicsWorld::set_water_ripples`): the
+height at eight places round each floating body's waterline gives how
+high the water stands there and how it leans, so a crate bobs and tips
+where a raft wider than the waves lies still; round it, not under it, as
+the field holds the body's own dent there. The nearest 256 within 120 m.
+Under water the sun comes down in shafts (`RenderSettings::water_shafts`,
+`sun_shafts` in `water.slang`). The beams all run along the bent sun's
+way, so each is looked up on eight round walls about the line from the
+eye along it, where it is one straight streak: no march, no steps to
+show, no noise. How bright it is comes from how the little waves bend
+where it came through the surface (a breath of wind's waves, whatever
+blows: `still_water_wind`), as the caustics on the bed do; that depends on
+the angle round the line alone, so it is worked out once a frame, 256
+angles for each wall (`water_shaft_beams`), and looked up. Dimmed by the
+water on the way and stopped by what shades it. Specks drift in the
+water (`water_specks`): one to a cell of the world about six shells
+round the eye, drawn by the pixels they cross, with nothing to update.
+With the view half under, a band of water clings to the lens where the
+near plane meets the surface, lapping in low waves (`water_line`,
+`ps_line`): the picture upside down in it, dark above, bright below,
+drawn only while the line is in view.
+What goes into the water carries air down with it, and a diver breathes
+out: the built-in effect `bubbles`, set off only while the camera is
+under water (it is drawn over the water, so from above it would show
+through it), and then in place of the splash over the water, which would
+show through it from below.
 The foam the chop lays and the breakers' froth are drawn through one
 pattern, a square of a froth's cells (`renderer.cpp`'s `foam_pattern`:
 the distances to the nearest two of points scattered one to a grid cell,
@@ -9820,8 +9979,8 @@ editor turns one into the other). An `Effect` is a named list of up to 16
 cone round a direction, at a speed, stopping on the ground or not. A spawned
 effect runs its rates for its `duration` after its bursts; an entity's
 `EntityEffect` (on, effect name, rate scale) runs it while on, turned with
-the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, surf_spray, mist, splash,
-embers, debris_chips, splinters, brick_chips, plaster_chips, glass_shards, break_dust, brick_dust,
+the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, bubbles, drips, surf_spray, mist, splash,
+splash_crown, splash_drops, embers, debris_chips, splinters, brick_chips, plaster_chips, glass_shards, break_dust, brick_dust,
 plaster_dust, explosion, blast_smoke, leaves, rain_splash, grit: a look and an effect of each name, made once per
 process) is always there; the scene's own of a name stands in for the
 built-in one (`find_particle_look`, `find_effect`), so a world can retune
@@ -9866,8 +10025,10 @@ turned to the surface (sparks off metal; chips and dust off concrete, brick
 and the rest; chips off glass; splinters off wood; a few leaves off
 foliage; dust and chips off dirt; nothing off flesh), more for a round
 leaving more energy (a rifle round's 3 kJ as built, 0.3 to 2 times); what
-goes into water throws spray by its size and speed (a person jumping in as
-built, up to four times); every new dust puff (`sim::Dust` keeps up to 256
+goes into water throws up a crown of torn water and streaks of drops round
+its rim (`splash_bursts`: the looks `splash_crown` and `splash_drops`, as
+bursts of the waterfalls' share of the births, the nearest first, not as
+spawned effects), as high and wide as its size and speed make it; every new dust puff (`sim::Dust` keeps up to 256
 as `DustEvent`s between takings, with what threw it up, rubble, ground or a
 tree, and where from: the ground under the puff; emits swelling a young
 puff, as a trunk bouncing, are none) throws leaves off
@@ -13621,6 +13782,19 @@ knock's echoes (16 rays within 300 m), none past 1 km. `get_audio`
 reports `splashes` and the last one's `splash_loudness` and
 `splash_plop`. Spray and rings on the water wait for the effects part.
 
+What comes out of the water drips (`WaterDrips`, in `PhysicsState`, kept
+by `event_effects_frame`): the 16 wet things nearest the camera let go
+lots of drops (the built-in effect `drips`), a third as many each 12 s,
+none after 40 s, and wet the fixed ground they stand on: a walker's
+trail of prints that thins out, a patch that spreads under what stands.
+The marks (128 kept, dry in a minute) are wet decals that are a patch
+(`Decal::patch`: a splat's outline on what faces up, not all of the
+box; `Decal::foot`: a sole's, left or right). The player's lie where
+their feet come down (`FootprintTrail::on_player_step`, as the pressed
+ones do), everyone else's, and the player's past the footprints' reach
+or with footprints off, each 0.7 m they walk. `set_wet_things` turns them off and sets how long things take to
+dry.
+
 Wetting (water plan W5f). The physics lists what had some of it under
 water in each step (`PhysicsWorld::in_water`, `sim::InWater`: dynamic
 bodies awake, and characters, with the surface's height over each), and
@@ -13630,7 +13804,7 @@ character's description (`character_desc`). The editor's `WetThings`
 got wet: a body along the side of it that was up as it went in (a crate
 floating level is wet to its waterline; one turned over in the water,
 that side no longer up, all over), a character to the water's depth over
-its feet. Out of the water it dries over 90 s of play, the line kept
+its feet. Out of the water it dries over 90 s of play (`dry_seconds`), the line kept
 (back in within 9 s of coming out, the line kept too; later, from the
 new waterline); a
 body asleep is as it was (sunk to the bed or floating in a lake: still
@@ -13643,7 +13817,7 @@ body to see). The shading pass takes the most of the wet decals over a
 pixel and wets it with the rain (the wetter counted, not both), after
 the voxel cones' dry roughness is taken (the cones follow the dry
 roughness: wetting adds none; `wet_surfaces` off leaves wet decals on).
-`get_physics` reports `wet`. Not yet: drips, wet voxel colours,
+`get_physics` reports `wet`. Not yet: wet voxel colours,
 kinematic bodies; what stands near a wet thing inside its box (the
 ground under a crate's corner) is wetted with it.
 
@@ -15218,8 +15392,9 @@ half a degree and rows' end cuts are exact (the last slab reaching up to a
 sixteenth further rather than leaving a sliver), so hip roofs share cut
 kits by footprint and pitch (300 houses of 12 footprints at 7 pitches: 94
 kits), not by sixteenths as gables do: a town of many odd footprints makes
-about a dozen a footprint and pitch. Cutting in sixteenths bounds the cut kits a whole town
-makes (a few hundred at most a set, whatever its buildings) where exact
+about a dozen a footprint and pitch. A flat roof's cuts are exact too, to end at the
+walls' faces: two or three kits a rectangle off the module's grid. Cutting in sixteenths bounds the cut kits the
+rest of a whole town makes (a few hundred at most a set, whatever its buildings) where exact
 cuts made one or more a building; only walls off the module's grid are cut
 exactly, to close. Cutting a kit to a size (`stretched_kit_for`, inside
 `place_pieces`) scales each piece's place and its own axis lying along each
@@ -15286,11 +15461,18 @@ degree roof would else hang over the windows). Such a roof lies half a
 wall's thickness up its slope higher, so the walls' outer top edges stay in
 its slabs; one with no overhang ends over them. 0 for houses built wall to
 wall, on sides in whole sixteenths of the module: two roofs in one plane
-would show through each other. A flat roof ends at its walls.
+would show through each other. A flat roof ends on its outline whatever that
+is (plan_flat_roof): in rows along its first side, parted at each corner's
+line, the last tiles cut to fit, a slanting side closed by right triangles
+(the set's roof_hip piece laid flat; a set without one has whole tiles there,
+those whose middle lies inside). It ends at the walls' middle, as the walls'
+outline does; with an edge round it at their faces, so their tops are covered,
+and lies three millimetres over those.
 
 *Roof edges.* A set with a trim, fascia or gutter (role roof_edge: files
 named Roof_Edge, Gutter, Roof_Gutter, Fascia, Eaves) gets it along the eaves of every
-gable and hip roof build_building makes, by itself; `roof_edges` false (the
+gable and hip roof build_building makes, up a gable's slanting ends and round
+a flat roof, by itself; `roof_edges` false (the
 Building panel's "Roof edges", the tool's build_roof_edges) leaves one
 building bare. roof_edge_pieces picks those that can run along an eave (a
 strip a quarter of a module to four long, at most a quarter of a storey
@@ -15302,8 +15484,18 @@ They hang on the slabs' low ends, a centimetre in, tops level with them,
 end to end, the last on each side cut to fit. A file's outer side is the
 one its body lies on from its own origin (one made round its origin: +z).
 Round a hip roof the long sides' run past the corners by the edge's depth
-and the ends' butt between them, so no corner piece is needed. A gable's
-slanting ends and flat roofs get none. An edge swapped for another keeps its
+and the ends' butt between them, so no corner piece is needed. Up a gable's
+ends they lie on the slabs' ends, flush with their top, meeting at the ridge
+(over 45 degrees a little short of it, or their square ends would stand up
+through each other), the ridge's own piece running on over them;
+the eaves' run on past them and close the corner. Round a flat roof they hang
+on the walls' faces, a centimetre over the walls' top, whatever the outline: at a
+right angle one runs over the other's end, at any other both run to where
+their fronts meet, a few millimetres apart in height. A piece named a gutter
+runs level only: it comes first at the eaves and never goes up a gable.
+Houses wall to wall (`overhang` 0) get the eaves' alone: the rest would stand
+in the next house's roof. A building that would have too many pieces with its
+edges is built without them, and says so. An edge swapped for another keeps its
 length, its back and its top, turned round if that one's outer side is the
 other.
 
@@ -15324,6 +15516,41 @@ does. Stress (debug, ASan): a street of 197 houses of 2 to 4 storeys, 20,023
 pieces, builds in about 1 s (the slowest house 64 ms), makes 47 kits, draws
 as 37,328 whole-box instances with 3 materials (0.9 ms a frame after the
 first), and undoes in 0.8 s.
+
+*Living buildings* (`world/building.h`, `editor/src/living_building.cpp`,
+`ui/living_tool.cpp`). What procedural building tools do from a rough shape,
+with a building set's modular pieces: `add_building` (what the Build tool runs
+while `build_living`) builds as build_building does and keeps the building in
+the scene (`Scene::buildings`): its place, its outline in its own frame, each
+side with a number that stays its own, storeys, look (set, roof, windows,
+door, stairs...) and seed. `set_building` changes any of it and makes it
+again. The plan is the same plan_building, in the building's own frame, and
+each place in it has a number: a whole wall's from its storey, its side and
+its place along it, anything else's from its role and where it is. A
+piece carries its building's id, that number, the kit it was given and its
+place (`Entity::building`), so a rebuild matches places to pieces: one still
+there keeps its entity (changed only if it differs), missing ones are added,
+the rest go. Moving or turning it plans nothing. Which variant stands in a
+place comes from the seed and the place's number, so a side pulled out leaves
+the others' looks alone, and two buildings of one look differ (roof edges
+except: their variants go by where they lie). Cut kits nothing stands with
+any more leave the scene with the change. A gable or hip asked for on a shape
+it does not fit, as with a wing, is flat until it fits.
+What is changed by hand stays while its place is there: a piece whose kit is not
+the one it was given keeps its role and variant, one off its place stays
+off it, and the numbers of deleted ones are kept (`gone`), until `forget`.
+`copy_building_look` dresses others alike, `duplicate_building` gives the
+copy a seed of its own, `release_building` leaves plain pieces,
+`rebuild_buildings` follows a changed set. In a streamed world a building is
+only changed while all its pieces are loaded.
+In the viewport a piece of one stands for the whole until it is picked alone
+(a double click): the squares on its sides push them by modules (Ctrl: any
+length, made when let go; Shift: the middle pulled out as a wing), the one on
+top drags storeys, the ring at its foot moves it, one undo step a drag
+(ui/viewport_pen.h, shared with the Blockout tool). Every step is made again
+while dragged, unless the last took over 25 ms: then when let go. Delete,
+Ctrl+D and V (another seed) are the whole building's, and the Details card
+"Living building" has its look.
 
 *Frame budget.* `make_building_set` (measuring the walls) and the first
 placement of each mesh file import the file: in the background with
@@ -16703,10 +16930,9 @@ voxels, in the world), so the image is as sharp moving as standing still.
   those new or rebuilt still waiting. Timed as "gi".
 - Known limits: the light is only as fine as the voxels (0.25 m near the
   camera, doubling outwards), so small gaps and contact shadows are left
-  to later small-scale occlusion; walls thinner than a voxel leak light;
+  to ambient occlusion and the near light (bounce within its radius); walls thinner than a voxel leak light;
   coarse voxels are fuller than what they hold, so cones far out see a
-  little too much blocked; emissive surfaces do not light the voxels yet;
-  light lags changes by up to a round of the pool.
+  little too much blocked; light lags changes by up to a round of the pool.
 - Characters are not in the voxel world (their pose changes every frame,
   which would keep it rebuilding); their bodies shade the light round them
   instead (characters plan C2a, `src/occluders.h`,
@@ -17112,8 +17338,66 @@ foliage too, as grown for the frame's own frustum), the sun and
   second sharp one); water's and glass's own screen reflections are
   mirror sharp; voxel reflections are only as fine as the voxels they
   meet (coarse further out, and they lose the foot of distant things
-  standing on the reflecting plane), miss emissive light and leak through
-  thin walls; far voxels (the far field) do not reflect.
+  standing on the reflecting plane) and leak through thin walls; far voxels (the far field) do not reflect.
+
+## Glowing surfaces
+
+What glows (`render::Material::emissive`, times its map) lights what is
+round it by itself. Nothing is placed for it: `src/glow_lights.h` makes
+lights of the glowing instances each frame, for the voxel world only, and
+the bounce light's cones bring that to the pixels.
+
+- `GlowLights::find` keeps the list of glowing instances cell by cell (only
+  changed cells are read again), takes the 512 that send most to the eye,
+  and makes lights from each one's box and area: a thin one is a panel on
+  the sides that show, a small or long one a row of points, a big one its
+  six sides. What touches it is asked of the voxel world (`VoxelScene::over`,
+  32 looks a frame, again every 90): a side against a wall sends nothing,
+  and one with a lamp inside leaves its light to the lamp. Lights near each
+  other for their distance are merged; at most 512 are left.
+- They are `LocalLight`s with `glow` set: no shadow map, no highlight, and no
+  place in the pixels' lamp loop, which costs the same however many glow.
+  Once more than 512 glow, one lit by stays until another is half again as
+  bright, and those near the least come and go unannounced: walking past
+  thousands has next to nothing lit again.
+  A brick takes up to 8 lamps and 8 glows, apart, so signs never push a
+  lamp out. Of more glows than that none is left out
+  (`VoxelLamps::share_out`; bricks of voxels under 2 m): those with their
+  backs to all of the brick are dropped, the rest stand in one group for
+  each way they face, and the group it matters most for is parted in two
+  until there are 8. A group is one light where its members are, as bright
+  as gives the brick what they all do. What reaches no further than the
+  brick's size costs its other voxels nothing: up to 16 of those are listed
+  alone besides, and what lies in the brick itself always, if only for its
+  own voxels' glow (`gpu::k_lamp_entry_own`). (The 8 brightest at the brick were
+  the signs on its own wall, which light nothing of it: a street's walls
+  were black, four fifths of the signs' light lost.)
+- A voxel's own glow is its lamp word with the top bit set
+  (`k_lamp_glows`): reflections and the far field show it, and the bounce
+  cones skip it, for the lights above have counted it already. Where lamps
+  light it four times as brightly the word stays the lamps'.
+- In fog the air takes them from a list of clusters of their own
+  (`FogLightPush::glows`). They throw no shadows there: one in a closed room
+  lights the air of rooms and one outside the air outside (`air_open`,
+  looked up once a light for each group of rays), and two steps of a ray
+  take them together.
+- A glow that changes by more than an eighth, moves, comes or goes has the
+  bricks round it lit again soon (`GlowLights::changes`, within 12 m), in
+  up to 4 boxes of their own, so flickering signs never hold up the light
+  round a door that opened.
+- `world::Material::glow_motion` (flicker, pulse, blink), `glow_dip`,
+  `glow_speed` and `glow_at_night` change the material's row each frame
+  (the editor's `lit_at_night`), so nothing is gathered again: what blinks or
+  pulses shares one row and keeps step; what flickers takes one of eight by
+  its id, so neighbours differ (a scatter layer's copies flicker together).
+  A decal follows such a row too (`Decal::glow_from`). A blink goes to a thousandth, not to
+  nothing: the list of what glows stays as it is.
+- Off: `Material::glow_light` for one thing, `RenderSettings::glow_light` for
+  all. `last_frame.gi` tells `glowing` and `glow_lights`.
+- Known limits: with global illumination off a glowing thing lights nothing;
+  its light is as fine as the voxels and throws no sharp shadow (a lamp is
+  for that); skinned meshes glow and light nothing. `tools/glow_stress_probe.py`
+  looks at it and times it.
 
 ## Profiler
 
@@ -17455,7 +17739,12 @@ near as it gets. One at the end of a way it was given, a storey off, looks on
 the map once for the rest of it: a trip's road may not know the stairs. A person's trip fails likewise (`PeopleTravel::give_up`). One on a
 deck or roof without a way down does not step off: the map has no floor there,
 so its way begins on the ground below (`Walker::cut_off`), and held up once at
-the edge (three times among others) it fails with "no way down there". On
+the edge (three times among others) it fails with "no way down there". A crowd
+pressing on there would push each other over: half a second at the edge is
+enough, whoever comes up behind one who has said so says so too, 3 s among
+them without getting on as well, and none slips through them. A way looked for
+from another height (`sought_elsewhere`: in the air over that roof, or on a
+higher one it was shoved off) says nothing of it and is looked for again. On
 what moves, as a lift, it waits as before, and what begins to move under it
 later (a lift nothing drove until then) sends it on its way again,
 also after a saved game is loaded, but not one told to stay (`stay`).

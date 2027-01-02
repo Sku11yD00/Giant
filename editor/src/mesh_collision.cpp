@@ -264,8 +264,9 @@ usize MeshSolids::Solid::triangles(const Vec3& from, const Vec3& to, float error
 }
 
 void MeshSolids::look(const std::string& mesh, Entry& e) const {
-    if (e.seen != m_library.version() || e.seen_kept != m_library.rests_and_wakes()) {
-        e.seen = m_library.version();
+    if (const u64 now_seen = m_library.version() + m_library.made_version();
+        e.seen != now_seen || e.seen_kept != m_library.rests_and_wakes()) { // (all only grow)
+        e.seen = now_seen;
         e.seen_kept = m_library.rests_and_wakes();
         const MeshLibrary::Mesh* found = m_library.find_normalized(mesh);
         const MeshLibrary::Mesh* m = found != nullptr && !found->resting ? found : nullptr; // (resting: as if not imported)
@@ -339,7 +340,7 @@ void MeshSolids::tidy() {
 }
 
 MeshCollision::MeshCollision(const MeshLibrary& library, const render::Renderer& renderer, const sim::PhysicsWorld& physics)
-    : m_library(library), m_renderer(renderer), m_physics(physics), m_seen(library.version()), m_seen_loading(library.loading_serial()) {}
+    : m_library(library), m_renderer(renderer), m_physics(physics), m_seen(library.version()), m_seen_made(library.made_version()), m_seen_loading(library.loading_serial()) {}
 
 MeshCollision::~MeshCollision() {
     for (const auto& [mesh, made] : m_making) made->unwanted.store(true, std::memory_order_relaxed);
@@ -478,19 +479,28 @@ void MeshCollision::take_changed(std::vector<std::string>& out, bool wait) {
         m_moving_jobs.wait(m_moving_done);
     }
     const bool all = m_seen != m_library.version();
+    const bool made = m_seen_made != m_library.made_version(); // (only made shapes came or went)
     // (One nobody was reading may be read by now, and one being read given up.)
     const bool reading = m_seen_loading != m_library.loading_serial() && (m_coming != 0 || m_missing != 0);
     m_seen_loading = m_library.loading_serial();
-    if (all || reading) {
+    if (all || made || reading) {
+        m_seen_made = m_library.made_version();
         m_seen = m_library.version();
         std::unordered_set<std::string> files;
         if (m_coming != 0 || m_missing != 0) {
             for (auto& [path, how] : m_library.loading()) files.insert(path);
         }
         m_coming = m_missing = 0;
-        for (auto& [mesh, e] : m_entries) {
-            if ((all || !e.there) && look(mesh, e, files.contains(mesh))) out.push_back(mesh);
+        for (auto it = m_entries.begin(); it != m_entries.end();) {
+            Entry& e = it->second;
+            const bool was = e.there;
+            if ((all || !e.there || (made && it->first.starts_with('@'))) && look(it->first, e, files.contains(it->first))) out.push_back(it->first);
+            if (was && !e.there && !e.coming) { // (let go by the library: whoever still has it asks again, told so above)
+                it = m_entries.erase(it);
+                continue;
+            }
             count(e);
+            ++it;
         }
     }
     // Put to rest (nothing uses them): their shapes and geometry let go. (No version bump tells of it.)

@@ -967,6 +967,10 @@ void VoxelScene::grid_rebuild() {
     }
 }
 
+void VoxelScene::over(const DVec3& lo, const DVec3& hi, std::vector<u32>& out) {
+    find_into(Box{lo, hi}, out, m_seen, m_find_stamp, ~usize{0}, nullptr);
+}
+
 void VoxelScene::find(const Box& q) { find_into(q, m_found, m_seen, m_find_stamp, ~usize{0}, nullptr); }
 
 bool VoxelScene::find_into(const Box& q, std::vector<u32>& found, std::vector<u32>& seen, u32& stamp, usize most,
