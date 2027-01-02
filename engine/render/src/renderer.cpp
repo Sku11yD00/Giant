@@ -8180,7 +8180,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     extras.reflect_on = (voxel_reflections ? 1u : 0u) | (screen_reflections ? 2u : 0u) | (glossy_reflections ? 4u : 0u) |
                         (settings.smooth_reflections ? 8u : 0u) | (settings.planar_water_cone ? 16u : 0u) | // (16: water.slang's alone)
-                        (settings.quick_reflections ? 32u : 0u);
+                        (settings.quick_reflections ? 32u : 0u) | (settings.stored_reflections ? 64u : 0u);
     extras.sky_params = sky || cover_alone ? sky_params.descriptor : data.frame.descriptor;
     extras.sky_params_offset = sky || cover_alone ? sky_params.offset : 0u;
     if (cover_alone) extras.grime_on |= 2u; // (sky_on 0, but its params hold the cover map)
@@ -10687,7 +10687,9 @@ bool Renderer::ensure_voxel_light() {
         rhi::BufferDesc desc;
         // Two slots a voxel (voxel_gi.slang's light_slot): a thin voxel's light for each face. A word each, and at
         // the end a byte each: how bright the face was by its brick alone (voxel_light.slang's own_light).
-        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * 2 * (4 + 1);
+        // Between them a word a voxel: what it sends back, worked out (voxel_gi.slang's seen_word; 96 MiB
+        // of a 12 GB card).
+        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * (2 * (4 + 1) + 4);
         desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
         desc.name = "voxel light";
         m_voxel_light = m_device.create_buffer(desc);

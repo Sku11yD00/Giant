@@ -38,6 +38,22 @@ float3 face_normal(uint packed, float3 toward) {
 // The same for a march's hit (`hit_at`: pool index * 512 + voxel).
 uint hit_slot(uint hit_at, uint packed, float3 toward) { return face_slot(hit_at >> 9, hit_at & 511u, packed, toward); }
 
+// What a voxel sends back (voxel_seen, with its glow), worked out once when its brick is lit: a word a voxel
+// between the light words and own_light's bytes, for reflections, which else read and work out three words for
+// each of the eight voxels round every sample. A light word's layout, without the sun bit; 0: nothing there.
+// k_seen_asks: not stored (not lit yet, or by more than the voxel: water by the way it is looked at, a thin
+// voxel by its face, a far wood and leaves by how full and how bare they are): worked out as before.
+static const uint k_seen_asks = 0x80000000u;
+static const uint k_light_brick_bytes = k_light_slots * 4u + k_brick_voxels * 4u + k_light_slots;
+uint seen_from(RWByteAddressBuffer light) { // where the words start
+    uint bytes;
+    light.GetDimensions(bytes);
+    return bytes / k_light_brick_bytes * (k_light_slots * 4u);
+}
+bool seen_stored(uint packed) {
+    return !thin_voxel(packed) && !water_voxel(packed) && !cut_voxel(packed) && voxel_turn(packed) != k_turn_leaves;
+}
+
 bool light_lit(uint w) { return ((w >> 27) & 15u) != 0u; }
 bool light_sun(uint w) { return (w >> 31) != 0u; }
 
@@ -918,6 +934,9 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, 
 static bool g_smooth_reflections = true;
 // RenderSettings::quick_reflections (shading's own; the water's mirror is never rough enough for it).
 static bool g_quick_reflections = false;
+// RenderSettings::stored_reflections: voxels' light read as their seen words (seen_from; trace_reflection sets where).
+static bool g_stored_reflections = false;
+static uint g_seen_from = 0u;
 
 // What a reflection's sample at camera-relative `p` meets on `level` (voxels_around for
 // reflections): the 2 x 2 x 2 voxels round the point, weighted by distance, so a ray passing close
@@ -1000,6 +1019,16 @@ bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, 
         }
         const int3 local = v & 7;
         const uint at = uint(local.x + 8 * (local.y + 8 * local.z));
+        if (g_stored_reflections) {
+            const uint seen = light.Load(g_seen_from + (index * k_brick_voxels + at) * 4);
+            if (seen == 0u && !known) {
+                continue; // (empty as of its brick's last light)
+            }
+            if ((seen & ~k_seen_asks) != 0u) {
+                met += wt * float4(unpack_light(seen), 1.0);
+                continue;
+            }
+        }
         if (!known) {
             const uint word = pool.Load(index * k_brick_bytes + (at >> 5) * 4);
             if (((word >> (at & 31u)) & 1u) == 0u) {
@@ -1066,6 +1095,7 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
     const float4 ground = float4(n, dot(n, p) + 0.5 * own);
     float3 color = float3(0.0, 0.0, 0.0);
     float a = 0.0;
+    g_seen_from = g_stored_reflections ? seen_from(light) : 0u;
     const bool quick = g_quick_reflections && cone_tan > k_quick_from;
     // (What is taken is cut off at `most` exactly: a ray a hair's breadth under it takes next to
     // nothing more, so where cones end is no line across a floor.)
@@ -1153,8 +1183,14 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
                 filled = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
             }
             if (filled) {
-                const uint packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
-                if ((w.stand_ins & k_no_water) == 0u || !water_voxel(packed)) {
+                const uint seen = g_stored_reflections ? light.Load(g_seen_from + (index * k_brick_voxels + voxel) * 4) : k_seen_asks;
+                const bool stored = (seen & ~k_seen_asks) != 0u; // (0: built since its brick was last lit)
+                const uint packed = stored ? 0u : pool.Load(index * k_brick_bytes + 64 + voxel * 4);
+                if (stored) {
+                    const float part = min((1.0 - a) * k_reflection_alpha * fade, most - a);
+                    color += part * unpack_light(seen);
+                    a += part;
+                } else if ((w.stand_ins & k_no_water) == 0u || !water_voxel(packed)) {
                     const uint slot = face_slot(index, voxel, packed, -dir);
                     const uint lw = light.Load(slot * 4);
                     const float3 lamp = voxel_lamp(w, slot);

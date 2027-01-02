@@ -7,6 +7,7 @@ to look at and to time. Fails only on an error in the log or a view that never s
 Rows of balls from smooth to matt, pale, dark and metal, on a floor of each kind, and the gates' person close up:
 by day, in the rain, in a room lit through a door, at night by a lamp, against a low sun and under clouds. At each: shading's time both ways (in
 turns, four times) and both pictures, screenshots/reflect_<place>_<quick or whole>.png next to the editor.
+REFLECT_SETTING=stored_reflections compares those on (quick) and off (whole) instead.
 """
 import math
 import os
@@ -18,6 +19,7 @@ from gate_person import write_person
 from glass_probe import GROUND, cube, fresh
 from n2_gate import set_resolution, settle
 
+SETTING = os.environ.get("REFLECT_SETTING", "quick_reflections")  # what is turned on and off (or stored_reflections)
 ROUGH = (0.1, 0.25, 0.35, 0.45, 0.5, 0.55)
 LOOKS = (("pale", [0.7, 0.66, 0.6], 0.0), ("dark", [0.04, 0.04, 0.05], 0.0), ("metal", [0.7, 0.68, 0.65], 1.0))
 # (not through the panels: the view is the whole window behind them, its middle clear)
@@ -120,18 +122,21 @@ def main() -> int:
                 def mid(values):
                     return sorted(values)[len(values) // 2]
                 times = {True: [], False: []}
+                lighting = []
                 for turn in range(4):
                     for quick in ((True, False) if turn % 2 == 0 else (False, True)):
-                        tool("set_render_settings", {"quick_reflections": quick})
+                        tool("set_render_settings", {SETTING: quick})
                         editor.hover(20)
-                        times[quick].append(mid([editor.gpu_passes(30).get("shading", 0.0) for _ in range(3)]))
+                        seen = [editor.gpu_passes(30) for _ in range(3)]
+                        times[quick].append(mid([s.get("shading", 0.0) for s in seen]))
+                        lighting.append(mid([s.get("gi", 0.0) for s in seen]))
                 print(f"reflection_probe: {name}: settled {settled}; shading quick {mid(times[True]):.3f}, whole {mid(times[False]):.3f} "
-                      f"({', '.join(f'{v:.3f}' for v in times[True])} / {', '.join(f'{v:.3f}' for v in times[False])})", flush=True)
+                      f"({', '.join(f'{v:.3f}' for v in times[True])} / {', '.join(f'{v:.3f}' for v in times[False])}); light update {mid(lighting):.3f}", flush=True)
                 for quick in (True, False):
-                    tool("set_render_settings", {"quick_reflections": quick, "auto_exposure": False})
+                    tool("set_render_settings", {SETTING: quick, "auto_exposure": False})
                     editor.hover(30)
                     tool("capture_screenshot", {"max_width": 3840, "file_name": f"reflect_{name}_{'quick' if quick else 'whole'}"})
-                tool("set_render_settings", {"quick_reflections": True, "auto_exposure": True})
+                tool("set_render_settings", {SETTING: True, "auto_exposure": True})
                 if name in ("day_face", "room_face"):
                     # Slowly round the head: where the trace fades out must not be a line that crosses the cheek.
                     for step in range(5):

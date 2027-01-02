@@ -16897,7 +16897,12 @@ reflections are as sharp moving as standing still.
   At 0.7 it saves 0.5 and 0.9, but blurred edges get firmer and faint shapes go. What it takes is cut off at exactly that much: with a step taken whole or not at all a line
   ran across the floor where cones ended one step sooner. (The four voxels of the
   tetrahedron round a sample in place of the eight save more, and
-  turn a round highlight on a matt chest into a hexagon.)
+  turn a round highlight on a matt chest into a hexagon.) What a voxel sends back is worked out
+  once, where its light word is stored, and kept as a word a voxel between the light words and their
+  last bytes (`seen_from`; 2 KiB a brick: 64, 96 or 128 MiB as the card has under 10, under 20 or more
+  GiB), so a corner is one read in place of three and no working out (`stored_reflections`). Water, thin
+  voxels, leaves, far woods and bricks not lit yet say so in their word (`k_seen_asks`) and are worked out
+  at the sample; a moving sun shows as the bricks are lit again.
 - Screen space (`reflect.slang`, `screen_space_reflections`): shading
   writes radiance before exposure (rgba16 float), and for glossy pixels
   the reflection's weight (Fresnel times the roughness fades, 10:10:10)

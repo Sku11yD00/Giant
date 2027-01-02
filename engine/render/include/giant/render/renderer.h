@@ -1509,6 +1509,11 @@ struct RenderSettings {
     // less work. With smooth_reflections (the nearest voxel alone is traced on). Off: traced until
     // nothing is left to see, to compare with.
     bool quick_reflections = true;
+    // Voxel reflections read what each voxel sends back as one word, worked out when its brick was
+    // last lit (2 KiB a brick of GPU memory), in place of its colour, light and lamp words worked
+    // out anew for each of the eight voxels round every sample. The same picture; a sun that moves
+    // shows in them as its bricks are lit again. Off: worked out at each sample, to compare with.
+    bool stored_reflections = true;
     // Reflections on glossy surfaces (lit views): a cone through the lit
     // voxel world along the mirror direction, as wide as the highlight
     // (needs gi), and, where what it meets is on screen, a sharp one from
@@ -3931,7 +3936,7 @@ private:
     std::array<u32, 2> m_gi_lit_before{}; // bricks lit the last two frames (the GPU's timings are a frame or two late)
     float m_gi_timed = -1.0f;             // the "gi" time last taken in (the same frame's is not taken twice)
     u32 m_gi_allowed = 0;                 // bricks allowed this frame
-    rhi::BufferHandle m_voxel_light; // two u32 slots per voxel (a thin voxel's back face's), beside the brick pool, then a byte a slot (made on first use)
+    rhi::BufferHandle m_voxel_light; // two u32 slots per voxel (a thin voxel's back face's), beside the brick pool, then a word a voxel (what it sends back), then a byte a slot (made on first use)
     bool m_voxel_light_failed = false; // could not be made: not tried again until gi is turned off and on
     // Lamps in it (src/voxel_lamps.h): a lamp word per voxel (made with the
     // first lamp under global illumination), each frame's lists.

@@ -3829,6 +3829,7 @@ Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, flo
             g_smooth_reflections = (extras.reflect_on & 8u) != 0u && !soft_reflections &&
                                    !(g_glass_pass && g_glass_fresnel < k_glass_smooth_fresnel);
             g_quick_reflections = g_smooth_reflections && (extras.reflect_on & 32u) != 0u;
+            g_stored_reflections = (extras.reflect_on & 64u) != 0u;
             cone = trace_reflection(all_voxels, write_buffer(extras.gi_light), f, world, surface_n, r,
                                     soft_reflections ? 0.577 : clamp(roughness * roughness, 0.03, 0.577));
         }

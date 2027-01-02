@@ -69,6 +69,8 @@ void cs_clear(uint3 id : SV_DispatchThreadID) {
             write_buffer(push.lamps).Store4(slot * 4, uint4(0, 0, 0, 0));
         }
     }
+    write_buffer(push.light).Store4(seen_from(write_buffer(push.light)) + (index * k_brick_voxels + id.x * 4) * 4,
+                                    uint4(k_seen_asks, k_seen_asks, k_seen_asks, k_seen_asks));
 }
 
 // The light a lamp gives a voxel (centre, normal, size; `origin` a voxel out
@@ -467,6 +469,7 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     ByteAddressBuffer pool = read_buffer(push.pool);
     RWByteAddressBuffer light = write_buffer(push.light);
     const uint base = index * k_brick_bytes;
+    const uint seen_at = seen_from(light);
 
     if (lane == 0) {
         g_count = 0;
@@ -491,6 +494,7 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             }
         } else {
             light.Store(light_slot(index, v, false) * 4, 0u); // empty: never read
+            light.Store(seen_at + (index * k_brick_voxels + v) * 4, 0u);
         }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -698,6 +702,18 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                 store_own_light(light, slot, unpack_light(g_gathered[(k_average_alone & 1u) * k_light_slots + g_filled[m]]),
                                 unpack_light(word));
                 light.Store(slot * 4, word);
+                if (!back) {
+                    // (Its lamp word is this thread's own, stored above.)
+                    uint seen = k_seen_asks;
+                    if (seen_stored(packed)) {
+                        const float3 lamp = voxel_lamp(w, slot);
+                        const float3 c = voxel_radiance(f, packed, n, word, lamp) + lamp_glow(g_lamp_word);
+                        if (max(c.x, max(c.y, c.z)) < 63.0) { // (brighter than a word holds: worked out)
+                            seen = pack_light(c, false);
+                        }
+                    }
+                    light.Store(seen_at + (index * k_brick_voxels + i) * 4, seen);
+                }
             }
         }
     }

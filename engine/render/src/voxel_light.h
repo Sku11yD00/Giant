@@ -3,7 +3,8 @@
 //
 // The light pool sits beside the voxel world's brick pool: two u32 slots per
 // voxel (voxel::pack_light; the second a thin voxel's back face's), brick after
-// brick, in the same pool indices, and after them all a byte a slot (voxel_light.slang's own_light).
+// brick, in the same pool indices, after them all a word a voxel (what it sends back, voxel_gi.slang's seen_from),
+// then a byte a slot (voxel_light.slang's own_light).
 // The GPU lights a budgeted number of bricks a frame (voxel_light.slang);
 // this picks them:
 // - a brick just put in a pool index is first cleared to "not lit" (what

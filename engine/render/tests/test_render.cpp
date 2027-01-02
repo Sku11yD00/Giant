@@ -4975,6 +4975,24 @@ GIANT_TEST("render: d3d12 a block mirrored in a rough floor is a soft glow, not 
         std::printf("quick reflections, a floor about %.3f rough: %d levels apart either side\n", static_cast<double>(roughness), most);
         GIANT_CHECK(most <= 3);
     }
+    // What voxels send back worked out once, when lit (RenderSettings::stored_reflections), or at each
+    // sample: the same picture, and again once the sun has moved and the bricks been lit for it.
+    for (const bool moved : {false, true}) {
+        if (moved) frame.lighting.sun_direction = normalize_or_zero(Vec3{-0.5f, 0.6f, 0.4f});
+        for (const float roughness : {0.5f, 0.3f, 0.1f}) {
+            materials[0].roughness = roughness;
+            frame.settings.stored_reflections = false;
+            const auto anew = settled(true);
+            frame.settings.stored_reflections = true;
+            const auto stored = settled(true);
+            if (anew.size() != size || stored.size() != size) break;
+            const int most = apart(anew, stored, sum);
+            std::printf("stored reflections, a floor %.2f rough%s: %d levels off at most, %.4f on average\n", static_cast<double>(roughness),
+                        moved ? ", the sun moved" : "", most, static_cast<double>(sum) / static_cast<double>(size));
+            GIANT_CHECK(most <= 2);
+            GIANT_CHECK(sum < static_cast<long long>(size) / 10);
+        }
+    }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
