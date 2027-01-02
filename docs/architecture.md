@@ -3426,6 +3426,34 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     multiplied in. It is one number, eased: no image history, so nothing
     smears. The light it measures is before exposure, so it never measures
     itself.
+  - **Local exposure** (`local_exposure`, default off until judged on
+    the owner's PC; `local_exposure_highlights` 0.25,
+    `local_exposure_shadows` 0.1). As the eye does, a bright place in the
+    view (a window or doorway seen from inside) is brought down and a dark
+    one up, each by its own mean brightness, while the detail inside each
+    stays. post.slang builds a bilateral grid (Chen, Paris and Durand 2007;
+    Unreal's local exposure works the same way) from this frame's exposed
+    light: cells of 32 x 32 pixels, 16 bins a stop apart from -12 to +4
+    stops, each bin the mean stops of the cell's lit pixels in it and their
+    share, each pixel shared between its two nearest bins so one crossing
+    between them changes nothing at once (one group a cell, shared-memory
+    sums: `cs_local_grid`), spread by a 5 x 5 tent over cells and 3 over
+    bins (`cs_local_blur`), with the cells' mean over all bins beside it.
+    The image's pass reads it trilinearly at the pixel's place and its own
+    brightness (before depth of field and bloom mix in, as the grid was
+    made), so a window and the dark wall beside it keep their own means
+    and no halo forms at the edge between them; where few pixels round it
+    are as bright (a lamp, a thin window) the cells' overall mean is eased
+    in instead. That mean's stops over where global exposure put the view's
+    mean (middle grey by day; under it where exposure holds a night or a
+    wood dark, so those stay dark) times `highlights` are taken back
+    (under it, times `shadows` given), at most 3 stops down and 2 up.
+    Known: the cells are 32 of the frame's pixels, so with supersampling
+    they cover fewer screen pixels. Rebuilt each frame from
+    this frame's light: nothing from earlier frames, so nothing smears or
+    trails. The background (alpha 0) and debug views are left as they are.
+    Two small dispatches (a 4K grid is 1920 x 68 texels) and 8 loads a
+    pixel in the image's pass.
   - **Bloom** (`bloom`, default on). The light halves six times (Jimenez's
     13-tap filter; on the first, each texel held to 64 times white once
     exposed, so a lone blazing pixel cannot flicker it, and only lit pixels
@@ -3551,7 +3579,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   (about 2.7 MB of extra targets at 1440p). The light stays in the
   engine's relative units (the sun about 3); auto exposure makes the
   absolute scale not matter, and real units (lux, EV100 cameras) are not
-  done. Not yet: lens flare, local exposure.
+  done. Not yet: lens flare.
 - **Rain, snow and wet ground (N3 part 8).** `world::falling` splits the
   weather's precipitation into rain and snow by temperature;
   `world::weather_ground` steps the ground's wetness and snow cover
@@ -3612,7 +3640,14 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   (darker by porosity, rougher surfaces most; glossier; puddles from a
   noise that repeats every 4096 m in the hollows of flat ground) and lays
   snow on what faces up, before shading, on meshes and far-field voxels
-  alike (walls judged from the air beside them). The map
+  alike (walls judged from the air beside them). Light bounces off that snow
+  too: `snowed_at` (voxel_gi.slang) whitens what a voxel facing up sends on, by
+  the mean share of it (`Frame::snow`) and where the map, as last drawn, has
+  nothing over it; seen from under a roof, nothing that high or up to 2 m
+  higher counts as snowed (the voxels where a wall meets the roof lit a hall
+  from inside); past the map's 128 m all is open. (By the camera's own
+  weather: a weather zone's edge is not looked for; no map, no snow there;
+  snow on a lake's ice is left out.) The map
   holds a second square under the first, a quarter metre a texel over
   64 m (`k_cover_near`), each on its own grid in the world and drawn
   every other frame in turns (`Renderer::CoverSquare`; both after a
@@ -3738,7 +3773,8 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   sun where rain falls (`Sky::rain`) in the sun's light (the cloud shadow a
   kilometre along the ray: none under a shut deck, one in a shower's gap):
   the bow at 40.6 to 42.4 degrees, red outside, a fainter second at 50.4 to
-  53.6 the other way round, the sky a little lighter inside the first, and what
+  53.6 the other way round, the sky a little lighter inside the first and darker
+  between the two (`k_rainbow_dark`), and what
   is behind a band tinted a little its colour (`k_rainbow_tint`, more behind its yellow to red: `k_rainbow_tint_warm`; added light alone was pastel on a blue sky, and its red rim pink); whole
   past 1.5 km of rain, nothing before things nearer than 150 m, none by the
   moon, with the sun down, from over the clouds or with the rain not drawn;
@@ -4704,7 +4740,16 @@ along walls, walking up steps, sticking to the floor going down them and
 sliding off slopes over its limit. Jolt keeps the speed it was asked for,
 not the one it got, so the character keeps both: how it really moved (a
 wall stops it) and its own speed up or down (so a step up is never taken
-for a leap). Walking up a slope it can stand on that also leans sideways (a giant's
+for a leap). Who stands on something that moves (a deck, a lift, a raft) takes
+its step as if that stood still and all else went past (`Impl::Deck`, which
+tells Jolt every body's speed as seen from the deck), and is carried along with
+it once all have stepped, stopped by what does not go with it (a quay's wall). A
+hop aboard keeps the deck's way until it lands, who stands on somebody goes with
+them, and light loose things (lighter than who stands on them) count only by the
+way they are carried themselves. So
+steps, rails and others aboard are met as on still ground at any speed (before,
+no step was climbed on a deck faster than a walk, and crowds aboard threw each
+other over the rail). Walking up a slope it can stand on that also leans sideways (a giant's
 instep), it is asked a little further into the slope across (by the
 contact's normal; not on a jump's step, not down a slope): Jolt takes
 the part into the slope off, and what is left is the way it was asked
@@ -4916,7 +4961,9 @@ don't wedge it) with a small tipping spin (so a wall falls rather than
 balancing). A building's own falling pieces never break the rest of it, so
 it does not shake itself apart. `impact` is the other way in: a blow at a
 point over a radius, for kinematic movers (a giant's feet) that make no
-contacts with fixed bodies.
+contacts with fixed bodies. What it reaches is measured to each piece's own
+hulls, or to its box as it is turned (`piece_apart`), not to its bounds:
+those of a slanted piece of a cut wall hold half of each neighbour.
 
 As with all simulating, it is view state: loose pieces are drawn from
 `piece_poses`, the scene is untouched, stopping (`reset_poses`) mends every
@@ -6490,6 +6537,16 @@ much of its highlights and reflections the skin keeps in the second channel,
 where other materials have metal (`render::SkinLook::shine` says so to the
 shader; skin is no metal). So it takes no texture, no memory and no sample
 more. Where it is wet the film fills the pores and the mask gives way.
+The pink inner corners of the eyes are wet always: Character Creator's tear
+line shell lies over them too, and it is no part here. `cc_eye_corners`
+finds them by it on import: the pieces of the head's uvs that lie whole by
+a shell (a fifth of its size; in the two exports measured the corners reach
+a tenth, the sockets two fifths). They are kept as boxes of the uvs
+(`SkinShine::wet_spots`), and the cook takes the roughness there down by
+the shell's strength, to what the skin's gloss leaves, with its bumps
+levelled for the roughening a finer normal map brings
+(`level_under_water`; the normal map drawn keeps them): they glint as the
+shell does, for nothing.
 
 Skin at giant sizes. A giant's skin is a person's drawn hundreds of times
 larger: her pores grow with her, and a camera near her shin sees the
@@ -15270,8 +15327,9 @@ half a degree and rows' end cuts are exact (the last slab reaching up to a
 sixteenth further rather than leaving a sliver), so hip roofs share cut
 kits by footprint and pitch (300 houses of 12 footprints at 7 pitches: 94
 kits), not by sixteenths as gables do: a town of many odd footprints makes
-about a dozen a footprint and pitch. Cutting in sixteenths bounds the cut kits a whole town
-makes (a few hundred at most a set, whatever its buildings) where exact
+about a dozen a footprint and pitch. A flat roof's cuts are exact too, to end at the
+walls' faces: two or three kits a rectangle off the module's grid. Cutting in sixteenths bounds the cut kits the
+rest of a whole town makes (a few hundred at most a set, whatever its buildings) where exact
 cuts made one or more a building; only walls off the module's grid are cut
 exactly, to close. Cutting a kit to a size (`stretched_kit_for`, inside
 `place_pieces`) scales each piece's place and its own axis lying along each
@@ -15338,11 +15396,18 @@ degree roof would else hang over the windows). Such a roof lies half a
 wall's thickness up its slope higher, so the walls' outer top edges stay in
 its slabs; one with no overhang ends over them. 0 for houses built wall to
 wall, on sides in whole sixteenths of the module: two roofs in one plane
-would show through each other. A flat roof ends at its walls.
+would show through each other. A flat roof ends on its outline whatever that
+is (plan_flat_roof): in rows along its first side, parted at each corner's
+line, the last tiles cut to fit, a slanting side closed by right triangles
+(the set's roof_hip piece laid flat; a set without one has whole tiles there,
+those whose middle lies inside). It ends at the walls' middle, as the walls'
+outline does; with an edge round it at their faces, so their tops are covered,
+and lies three millimetres over those.
 
 *Roof edges.* A set with a trim, fascia or gutter (role roof_edge: files
 named Roof_Edge, Gutter, Roof_Gutter, Fascia, Eaves) gets it along the eaves of every
-gable and hip roof build_building makes, by itself; `roof_edges` false (the
+gable and hip roof build_building makes, up a gable's slanting ends and round
+a flat roof, by itself; `roof_edges` false (the
 Building panel's "Roof edges", the tool's build_roof_edges) leaves one
 building bare. roof_edge_pieces picks those that can run along an eave (a
 strip a quarter of a module to four long, at most a quarter of a storey
@@ -15354,8 +15419,18 @@ They hang on the slabs' low ends, a centimetre in, tops level with them,
 end to end, the last on each side cut to fit. A file's outer side is the
 one its body lies on from its own origin (one made round its origin: +z).
 Round a hip roof the long sides' run past the corners by the edge's depth
-and the ends' butt between them, so no corner piece is needed. A gable's
-slanting ends and flat roofs get none. An edge swapped for another keeps its
+and the ends' butt between them, so no corner piece is needed. Up a gable's
+ends they lie on the slabs' ends, flush with their top, meeting at the ridge
+(over 45 degrees a little short of it, or their square ends would stand up
+through each other), the ridge's own piece running on over them;
+the eaves' run on past them and close the corner. Round a flat roof they hang
+on the walls' faces, a centimetre over the walls' top, whatever the outline: at a
+right angle one runs over the other's end, at any other both run to where
+their fronts meet, a few millimetres apart in height. A piece named a gutter
+runs level only: it comes first at the eaves and never goes up a gable.
+Houses wall to wall (`overhang` 0) get the eaves' alone: the rest would stand
+in the next house's roof. A building that would have too many pieces with its
+edges is built without them, and says so. An edge swapped for another keeps its
 length, its back and its top, turned round if that one's outer side is the
 other.
 
@@ -15376,6 +15451,41 @@ does. Stress (debug, ASan): a street of 197 houses of 2 to 4 storeys, 20,023
 pieces, builds in about 1 s (the slowest house 64 ms), makes 47 kits, draws
 as 37,328 whole-box instances with 3 materials (0.9 ms a frame after the
 first), and undoes in 0.8 s.
+
+*Living buildings* (`world/building.h`, `editor/src/living_building.cpp`,
+`ui/living_tool.cpp`). What procedural building tools do from a rough shape,
+with a building set's modular pieces: `add_building` (what the Build tool runs
+while `build_living`) builds as build_building does and keeps the building in
+the scene (`Scene::buildings`): its place, its outline in its own frame, each
+side with a number that stays its own, storeys, look (set, roof, windows,
+door, stairs...) and seed. `set_building` changes any of it and makes it
+again. The plan is the same plan_building, in the building's own frame, and
+each place in it has a number: a whole wall's from its storey, its side and
+its place along it, anything else's from its role and where it is. A
+piece carries its building's id, that number, the kit it was given and its
+place (`Entity::building`), so a rebuild matches places to pieces: one still
+there keeps its entity (changed only if it differs), missing ones are added,
+the rest go. Moving or turning it plans nothing. Which variant stands in a
+place comes from the seed and the place's number, so a side pulled out leaves
+the others' looks alone, and two buildings of one look differ (roof edges
+except: their variants go by where they lie). Cut kits nothing stands with
+any more leave the scene with the change. A gable or hip asked for on a shape
+it does not fit, as with a wing, is flat until it fits.
+What is changed by hand stays while its place is there: a piece whose kit is not
+the one it was given keeps its role and variant, one off its place stays
+off it, and the numbers of deleted ones are kept (`gone`), until `forget`.
+`copy_building_look` dresses others alike, `duplicate_building` gives the
+copy a seed of its own, `release_building` leaves plain pieces,
+`rebuild_buildings` follows a changed set. In a streamed world a building is
+only changed while all its pieces are loaded.
+In the viewport a piece of one stands for the whole until it is picked alone
+(a double click): the squares on its sides push them by modules (Ctrl: any
+length, made when let go; Shift: the middle pulled out as a wing), the one on
+top drags storeys, the ring at its foot moves it, one undo step a drag
+(ui/viewport_pen.h, shared with the Blockout tool). Every step is made again
+while dragged, unless the last took over 25 ms: then when let go. Delete,
+Ctrl+D and V (another seed) are the whole building's, and the Details card
+"Living building" has its look.
 
 *Frame budget.* `make_building_set` (measuring the walls) and the first
 placement of each mesh file import the file: in the background with
@@ -17570,7 +17680,12 @@ near as it gets. One at the end of a way it was given, a storey off, looks on
 the map once for the rest of it: a trip's road may not know the stairs. A person's trip fails likewise (`PeopleTravel::give_up`). One on a
 deck or roof without a way down does not step off: the map has no floor there,
 so its way begins on the ground below (`Walker::cut_off`), and held up once at
-the edge (three times among others) it fails with "no way down there". On
+the edge (three times among others) it fails with "no way down there". A crowd
+pressing on there would push each other over: half a second at the edge is
+enough, whoever comes up behind one who has said so says so too, 3 s among
+them without getting on as well, and none slips through them. A way looked for
+from another height (`sought_elsewhere`: in the air over that roof, or on a
+higher one it was shoved off) says nothing of it and is looked for again. On
 what moves, as a lift, it waits as before, and what begins to move under it
 later (a lift nothing drove until then) sends it on its way again,
 also after a saved game is loaded, but not one told to stay (`stay`).

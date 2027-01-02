@@ -71,8 +71,13 @@ struct FrameConstants {
     float season[4];
     // How many of the leaves that turn have fallen (FrameInput::season_fallen; y to w unused).
     float bare[4];
+    // Snow on what light bounces off (voxel_gi.slang's snowed_at): x how much of the open ground it
+    // covers (0: none is looked for), y the bits of the cover map's read descriptor, z metres to add
+    // to its wide square's heights, w unused; then that square's corner (x, z), camera-relative.
+    float snow[4];
+    float snow_corner[4];
 };
-static_assert(sizeof(FrameConstants) == 592);
+static_assert(sizeof(FrameConstants) == 624);
 inline constexpr float k_no_sea = -1.0e30f;
 
 // 64 bytes, kept on the GPU from frame to frame (InstanceStore). The
@@ -1387,7 +1392,7 @@ struct PostPush {
     u32 target; // write descriptor: the level made, or the histogram's bins
     u32 width;  // of what is made (the histogram: the image)
     u32 height;
-    u32 flags;  // (depth of field's pass: a read descriptor, the light its taps gather) bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read); bits 6-7: a colour-blind filter's kind, bits 8-15 its strength in 255ths; bit 16: weather on the lens
+    u32 flags;  // (depth of field's pass: a read descriptor, the light its taps gather) bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read); bits 6-7: a colour-blind filter's kind, bits 8-15 its strength in 255ths; bit 16: weather on the lens; bit 17: local exposure
     float strength;
     float levels;
     float grain;       // the image, with flags bit 4: film grain's strength
@@ -1399,13 +1404,15 @@ struct PostPush {
     float inverse_gamma[3];
     float grain_cell;  // frame pixels a grain (supersampling's scale)
     float gain[3];
-    float aspect;      // width over height
-    float lens_wet;    // the image, with flags bit 16 (FrameInput's lens_*)
-    float lens_frost;
+    u32 local_grid;    // the image, with flags bit 17 (local exposure): read descriptor of its blurred grid
+    u32 lens_wet_frost; // the image, with flags bit 16 (FrameInput's lens_*): wet and frost as 16-bit fractions, wet low
+    // Local exposure, with flags bit 17: highlights (bits 0-7) and shadows (8-15) in 255ths, where global exposure put the
+    // view's mean (16-31: stops, exposed, -12 to +4 in 65535ths). Its grid: local_grid.
+    u32 local_look;
     float lens_clock;
     float lens_run;
 };
-static_assert(sizeof(PostPush) == 128);
+static_assert(sizeof(PostPush) == 128); // (the most push constants rhi allows)
 static_assert(offsetof(PostPush, balance) == 48 && offsetof(PostPush, lift) == 64 && offsetof(PostPush, inverse_gamma) == 80 &&
               offsetof(PostPush, gain) == 96); // (each three a register's start, as post.slang's float3s)
 

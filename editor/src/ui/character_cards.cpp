@@ -102,6 +102,8 @@ constexpr std::array k_skin{
     Setting{"detail_strength", "Pores", 0.0, 1.0, "%.2f", "How deep the fine pores and wrinkles are.", 1.0, Kind::number, false, "detail_normal"},
     Setting{"shine.cavity", "Dull pores", 0.0, 1.0, "%.2f", "How much less the pores and creases shine than the skin between them.", 1.0,
             Kind::number, false, "shine.cavity_map", true},
+    Setting{"shine.wet", "Wet eye corners", 0.0, 1.0, "%.2f", "How wet the pink inner corners of her eyes are: 1 glints like water.", 1.0,
+            Kind::number, false, "shine.wet_spots", true},
     Setting{"detail_tiling", "Pore size", 1.0, 256.0, "%.0f times", "How many times the pore map repeats: more is finer.", 1.0, Kind::number, true,
             "detail_normal"},
     Setting{"displacement_depth", "Relief depth", 0.0, 50.0, "%.2f mm", "How deep the skin's relief is close up, at her own size.", 1000.0,
@@ -206,6 +208,7 @@ const Json& defaults_of(CharacterLook look) {
         Json j = look_json(nullptr, CharacterLook::skin);
         j["detail_green_down"] = false;
         j["shine"]["cavity"] = world::SkinShine{}.cavity;
+        j["shine"]["wet"] = world::SkinShine{}.wet;
         return j;
     }();
     static const Json eye = [] {

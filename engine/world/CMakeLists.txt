@@ -32,7 +32,9 @@ giant_module(world
   src/prefab.cpp
   src/cutscene.cpp
   src/look_zone.cpp
+  src/building.cpp
   src/building_set.cpp
+  src/model.cpp
   src/soundscape.cpp
   src/mods.cpp
   DEPENDS core
