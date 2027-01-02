@@ -4732,7 +4732,16 @@ along walls, walking up steps, sticking to the floor going down them and
 sliding off slopes over its limit. Jolt keeps the speed it was asked for,
 not the one it got, so the character keeps both: how it really moved (a
 wall stops it) and its own speed up or down (so a step up is never taken
-for a leap). Walking up a slope it can stand on that also leans sideways (a giant's
+for a leap). Who stands on something that moves (a deck, a lift, a raft) takes
+its step as if that stood still and all else went past (`Impl::Deck`, which
+tells Jolt every body's speed as seen from the deck), and is carried along with
+it once all have stepped, stopped by what does not go with it (a quay's wall). A
+hop aboard keeps the deck's way until it lands, who stands on somebody goes with
+them, and light loose things (lighter than who stands on them) count only by the
+way they are carried themselves. So
+steps, rails and others aboard are met as on still ground at any speed (before,
+no step was climbed on a deck faster than a walk, and crowds aboard threw each
+other over the rail). Walking up a slope it can stand on that also leans sideways (a giant's
 instep), it is asked a little further into the slope across (by the
 contact's normal; not on a jump's step, not down a slope): Jolt takes
 the part into the slope off, and what is left is the way it was asked
@@ -4944,7 +4953,9 @@ don't wedge it) with a small tipping spin (so a wall falls rather than
 balancing). A building's own falling pieces never break the rest of it, so
 it does not shake itself apart. `impact` is the other way in: a blow at a
 point over a radius, for kinematic movers (a giant's feet) that make no
-contacts with fixed bodies.
+contacts with fixed bodies. What it reaches is measured to each piece's own
+hulls, or to its box as it is turned (`piece_apart`), not to its bounds:
+those of a slanted piece of a cut wall hold half of each neighbour.
 
 As with all simulating, it is view state: loose pieces are drawn from
 `piece_poses`, the scene is untouched, stopping (`reset_poses`) mends every
@@ -17615,7 +17626,12 @@ near as it gets. One at the end of a way it was given, a storey off, looks on
 the map once for the rest of it: a trip's road may not know the stairs. A person's trip fails likewise (`PeopleTravel::give_up`). One on a
 deck or roof without a way down does not step off: the map has no floor there,
 so its way begins on the ground below (`Walker::cut_off`), and held up once at
-the edge (three times among others) it fails with "no way down there". On
+the edge (three times among others) it fails with "no way down there". A crowd
+pressing on there would push each other over: half a second at the edge is
+enough, whoever comes up behind one who has said so says so too, 3 s among
+them without getting on as well, and none slips through them. A way looked for
+from another height (`sought_elsewhere`: in the air over that roof, or on a
+higher one it was shoved off) says nothing of it and is looked for again. On
 what moves, as a lift, it waits as before, and what begins to move under it
 later (a lift nothing drove until then) sends it on its way again,
 also after a saved game is loaded, but not one told to stay (`stay`).
