@@ -100,6 +100,7 @@ EffectsState::EffectsState() {
 void EffectsState::clear() {
     m_runners.clear();
     m_spawned.clear();
+    went_in.clear();
     m_bursts.clear();
     m_jobs.clear();
     m_glows.clear();

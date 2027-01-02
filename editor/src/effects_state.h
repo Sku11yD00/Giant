@@ -73,10 +73,21 @@ public:
         u64 hits = 0;     // shots' hits
         u64 splashes = 0; // things going into water
         u64 dust = 0;     // collapses, felled trees, craters
+        u64 breaths = 0;  // the player's, under water (seen: the camera under it too)
         u64 steps = 0;    // the player's running feet
         u64 refused = 0;  // left out: the spawned cap
     };
     EventCounts events;
+    // What went into water since the last frame's splashes were made of it (event_splashes), at most
+    // k_max_went_in (past it: counted as refused).
+    struct WentIn {
+        DVec3 at{};
+        float size = 0.0f;  // metres across, as if it were round
+        float speed = 0.0f; // m/s, into the water
+    };
+    static constexpr usize k_max_went_in = 32;
+    std::vector<WentIn> went_in;
+    double breath = 0.0; // seconds the player's head has been under water since it last breathed out
     double walked = 0.0; // metres the player ran since its last step kicked dust
     bool events_connected = false; // connect_event_effects done (once only)
 
