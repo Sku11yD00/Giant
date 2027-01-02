@@ -260,13 +260,13 @@ GIANT_TEST("physics drawn: a felled tree is drawn falling every frame, not every
         was = now;
     }
     GIANT_CHECK(changed_without_step > 30);
-    // Down: drawn where its trunk lies.
+    // Down: drawn where its trunk lies (to the 5 mm a trembling trunk may be off before it is drawn anew).
     for (int f = 0; f < 900; ++f) {
         physics.step(1.0 / 144.0);
         forest.after_step();
     }
     const BodyId body = forest.body_of({0, 0}, 0);
-    GIANT_CHECK(body != k_no_body && near(lying().position, physics.state(body)->position, 1e-9));
+    GIANT_CHECK(body != k_no_body && near(lying().position, physics.state(body)->position, 0.006));
 }
 
 GIANT_TEST("physics drawn: a long frame's dropped steps still blend over the last step run") {
