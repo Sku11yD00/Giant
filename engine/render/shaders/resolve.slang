@@ -764,7 +764,10 @@ float4 grime_over(Extras e, Hit s, uint4 weathers, float3 view, float edge_on, f
     if (noise > 0.0) {
         const float frequency = asfloat(g.z);
         const float period = float(g.w);
-        const float3 p = (s.blotches_own ? s.blotch_at : s.blotch_at + e.grime_place) * frequency;
+        // (The cells turned half round (1, 1, 1): a wall along the axes cuts them askew. Cut along them, they showed as
+        // square blocks on a big plain wall. A wrap of the place still moves it by whole periods.)
+        const float3 straight = (s.blotches_own ? s.blotch_at : s.blotch_at + e.grime_place) * frequency;
+        const float3 p = (straight.x + straight.y + straight.z) * (2.0 / 3.0) - straight;
         const float cell = 1.0 / max(frequency, 1e-6); // metres across the larger layer's cells
         const float big = saturate(cell / max(footprint, 1e-6) * 0.25 - 0.5);
         const float fine = saturate(cell * 0.5 / max(footprint, 1e-6) * 0.25 - 0.5);
