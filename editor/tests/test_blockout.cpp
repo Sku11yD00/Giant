@@ -729,6 +729,10 @@ GIANT_TEST("models: edited while the game runs, what stands on a piece comes dow
     const world::EntityId on = f.state.scene.add(crate);
     f.physics.set_simulating(true);
     const auto lies = [&](int frames) { // (its middle then)
+        // The new shape made first: a worker makes it, and on a busy machine a test's frames pass before it gets a
+        // turn, where a game's frames would have waited for it over real time. (A top raised further than what lies
+        // on it in the time one shape takes leaves that inside: known, a drag's steps are small.)
+        f.physics.flush(f.state.scene);
         for (int k = 0; k < frames; ++k) {
             const world::SceneChanges changed = f.state.scene.take_changes();
             f.physics.update(f.state.scene, changed, 1.0 / 60.0);
