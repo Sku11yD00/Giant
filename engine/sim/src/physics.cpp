@@ -5399,6 +5399,117 @@ struct AllBodies final : JPH::CollideShapeBodyCollector {
 };
 } // namespace
 
+usize PhysicsWorld::lift_out_of(BodyId fixed) {
+    const JPH::Body* b = m_impl->system.GetBodyLockInterfaceNoLock().TryGetBody(from_id(fixed));
+    if (b == nullptr || !b->IsStatic()) return 0;
+    const JPH::AABox box = b->GetWorldSpaceBounds();
+    const double top = static_cast<double>(box.mMax.GetY()) + 0.1;
+    constexpr double k_over = 0.01; // put this far over its top (it settles)
+    RayFilter only;
+    only.fixed_only = true;
+    only.body = fixed;
+    // Whether the point is in the body, and then the height of its top over it (where one standing there comes
+    // out): up from the point, the first face met is then met from inside, facing up or aside; an underside
+    // (an arch over it, a room's ceiling) says it is in room clear of the body. (Rays meet a mesh's faces from
+    // either side; one that starts in a solid part meets it where it starts: that part's top from above, then.)
+    const auto out_at = [&](const DVec3& p) -> std::optional<double> {
+        if (!(p.y < top)) return std::nullopt;
+        const std::optional<RayHit> up = raycast(p, {0.0f, 1.0f, 0.0f}, top - p.y, only);
+        if (!up || up->normal.y < -0.1f) return std::nullopt;
+        if (up->distance > 1e-4) return up->point.y;
+        RayFilter part = only;
+        part.part = up->part;
+        const std::optional<RayHit> over = raycast({p.x, top, p.z}, {0.0f, -1.0f, 0.0f}, top - p.y + 1e-3, part);
+        return over ? std::optional<double>(over->point.y) : std::nullopt;
+    };
+    // Lifted ones so far (their boxes where they went): what lay on one goes up with it, what is lifted later
+    // onto one of them stands on it.
+    struct Lifted {
+        JPH::BodyID id;
+        DVec3 lo, hi; // its box where it went
+        double by = 0.0;
+    };
+    std::vector<Lifted> lifted;
+    const auto overlap_xz = [](const DVec3& alo, const DVec3& ahi, const DVec3& blo, const DVec3& bhi) {
+        return alo.x < bhi.x && blo.x < ahi.x && alo.z < bhi.z && blo.z < ahi.z;
+    };
+    // Dynamic bodies near it, lowest first. One is in it when its middle (of mass) is: put with its bottom on the
+    // top there (over those lifted before it that it stands over). Not ragdoll bones (a ragdoll moves whole).
+    AllBodies all;
+    JPH::AABox near = box;
+    near.ExpandBy(JPH::Vec3::sReplicate(0.05f));
+    m_impl->system.GetBroadPhaseQuery().CollideAABox(near, all, JPH::SpecifiedBroadPhaseLayerFilter(JPH::BroadPhaseLayer(layers::moving)),
+                                                     JPH::SpecifiedObjectLayerFilter(layers::moving));
+    struct Candidate {
+        JPH::BodyID id;
+        DVec3 lo, hi, middle;
+    };
+    std::vector<Candidate> found;
+    for (const JPH::BodyID& id : all.found) {
+        const JPH::Body* d = m_impl->system.GetBodyLockInterfaceNoLock().TryGetBody(id);
+        if (d == nullptr || !d->IsDynamic() || d->IsSensor() || m_impl->ragdoll_bones.contains(to_id(id))) continue;
+        const JPH::AABox at = d->GetWorldSpaceBounds();
+        found.push_back({id, from_jolt_r(JPH::RVec3(at.mMin)), from_jolt_r(JPH::RVec3(at.mMax)), from_jolt_r(d->GetCenterOfMassPosition())});
+    }
+    std::sort(found.begin(), found.end(), [](const Candidate& x, const Candidate& y) { return std::tie(x.lo.y, x.id) < std::tie(y.lo.y, y.id); });
+    const auto lift_body = [&](const Candidate& c, double by) {
+        const BodyId body = to_id(c.id);
+        const std::optional<BodyState> st = state(body);
+        if (!st) return;
+        set_transform(body, {st->position.x, st->position.y + by, st->position.z}, st->rotation);
+        set_velocity(body, {}, {});
+        lifted.push_back({c.id, {c.lo.x, c.lo.y + by, c.lo.z}, {c.hi.x, c.hi.y + by, c.hi.z}, by});
+    };
+    std::vector<bool> moved(found.size(), false);
+    for (usize k = 0; k < found.size(); ++k) {
+        const Candidate& c = found[k];
+        const std::optional<double> surface = out_at(c.middle);
+        if (!surface) continue;
+        double floor = *surface;
+        for (const Lifted& l : lifted) {
+            if (overlap_xz(c.lo, c.hi, l.lo, l.hi)) floor = std::max(floor, l.hi.y);
+        }
+        if (!(floor + k_over > c.lo.y)) continue;
+        lift_body(c, floor + k_over - c.lo.y);
+        moved[k] = true;
+    }
+    // What lay on a lifted one (and was not in the piece itself) goes up with it, and so on up a heap.
+    for (usize at = 0; at < lifted.size(); ++at) {
+        const Lifted l = lifted[at];
+        const double was_top = l.hi.y - l.by;
+        for (usize k = 0; k < found.size(); ++k) {
+            const Candidate& c = found[k];
+            if (moved[k] || std::fabs(c.lo.y - was_top) > 0.05 || !overlap_xz(c.lo, c.hi, l.lo, l.hi)) continue;
+            lift_body(c, l.by);
+            moved[k] = true;
+        }
+    }
+    // Characters: in it when the middle of their feet's round is (one against a wall is not), or standing on
+    // something lifted.
+    const usize bodies = lifted.size();
+    usize people = 0;
+    for (auto& [cid, c] : m_impl->characters) {
+        if (c.carrier != JPH::BodyID()) continue; // (where its carrier takes it)
+        const DVec3 feet = from_jolt_r(c.body->GetPosition());
+        const double r = c.desc.radius;
+        double by = 0.0;
+        if (c.body->GetGroundState() != JPH::CharacterVirtual::EGroundState::InAir) {
+            const JPH::BodyID ground = c.body->GetGroundBodyID();
+            for (const Lifted& l : lifted) {
+                if (l.id == ground) by = l.by;
+            }
+        }
+        if (by == 0.0 && !(feet.x + r < box.mMin.GetX() || feet.x - r > box.mMax.GetX() || feet.z + r < box.mMin.GetZ() ||
+                           feet.z - r > box.mMax.GetZ() || feet.y > box.mMax.GetY() + 0.05 || feet.y + c.desc.height < box.mMin.GetY())) {
+            if (const std::optional<double> surface = out_at({feet.x, feet.y + r, feet.z})) by = std::max(0.0, *surface + k_over - feet.y);
+        }
+        if (!(by > 0.0)) continue;
+        set_character_position(cid, {feet.x, feet.y + by, feet.z});
+        ++people;
+    }
+    return bodies + people;
+}
+
 bool PhysicsWorld::fixed_near(BodyId body, float reach, const std::function<bool(BodyId)>& wanted) const {
     const JPH::Body* b = m_impl->system.GetBodyLockInterfaceNoLock().TryGetBody(from_id(body));
     if (b == nullptr) return false;

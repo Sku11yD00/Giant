@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <random>
 #include <thread>
 
@@ -474,6 +475,33 @@ GIANT_TEST("blockout: the export is metres, Y up, one node a thing at its place,
     GIANT_CHECK(sidecar["things"][0]["id"] == a);
 }
 
+GIANT_TEST("blockout: an export in the background writes what the scene was when asked, the same bytes, one at a time") {
+    Fixture f;
+    for (int i = 0; i < 40; ++i) (void)f.block({{"shape", i % 2 == 0 ? "box" : "ramp"}, {"size", {2, 1, 3}}, {"position", {i * 3, 0, 0}}});
+    const ai::CommandResult now = f.run("export_blockout", {{"file", f.file("now.glb")}});
+    GIANT_CHECK(now.ok && now.value["exported"] == 40 && now.value.contains("ms"));
+    const ai::CommandResult asked = f.run("export_blockout", {{"file", f.file("later.glb")}, {"background", true}});
+    GIANT_CHECK(asked.ok && asked.value["writing"] == true);
+    // Changed after it was asked: not in the file.
+    (void)f.block({{"shape", "box"}, {"size", {1, 1, 1}}, {"position", {0, 0, 9}}});
+    std::optional<ai::CommandResult> done;
+    // Another, in the background or not, is refused till its answer is taken (two writing one file would mix it).
+    GIANT_CHECK(background_export_running());
+    GIANT_CHECK(!f.run("export_blockout", {{"file", f.file("x.glb")}, {"background", true}}).ok);
+    GIANT_CHECK(!f.run("export_blockout", {{"file", f.file("later.glb")}}).ok);
+    for (int k = 0; k < 2000 && !done; ++k) {
+        done = take_background_export();
+        if (!done) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    GIANT_CHECK(done && done->ok && done->value["exported"] == 40);
+    GIANT_CHECK(!background_export_running() && !take_background_export());
+    const auto bytes = [&](const char* name) {
+        std::ifstream in(f.file(name), std::ios::binary);
+        return std::vector<u8>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    GIANT_CHECK(!bytes("now.glb").empty() && bytes("now.glb") == bytes("later.glb"));
+}
+
 GIANT_TEST("blockout: pieces brought back land at their places, hide what they replace, linked copies each their own") {
     Fixture f;
     const world::EntityId a = f.block({{"shape", "box"}, {"size", {1, 1, 1}}, {"position", {10, 0, 0}}});
@@ -759,6 +787,43 @@ GIANT_TEST("models: edited while the game runs, what stands on a piece comes dow
         const double y = lies(300);
         GIANT_CHECK(std::fabs(y - (top + 0.5)) < 0.03);
     }
+}
+
+GIANT_TEST("models: a piece raised past what lies on it in one edit, or a block grown, lifts that onto its top") {
+    Solid f;
+    const world::EntityId id = f.block("box", {4.0f, 1.0f, 4.0f}, {0.0, 0.0, 0.0});
+    const world::EntityId block = f.block("box", {4.0f, 1.0f, 4.0f}, {10.0, 0.0, 0.0});
+    GIANT_CHECK(f.run("make_model", {{"id", id}}).ok);
+    const auto crate_at = [&](DVec3 at) {
+        world::Entity crate;
+        crate.shape = world::Shape::cube;
+        crate.body = world::BodyKind::dynamic;
+        crate.transform.position = at;
+        return f.state.scene.add(crate);
+    };
+    const world::EntityId on = crate_at({0.3, 1.6, 0.2}), on_block = crate_at({10.3, 1.6, 0.2});
+    f.physics.set_simulating(true);
+    const auto lies = [&](world::EntityId which, int frames) {
+        f.physics.flush(f.state.scene);
+        for (int k = 0; k < frames; ++k) {
+            const world::SceneChanges changed = f.state.scene.take_changes();
+            f.physics.update(f.state.scene, changed, 1.0 / 60.0);
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+        const auto pose = f.physics.poses().find(which);
+        return pose != f.physics.poses().end() ? pose->second.position.y : f.state.scene.find(which)->transform.position.y;
+    };
+    GIANT_CHECK(std::fabs(lies(on, 200) - 1.5) < 0.03 && std::fabs(lies(on_block, 1) - 1.5) < 0.03);
+    // Up 2.5 m at once: the crate is wholly in the new shape. The block grows 2 m, as a typed size does.
+    const world::Model& m = f.state.scene.models[0];
+    u32 up = 0;
+    for (u32 i = 0; i < m.faces.size(); ++i) {
+        if (face_normal(m, m.faces[i]).y > 0.5f) up = i;
+    }
+    GIANT_CHECK(f.run("edit_model", {{"id", id}, {"op", "move"}, {"faces", {up}}, {"offset", {0.0, 2.5, 0.0}}}).ok);
+    GIANT_CHECK(f.run("set_block", {{"id", block}, {"size", {4, 3, 4}}}).ok);
+    GIANT_CHECK(std::fabs(lies(on, 200) - 4.0) < 0.03);
+    GIANT_CHECK(std::fabs(lies(on_block, 1) - 3.5) < 0.03);
 }
 
 GIANT_TEST("models: whatever a command's undo brings back is there and solid, however long ago its mesh was let go") {

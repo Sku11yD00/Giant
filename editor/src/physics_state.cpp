@@ -403,6 +403,7 @@ void PhysicsState::set_mesh_shapes(MeshCollision* shapes) {
 void PhysicsState::set_simulating(bool on) {
     if (on == m_on) return;
     m_on = on;
+    m_bodies.set_lifting(on);
     m_blows.clear();
     m_blow_counts[0] = m_blow_counts[1] = 0;
     if (on) {

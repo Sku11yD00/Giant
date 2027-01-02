@@ -12,10 +12,17 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <exception>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <memory>
+#include <mutex>
 #include <sstream>
+#include <system_error>
+#include <thread>
+#include <unordered_set>
 
 namespace giant::editor {
 
@@ -214,7 +221,18 @@ geometry::TriangleMesh metre_cube(const Vec3& size) {
     return m;
 }
 
-std::optional<Part> export_part(const EditorState& state, const Entity& e) {
+// What an export reads of the scene, copied (so the export can run on a worker while the scene changes).
+struct ExportScene {
+    std::vector<Entity> entities;
+    std::vector<world::Model> models;
+    std::vector<world::Kit> kits;
+    const world::Kit* find_kit(std::string_view name) const {
+        const auto it = std::find_if(kits.begin(), kits.end(), [&](const world::Kit& k) { return k.name == name; });
+        return it == kits.end() ? nullptr : &*it;
+    }
+};
+
+std::optional<Part> export_part(const ExportScene& scene, const Entity& e) {
     if (e.person != 0) return std::nullopt;
     const Vec3 s = e.transform.scale;
     if (e.shape == world::Shape::cube) {
@@ -231,8 +249,8 @@ std::optional<Part> export_part(const EditorState& state, const Entity& e) {
             return p;
         }
         if (const std::optional<std::string> name = model_name_of_path(e.mesh)) {
-            const auto it = std::find_if(state.scene.models.begin(), state.scene.models.end(), [&](const world::Model& m) { return m.name == *name; });
-            if (it == state.scene.models.end()) return std::nullopt;
+            const auto it = std::find_if(scene.models.begin(), scene.models.end(), [&](const world::Model& m) { return m.name == *name; });
+            if (it == scene.models.end()) return std::nullopt;
             const geometry::ImportResult r = model_import(*it);
             Part p;
             p.grid = true;
@@ -249,7 +267,7 @@ std::optional<Part> export_part(const EditorState& state, const Entity& e) {
         return p;
     }
     if (e.shape != world::Shape::kit) return std::nullopt;
-    const world::Kit* kit = state.scene.find_kit(e.kit);
+    const world::Kit* kit = scene.find_kit(e.kit);
     if (kit == nullptr) return std::nullopt;
     const bool has_whole = std::any_of(kit->pieces.begin(), kit->pieces.end(), [](const world::KitPiece& p) { return p.whole; });
     Part part;
@@ -303,7 +321,137 @@ std::string kept_path(const fs::path& file) {
     return path_to_utf8(whole.generic_string());
 }
 
+
+// The export itself, from a copy of what it reads: gathers the meshes (spread over threads), packs the files and
+// writes them. Runs on the main thread (the command) or on a worker (`background`).
+struct ExportAsk {
+    ExportScene scene;
+    fs::path file;
+    bool blocks_only = false;
+    bool by_ids = false;
+    std::optional<DVec3> origin;
+};
+CommandResult run_export(const ExportAsk& ask) {
+    using Clock = std::chrono::steady_clock;
+    const auto since = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
+    const Clock::time_point t_start = Clock::now();
+    const std::vector<Entity>& picked = ask.scene.entities;
+    // Each thing's mesh: independent, so made on several threads at once.
+    std::vector<std::optional<Part>> parts(picked.size());
+    const usize workers = std::clamp<usize>(std::thread::hardware_concurrency(), 1, 8);
+    const usize per = (picked.size() + workers - 1) / workers;
+    std::mutex failed_lock;
+    std::string failed; // (the first thing that could not be made: the export fails with it)
+    const auto gather = [&](usize w) {
+        try {
+            for (usize i = w * per; i < std::min(picked.size(), (w + 1) * per); ++i) {
+                const std::optional<Block> b = block_of(picked[i]);
+                parts[i] = ask.blocks_only && !b ? std::nullopt : export_part(ask.scene, picked[i]);
+            }
+        } catch (const std::exception& error) {
+            const std::lock_guard lock(failed_lock);
+            if (failed.empty()) failed = error.what()[0] != '\0' ? error.what() : "out of memory";
+        }
+    };
+    {
+        std::vector<std::thread> threads;
+        usize w = 0;
+        try {
+            for (; w + 1 < workers && (w + 1) * per < picked.size(); ++w) threads.emplace_back(gather, w);
+        } catch (const std::system_error&) {
+            // (No more threads to be had: the rest here.)
+        }
+        for (; w < workers && w * per < picked.size(); ++w) gather(w);
+        for (std::thread& t : threads) t.join();
+    }
+    if (!failed.empty()) return CommandResult::failure("could not export: " + failed);
+    std::vector<ExportThing> things;
+    std::vector<std::pair<DVec3, DVec3>> boxes;
+    std::vector<DVec3> places;
+    Json skipped = Json::array();
+    for (usize i = 0; i < picked.size(); ++i) {
+        const Entity* e = &picked[i];
+        const std::optional<Block> b = block_of(*e);
+        std::optional<Part>& part = parts[i];
+        if (!part) {
+            // (Left out quietly when not asked for by id: the ground's rocks, people, lamps.)
+            if (ask.by_ids || e->shape == world::Shape::mesh) skipped.push_back({{"id", e->id}, {"name", e->name}});
+            continue;
+        }
+        ExportThing t;
+        t.name = e->name.empty() ? "thing " + std::to_string(e->id) : e->name;
+        t.id = e->id;
+        t.block = b ? e->mesh : std::string{};
+        t.rotation = e->transform.rotation;
+        t.colour = e->material.base_color;
+        t.grid = part->grid;
+        t.colours = std::move(part->colours);
+        t.triangle_colours = std::move(part->triangle_colours);
+        t.model = std::move(part->model);
+        Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+        for (const geometry::Vertex& v : part->mesh.vertices) {
+            const Vec3 p = rotate(t.rotation, v.position);
+            lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+            hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+        }
+        const DVec3 at = e->transform.position;
+        boxes.push_back({at + DVec3{lo.x, lo.y, lo.z}, at + DVec3{hi.x, hi.y, hi.z}});
+        places.push_back(at);
+        t.mesh = std::move(part->mesh);
+        things.push_back(std::move(t));
+    }
+    if (things.empty()) return CommandResult::failure(ask.blocks_only ? "no blocks to export (add_block makes them)" : "nothing to export: no blocks, cubes or grey-box pieces");
+    const DVec3 origin = ask.origin ? *ask.origin : export_origin(boxes);
+    for (usize i = 0; i < things.size(); ++i) {
+        const DVec3 d = places[i] - origin;
+        things[i].position = {static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)};
+    }
+    const double gather_ms = since(t_start);
+    const Clock::time_point t_pack = Clock::now();
+    const ExportFiles files = blockout_files(things, origin, "Giant editor");
+    const double pack_ms = since(t_pack);
+    const Clock::time_point t_write = Clock::now();
+    std::string why;
+    const fs::path& file = ask.file;
+    if (!write_file(file, files.glb.data(), files.glb.size(), why)) return CommandResult::failure(why);
+    fs::path sidecar = file;
+    sidecar.replace_extension(".giant.json");
+    if (!write_file(sidecar, files.giant_json.data(), files.giant_json.size(), why)) return CommandResult::failure(why);
+    std::error_code ec;
+    return CommandResult::success({{"file", path_to_utf8(fs::absolute(file, ec))},
+                                   {"giant_json", path_to_utf8(fs::absolute(sidecar, ec))},
+                                   {"origin", dvec(origin)},
+                                   {"exported", things.size()},
+                                   {"bytes", files.glb.size()},
+                                   {"ms", {{"gather", gather_ms}, {"pack", pack_ms}, {"write", since(t_write)}}},
+                                   {"skipped", std::move(skipped)}});
+}
+
+// The one export running in the background, if any (the File menu's and the Blockout tool's: no frame waits on it).
+struct BackgroundExport {
+    std::mutex mutex;
+    std::future<CommandResult> running;
+    std::string file;
+};
+BackgroundExport& background_export() {
+    static BackgroundExport b;
+    return b;
+}
+
 } // namespace
+
+std::optional<ai::CommandResult> take_background_export() {
+    BackgroundExport& job = background_export();
+    const std::lock_guard lock(job.mutex);
+    if (!job.running.valid() || job.running.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return std::nullopt;
+    return job.running.get();
+}
+
+bool background_export_running() {
+    BackgroundExport& job = background_export();
+    const std::lock_guard lock(job.mutex);
+    return job.running.valid(); // (written, its answer not yet taken: still in the way of another)
+}
 
 std::optional<Block> entity_block(const world::Entity& e) { return block_of(e); }
 
@@ -475,6 +623,7 @@ void register_blockout_commands(ai::CommandRegistry& registry, EditorState& stat
              "file": {"type": "string", "minLength": 5, "maxLength": 1024},
              "ids": {"type": "array", "minItems": 1, "maxItems": 100000, "items": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}},
              "blocks_only": {"type": "boolean"},
+             "background": {"type": "boolean"},
              "origin": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number", "minimum": -1e8, "maximum": 1e8}}}})"),
          true,
          [&state](const Json& args, CommandContext&) {
@@ -494,59 +643,44 @@ void register_blockout_commands(ai::CommandRegistry& registry, EditorState& stat
                      if (e.visible && e.person == 0) picked.push_back(&e);
                  }
              }
-             std::vector<ExportThing> things;
-             std::vector<std::pair<DVec3, DVec3>> boxes;
-             std::vector<DVec3> places;
-             Json skipped = Json::array();
+             ExportAsk ask;
+             ask.file = file;
+             ask.blocks_only = blocks_only;
+             ask.by_ids = args.contains("ids");
+             if (args.contains("origin")) ask.origin = dvec_of(args["origin"]);
+             // (Only what the picked things draw is copied: their kits and models.)
+             // (Only what can go is copied, unless asked for by id (it is named as skipped then): no trees or lamps.)
+             ask.scene.entities.reserve(picked.size());
+             std::unordered_set<std::string> kits, models;
              for (const Entity* e : picked) {
-                 const std::optional<Block> b = block_of(*e);
-                 std::optional<Part> part = blocks_only && !b ? std::nullopt : export_part(state, *e);
-                 if (!part) {
-                     // (Left out quietly when not asked for by id: the ground's rocks, people, lamps.)
-                     if (args.contains("ids") || e->shape == world::Shape::mesh) skipped.push_back({{"id", e->id}, {"name", e->name}});
-                     continue;
+                 const bool can = blocks_only ? block_of(*e).has_value()
+                                              : e->shape == world::Shape::cube || e->shape == world::Shape::kit || e->shape == world::Shape::mesh;
+                 if (!can && !ask.by_ids) continue;
+                 ask.scene.entities.push_back(*e);
+                 if (e->shape == world::Shape::kit && kits.insert(e->kit).second) {
+                     if (const world::Kit* k = state.scene.find_kit(e->kit)) ask.scene.kits.push_back(*k);
                  }
-                 ExportThing t;
-                 t.name = e->name.empty() ? "thing " + std::to_string(e->id) : e->name;
-                 t.id = e->id;
-                 t.block = b ? e->mesh : std::string{};
-                 t.rotation = e->transform.rotation;
-                 t.colour = e->material.base_color;
-                 t.grid = part->grid;
-                 t.colours = std::move(part->colours);
-                 t.triangle_colours = std::move(part->triangle_colours);
-                 t.model = std::move(part->model);
-                 Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
-                 for (const geometry::Vertex& v : part->mesh.vertices) {
-                     const Vec3 p = rotate(t.rotation, v.position);
-                     lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
-                     hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
-                 }
-                 const DVec3 at = e->transform.position;
-                 boxes.push_back({at + DVec3{lo.x, lo.y, lo.z}, at + DVec3{hi.x, hi.y, hi.z}});
-                 places.push_back(at);
-                 t.mesh = std::move(part->mesh);
-                 things.push_back(std::move(t));
+                 if (const std::optional<std::string> name = e->shape == world::Shape::mesh ? model_name_of_path(e->mesh) : std::nullopt) models.insert(*name);
              }
-             if (things.empty()) return CommandResult::failure(blocks_only ? "no blocks to export (add_block makes them)" : "nothing to export: no blocks, cubes or grey-box pieces");
-             const DVec3 origin = args.contains("origin") ? dvec_of(args["origin"]) : export_origin(boxes);
-             for (usize i = 0; i < things.size(); ++i) {
-                 const DVec3 d = places[i] - origin;
-                 things[i].position = {static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)};
+             for (const world::Model& m : state.scene.models) {
+                 if (models.contains(m.name)) ask.scene.models.push_back(m);
              }
-             const ExportFiles files = blockout_files(things, origin, "Giant editor");
-             std::string why;
-             if (!write_file(file, files.glb.data(), files.glb.size(), why)) return CommandResult::failure(why);
-             fs::path sidecar = file;
-             sidecar.replace_extension(".giant.json");
-             if (!write_file(sidecar, files.giant_json.data(), files.giant_json.size(), why)) return CommandResult::failure(why);
+             BackgroundExport& job = background_export();
+             const std::lock_guard lock(job.mutex);
+             // (One at a time, and none while one's answer is still to be told: two writing one file would mix it.)
+             if (job.running.valid()) return CommandResult::failure("an export is being written already (" + job.file + ")");
+             if (!args.value("background", false)) return run_export(ask);
              std::error_code ec;
-             return CommandResult::success({{"file", path_to_utf8(fs::absolute(file, ec))},
-                                            {"giant_json", path_to_utf8(fs::absolute(sidecar, ec))},
-                                            {"origin", dvec(origin)},
-                                            {"exported", things.size()},
-                                            {"bytes", files.glb.size()},
-                                            {"skipped", std::move(skipped)}});
+             const std::string path = path_to_utf8(fs::absolute(file, ec));
+             job.file = path;
+             job.running = std::async(std::launch::async, [ask = std::move(ask)] {
+                 try {
+                     return run_export(ask);
+                 } catch (const std::exception& error) {
+                     return CommandResult::failure(std::string("could not export: ") + error.what());
+                 }
+             });
+             return CommandResult::success({{"file", path}, {"writing", true}});
          }});
 
     add(registry,

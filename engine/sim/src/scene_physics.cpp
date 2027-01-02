@@ -1144,6 +1144,7 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
                 m_perched.erase(on);
             }
             if (t.dynamic) m_physics.set_velocity(t.body, {}, {});
+            else if (!t.kinematic && m_lifting) m_physics.lift_out_of(t.body); // (raised into what lay on it: that goes on top)
         }
         t.look.transform = e->transform;
         move_wait(id, e->transform.position);
@@ -1178,11 +1179,13 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
         }
         return others + 1;
     }
+    bool reshaped = false;
     if (it != m_entities.end()) {
         forget_meshes(id, it->second.look);
         if (it->second.body != k_no_body) {
             gone.push_back(it->second.body);
             m_by_body.erase(it->second.body);
+            reshaped = !it->second.dynamic; // (what lies in its new shape goes on top of it)
         }
     }
     drop_pose(id);
@@ -1230,7 +1233,7 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
     const u32 cost = others + std::max<u32>(1, static_cast<u32>(desc.parts.size() + (t.broken != nullptr ? t.broken->lying_parts.size() : 0)));
     if (!desc.parts.empty()) {
         const bool dynamic = desc.motion == Motion::dynamic;
-        made.push_back({id, std::move(desc), dynamic, kinematic});
+        made.push_back({id, std::move(desc), dynamic, kinematic, reshaped});
     }
     return cost;
 }
@@ -1387,6 +1390,11 @@ void ScenePhysics::sync_entities(const world::Scene& scene, u32 budget) {
             t.kinematic = made[k].kinematic && ids[k] != k_no_body;
             if (ids[k] != k_no_body) m_by_body[ids[k]] = made[k].id;
             put_near(made[k].id, t);
+            // Made again in another shape: what now lies in it goes on its top (before the old body goes
+            // and lets what lay on that fall), the player and walkers too.
+            if (made[k].reshaped && m_lifting && !t.dynamic && !t.kinematic && ids[k] != k_no_body) {
+                m_physics.lift_out_of(ids[k]);
+            }
             // A driven one made where it was last sent: at that scale too, and moved on from there.
             if (t.kinematic) {
                 if (const auto d = m_driven.find(made[k].id); d != m_driven.end() && d->second.sent) {

@@ -586,8 +586,8 @@ void draw_blockout_options(ai::CommandRegistry& commands, EditorState& state) {
     item_help("Person for scale", "Draws a person 1.8 m tall beside what is drawn, so doors, steps and ceilings are sized for someone.");
     ImGui::SeparatorText("Blender");
     if (ImGui::Selectable("Export the blockout to Blender")) {
-        const ai::CommandResult r = ask("export_blockout", ai::Json::object());
-        if (r.ok) log_info("editor", "Blockout exported to " + r.value["file"].get<std::string>() + " (open it in Blender with the Giant Blockout add-on)");
+        const ai::CommandResult r = ask("export_blockout", {{"background", true}});
+        if (r.ok) log_info("editor", "Exporting the blockout to " + r.value["file"].get<std::string>() + "...");
     }
     item_help("Export the blockout to Blender",
               "Writes exports/blockout.glb: every block, cube and grey-box piece in metres, at true scale in Blender, each its own object.");

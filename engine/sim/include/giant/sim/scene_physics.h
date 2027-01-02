@@ -363,6 +363,10 @@ public:
     void set_settings(const ScenePhysicsSettings& settings) { m_settings = settings; }
 
     ScenePhysicsStats stats() const;
+    // While the game runs: a fixed piece made again in another shape, or moved, puts what now lies in it (loose
+    // bodies, characters) on its top (PhysicsWorld::lift_out_of). Off while editing (what the scene says stands).
+    // (Not pieces joined into a building: they are made again whole.)
+    void set_lifting(bool on) { m_lifting = on; }
     // What meshes collide with (null: they do not). It must outlive this, or be taken back.
     void set_mesh_shapes(MeshShapes* shapes);
     bool grounds_waiting() const; // any body or ground still to be made
@@ -411,6 +415,7 @@ private:
         BodyDesc desc;
         bool dynamic = false;
         bool kinematic = false;
+        bool reshaped = false; // made again in place of a body it had (what lies in it goes on its top: set_lifting)
     };
 
     void enqueue(const world::Scene& scene, world::EntityId id);
@@ -709,6 +714,7 @@ private:
     };
     std::map<BodyId, std::vector<Perched>> m_perched;
     std::vector<Perched> m_unperched;
+    bool m_lifting = false; // set_lifting
     u32 m_unperched_waits = 0;
     // How a loose piece placed `at` comes down as rubble: thrown by `push` (m/s), flat on what is
     // under it and on the rubble there already (`base`: the building's foot, if nothing). `flies`:

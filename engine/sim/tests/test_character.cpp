@@ -1936,3 +1936,122 @@ GIANT_TEST("character: run into a wall it bumps it once, by its mass and speed; 
     fall();
     GIANT_CHECK(landed == 1);
 }
+
+GIANT_TEST("character: a piece made again taller under what stands on it lifts them onto its top, not what is under an arch") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    // A low block with a crate and a player on it; an arch (a slab on nothing) with a crate under it; a block of
+    // boxes (a convex part) with a crate on it.
+    BodyId low = physics.add(mesh_box({0.0, 0.5, 0.0}, {2.0f, 0.5f, 2.0f}));
+    const BodyId crate = physics.add(box({0.6, 1.25, 0.4}, {0.25f, 0.25f, 0.25f}, Motion::dynamic));
+    CharacterDesc desc;
+    desc.position = {-1.0, 1.0, -1.0};
+    const CharacterId player = physics.add_character(desc);
+    BodyId arch = physics.add(mesh_box({10.0, 2.5, 0.0}, {2.0f, 0.2f, 2.0f}));
+    const BodyId under = physics.add(box({10.2, 0.25, 0.1}, {0.25f, 0.25f, 0.25f}, Motion::dynamic));
+    BodyId solid = physics.add(box({20.0, 0.5, 0.0}, {2.0f, 0.5f, 2.0f}));
+    const BodyId on_solid = physics.add(box({20.3, 1.25, 0.2}, {0.25f, 0.25f, 0.25f}, Motion::dynamic));
+    run(physics, 1.0);
+    GIANT_CHECK(std::fabs(physics.state(crate)->position.y - 1.25) < 0.02 && std::fabs(state(physics, player).position.y - 1.0) < 0.02);
+    // Nothing in it yet: nothing lifted.
+    GIANT_CHECK(physics.lift_out_of(low) == 0 && physics.lift_out_of(arch) == 0);
+    // Made again 2 m taller (past the crate's top: it is wholly in it), and the arch thicker (still clear of the crate).
+    const auto swap = [&](BodyId& was, const BodyDesc& now) {
+        const BodyId made = physics.add(now);
+        const usize lifted = physics.lift_out_of(made);
+        physics.remove(was);
+        was = made;
+        return lifted;
+    };
+    GIANT_CHECK(swap(low, mesh_box({0.0, 1.5, 0.0}, {2.0f, 1.5f, 2.0f})) == 2);
+    GIANT_CHECK(swap(arch, mesh_box({10.0, 2.5, 0.0}, {2.0f, 0.4f, 2.0f})) == 0);
+    GIANT_CHECK(swap(solid, box({20.0, 1.0, 0.0}, {2.0f, 1.0f, 2.0f})) == 1);
+    run(physics, 1.5);
+    GIANT_CHECK(std::fabs(physics.state(crate)->position.y - 3.25) < 0.03);
+    const CharacterState p = state(physics, player);
+    GIANT_CHECK(std::fabs(p.position.y - 3.0) < 0.03 && p.on_ground);
+    GIANT_CHECK(std::fabs(physics.state(under)->position.y - 0.25) < 0.02);
+    GIANT_CHECK(std::fabs(physics.state(on_solid)->position.y - 2.25) < 0.03);
+    // A room in a piece (a floor under a roof): what stands on the floor when it rises goes onto the floor, not the roof.
+    BodyDesc room = mesh_box({30.0, 0.25, 0.0}, {2.0f, 0.25f, 2.0f});
+    BodyDesc roof = mesh_box({30.0, 3.0, 0.0}, {2.0f, 0.2f, 2.0f});
+    BodyDesc both;
+    both.parts = {room.parts[0], roof.parts[0]};
+    both.parts[0].offset = {0.0f, 0.25f, 0.0f};
+    both.parts[1].offset = {0.0f, 3.0f, 0.0f};
+    both.position = {30.0, 0.0, 0.0};
+    BodyId house = physics.add(both);
+    const BodyId guest = physics.add(box({30.2, 0.75, 0.3}, {0.25f, 0.25f, 0.25f}, Motion::dynamic));
+    run(physics, 1.0);
+    BodyDesc higher = both;
+    higher.parts[0] = mesh_box({0.0, 0.0, 0.0}, {2.0f, 0.5f, 2.0f}).parts[0];
+    higher.parts[0].offset = {0.0f, 0.5f, 0.0f};
+    GIANT_CHECK(swap(house, higher) == 1);
+    run(physics, 1.0);
+    GIANT_CHECK(std::fabs(physics.state(guest)->position.y - 1.25) < 0.03);
+}
+
+GIANT_TEST("character: a piece made again lifts only what is in it: not what leans on a turned wall or lies on a ramp; heaps stay heaps") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    const auto swap = [&](BodyId& was, const BodyDesc& now) {
+        const BodyId made = physics.add(now);
+        const usize lifted = physics.lift_out_of(made);
+        physics.remove(was);
+        was = made;
+        return lifted;
+    };
+    // A 4 m wall turned 22.5 degrees, a player and a ball against it.
+    BodyDesc wall = mesh_box({0.0, 2.0, 0.0}, {0.2f, 2.0f, 3.0f});
+    wall.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 0.3927f);
+    BodyId w = physics.add(wall);
+    CharacterDesc desc;
+    desc.position = {-0.55, 0.0, 0.0};
+    const CharacterId player = physics.add_character(desc);
+    BodyDesc ball;
+    ball.motion = Motion::dynamic;
+    ball.position = {0.5, 0.3, 0.6};
+    ball.parts.push_back({SphereShape{0.3f}});
+    const BodyId b = physics.add(ball);
+    // A 20 degree ramp with a crate and a player on it.
+    BodyDesc ramp = mesh_box({20.0, 0.0, 0.0}, {3.0f, 0.5f, 2.0f});
+    ramp.rotation = quat_from_axis_angle({0.0f, 0.0f, 1.0f}, 0.349f);
+    BodyId r = physics.add(ramp);
+    const BodyId on_ramp = physics.add(box({20.0, 1.0, 0.8}, {0.25f, 0.25f, 0.25f}, Motion::dynamic));
+    CharacterDesc on;
+    on.position = {20.0, 0.8, -0.8};
+    const CharacterId climber = physics.add_character(on);
+    run(physics, 1.5);
+    const double ball_y = physics.state(b)->position.y, crate_y = physics.state(on_ramp)->position.y;
+    const double player_y = state(physics, player).position.y, climber_y = state(physics, climber).position.y;
+    GIANT_CHECK(player_y < 0.1 && ball_y < 0.4);
+    GIANT_CHECK(swap(w, wall) == 0 && swap(r, ramp) == 0);
+    run(physics, 0.5);
+    GIANT_CHECK(std::fabs(physics.state(b)->position.y - ball_y) < 0.05 && std::fabs(state(physics, player).position.y - player_y) < 0.05);
+    GIANT_CHECK(std::fabs(physics.state(on_ramp)->position.y - crate_y) < 0.1 && std::fabs(state(physics, climber).position.y - climber_y) < 0.1);
+    // A room of solid parts (a kit's hulls): a floor thickened under a crate puts it on the floor, not the roof.
+    BodyDesc house;
+    house.position = {40.0, 0.0, 0.0};
+    house.parts.push_back({BoxShape{{2.0f, 0.25f, 2.0f}}, {0.0f, 0.25f, 0.0f}});
+    house.parts.push_back({BoxShape{{2.0f, 0.2f, 2.0f}}, {0.0f, 3.0f, 0.0f}});
+    BodyId h = physics.add(house);
+    const BodyId guest = physics.add(box({40.2, 0.75, 0.3}, {0.25f, 0.25f, 0.25f}, Motion::dynamic));
+    // A heap of two crates on a low block, and a crate on top of the heap.
+    BodyId low = physics.add(mesh_box({60.0, 0.25, 0.0}, {2.0f, 0.25f, 2.0f}));
+    const BodyId first = physics.add(box({60.0, 0.75, 0.0}, {0.25f, 0.25f, 0.25f}, Motion::dynamic));
+    const BodyId second = physics.add(box({60.0, 1.25, 0.0}, {0.25f, 0.25f, 0.25f}, Motion::dynamic));
+    const BodyId third = physics.add(box({60.0, 1.75, 0.0}, {0.25f, 0.25f, 0.25f}, Motion::dynamic));
+    run(physics, 1.0);
+    BodyDesc thicker = house;
+    thicker.parts[0] = {BoxShape{{2.0f, 0.5f, 2.0f}}, {0.0f, 0.5f, 0.0f}};
+    GIANT_CHECK(swap(h, thicker) == 1);
+    // Up 1.2 m: the first crate wholly in it, the second's middle in it, the third on them.
+    GIANT_CHECK(swap(low, mesh_box({60.0, 0.85, 0.0}, {2.0f, 0.85f, 2.0f})) == 3);
+    run(physics, 1.0);
+    GIANT_CHECK(std::fabs(physics.state(guest)->position.y - 1.25) < 0.03);
+    const DVec3 p1 = physics.state(first)->position, p2 = physics.state(second)->position, p3 = physics.state(third)->position;
+    GIANT_CHECK(std::fabs(p1.y - 1.95) < 0.04 && std::fabs(p2.y - 2.45) < 0.04 && std::fabs(p3.y - 2.95) < 0.04);
+    GIANT_CHECK(std::fabs(p1.x - 60.0) < 0.05 && std::fabs(p2.x - 60.0) < 0.05 && std::fabs(p3.x - 60.0) < 0.05);
+}

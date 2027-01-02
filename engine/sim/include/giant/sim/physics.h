@@ -572,6 +572,10 @@ public:
     // on a fixed body where it was).
     void set_transform(BodyId id, const DVec3& position, const Quat& rotation);
     void set_velocity(BodyId id, const Vec3& linear, const Vec3& angular);
+    // A fixed body just made in place of another (a piece reshaped or raised while the game runs): what
+    // now lies in it, dynamic bodies and characters (their feet under its surface, not in room left clear
+    // under it), is put on its top, at rest, there. How many were lifted.
+    usize lift_out_of(BodyId fixed);
     // Puts heaps of dynamic bodies, each as good as at rest, to sleep where they lie. One that a
     // body awake may touch stays awake, unless that one's heap sleeps with it: what lies on a lift
     // or in a hand goes with it, however slowly it moves.

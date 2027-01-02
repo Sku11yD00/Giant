@@ -3,6 +3,7 @@
 #include "asset_browser.h"
 
 #include "../building_commands.h"
+#include "../editor_commands.h"
 #include "../play_state.h"
 #include "../viewport_pick.h"
 
@@ -45,6 +46,15 @@ void ViewportTools::run(const char* command, const ai::Json& args, u64 merge_gro
 }
 
 void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, float view_max_y) {
+    // A blockout export written in the background (File menu, Blockout tool): said in the log once it is done.
+    if (const std::optional<ai::CommandResult> written = take_background_export()) {
+        if (written->ok) {
+            log_info("editor", "Blockout exported to " + written->value["file"].get<std::string>() + ": " + std::to_string(written->value["exported"].get<usize>()) +
+                                   " things (open it in Blender with the Giant Blockout add-on)");
+        } else {
+            log_warning("editor", "export_blockout: " + written->error);
+        }
+    }
     ImGuizmo::BeginFrame();
     if (playing(m_state) || m_state.game_mode) {
         m_dragging = false;

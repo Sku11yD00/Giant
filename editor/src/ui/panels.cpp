@@ -207,8 +207,9 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
         [this] { m_leaks.draw(); }, false);
     m_file_menu.add({"Blockout for Blender", "Sends the blockout to Blender at true scale, and brings back the pieces modelled there, each in its place.", {}, [this] {
         if (ImGui::MenuItem("Export the blockout to Blender")) {
-            const ai::CommandResult r = m_commands.execute("export_blockout", ai::Json::object(), {});
-            if (r.ok) log_info("editor", "Blockout exported to " + r.value["file"].get<std::string>());
+            // (Written in the background: a big blockout takes a few hundred ms. The log says when it is done.)
+            const ai::CommandResult r = m_commands.execute("export_blockout", {{"background", true}}, {});
+            if (r.ok) log_info("editor", "Exporting the blockout to " + r.value["file"].get<std::string>() + "...");
             else log_warning("editor", "export_blockout: " + r.error);
         }
         item_help("Export the blockout to Blender", "Writes exports/blockout.glb (and blockout.giant.json beside it): every block, cube and grey-box "
