@@ -80,6 +80,7 @@ void add_living_building_card(ai::CommandRegistry& commands, EditorState& state)
                  ImGui::EndCombo();
              }
              item_help("Roof", "Its roof's shape (auto: a gable on a rectangle, else flat).");
+             if (b.points.size() != 4 && (b.look.roof == "gable" || b.look.roof == "hip")) ImGui::TextDisabled("Flat on this shape: a %s needs four sides.", b.look.roof.c_str());
              float pitch = b.look.pitch, overhang = b.look.overhang;
              if (held_edit("Pitch", pitch, [](float& v) { ImGui::SliderFloat("Pitch", &v, 5.0f, 75.0f, "%.0f degrees", ImGuiSliderFlags_AlwaysClamp); })) set("pitch", pitch);
              item_help("Pitch", "How steep a gable or hip roof is.");

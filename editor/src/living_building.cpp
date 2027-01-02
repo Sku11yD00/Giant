@@ -148,6 +148,22 @@ bool same_shape(const Building& a, const Building& b) {
     return a.points == b.points && a.storeys == b.storeys && a.look == b.look && a.seed == b.seed && a.gone == b.gone;
 }
 
+// How long empty most of a building's pieces stand (set_building_abandoned): what is added to it stands as long.
+std::optional<float> common_abandoned(const std::vector<const world::Entity*>& pieces) {
+    std::unordered_map<float, usize> by_amount;
+    usize none = 0;
+    for (const world::Entity* e : pieces) {
+        if (e->material.grime.abandoned) ++by_amount[*e->material.grime.abandoned];
+        else ++none;
+    }
+    std::optional<float> most;
+    usize count = none;
+    for (const auto& [amount, n] : by_amount) {
+        if (n > count || (n == count && most && amount < *most)) most = amount, count = n;
+    }
+    return most;
+}
+
 // `after` in place of `before` (none: a new one): `again` makes it anew even where nothing of it changed (its set did),
 // `forget` lets go of what was changed by hand. Ok with nothing to say (the step is then whole), a failure, or what it
 // waits for.
@@ -182,7 +198,7 @@ CommandResult plan_step(EditorState& state, const std::optional<Building>& befor
     std::vector<DVec3> own;
     own.reserve(after.points.size());
     for (const BuildingPoint& p : after.points) own.push_back({p.x, 0.0, p.z});
-    const Json args{{"set", after.look.set}, {"points", points_json(own)}, {"storeys", after.storeys}, {"roof", after.look.roof}, {"pitch", after.look.pitch},
+    Json args{{"set", after.look.set}, {"points", points_json(own)}, {"storeys", after.storeys}, {"roof", after.look.roof}, {"pitch", after.look.pitch},
                     {"overhang", after.look.overhang}, {"roof_edges", after.look.roof_edges}, {"floors", after.look.floors}, {"windows", after.look.windows},
                     {"door", after.look.door}, {"stairs", after.look.stairs}, {"background", background}};
     std::unordered_map<u64, const world::Entity*> by_number;
@@ -194,47 +210,57 @@ CommandResult plan_step(EditorState& state, const std::optional<Building>& befor
     std::vector<Hand> by_hand;
     PieceLookup lookup;
     PreparedBuilding made;
-    const CommandResult planned = prepare_building(
-        state, args,
-        [&](const BuildingSet& set, std::vector<PiecePlace>& places) {
-            const std::vector<u64> all = place_numbers(after, set, places);
-            usize kept = 0;
-            for (usize i = 0; i < places.size(); ++i) {
-                const u64 number = all[i];
-                if (std::binary_search(after.gone.begin(), after.gone.end(), number)) continue;
-                PiecePlace p = std::move(places[i]);
-                Hand hand = Hand::none;
-                const auto at = by_number.find(number);
-                if (!forget && at != by_number.end() && (at->second->shape != world::Shape::kit || name_number(at->second->kit) != at->second->building.kit)) {
-                    hand = Hand::as_is;
-                    // Swapped by hand: what it was swapped for, where the set has that (its variant where it is still that set).
-                    if (const std::optional<PlacedPiece> of = building_piece_of(state.scene, *at->second, &lookup)) {
-                        // (A roof edge's length is its own: it stays as the swap laid it.)
-                        const bool may = of->role != BuildingRole::roof_edge && (of->role == p.role || (wall_kind(of->role) && wall_kind(p.role)));
-                        if (may && of->set == &set) {
-                            p.variant = of->variant;
-                            p.role = of->role;
-                            hand = Hand::of_set;
-                        } else if (may && before && before->look.set != after.look.set && of->set->name == before->look.set && !world::pieces_of(set, of->role).empty()) {
-                            // (Another set for the whole: a window put in by hand is one of the new set's.)
-                            p.role = of->role;
-                            hand = Hand::of_set;
-                        }
+    const auto arrange = [&](const BuildingSet& set, std::vector<PiecePlace>& places) {
+        numbers.clear();
+        by_hand.clear();
+        const std::vector<u64> all = place_numbers(after, set, places);
+        usize kept = 0;
+        for (usize i = 0; i < places.size(); ++i) {
+            const u64 number = all[i];
+            if (std::binary_search(after.gone.begin(), after.gone.end(), number)) continue;
+            PiecePlace p = std::move(places[i]);
+            Hand hand = Hand::none;
+            const auto at = by_number.find(number);
+            if (!forget && at != by_number.end() && (at->second->shape != world::Shape::kit || name_number(at->second->kit) != at->second->building.kit)) {
+                hand = Hand::as_is;
+                // Swapped by hand: what it was swapped for, where the set has that (its variant where it is still that set).
+                if (const std::optional<PlacedPiece> of = building_piece_of(state.scene, *at->second, &lookup)) {
+                    // (A roof edge's length is its own: it stays as the swap laid it.)
+                    const bool may = of->role != BuildingRole::roof_edge && (of->role == p.role || (wall_kind(of->role) && wall_kind(p.role)));
+                    if (may && of->set == &set) {
+                        p.variant = of->variant;
+                        p.role = of->role;
+                        hand = Hand::of_set;
+                    } else if (may && before && before->look.set != after.look.set && of->set->name == before->look.set && !world::pieces_of(set, of->role).empty()) {
+                        // (Another set for the whole: a window put in by hand is one of the new set's.)
+                        p.role = of->role;
+                        hand = Hand::of_set;
                     }
                 }
-                if (!p.variant) p.variant = seeded_variant(set, p.role, number, after.seed);
-                places[kept++] = std::move(p);
-                numbers.push_back(number);
-                by_hand.push_back(hand);
             }
-            places.resize(kept);
-        },
-        made);
+            if (!p.variant) p.variant = seeded_variant(set, p.role, number, after.seed);
+            places[kept++] = std::move(p);
+            numbers.push_back(number);
+            by_hand.push_back(hand);
+        }
+        places.resize(kept);
+    };
+    CommandResult planned = prepare_building(state, args, arrange, made);
+    if (!planned.ok && (after.look.roof == "gable" || after.look.roof == "hip")) {
+        // (A shape its roof does not fit, a wing pulled out of a house: flat while it is so, the roof asked for again once it fits.)
+        args["roof"] = "flat";
+        made = {};
+        if (CommandResult flat = prepare_building(state, args, arrange, made); flat.ok) {
+            flat.value["roof_note"] = after.look.roof + " roof not on this shape: flat until it fits (" + planned.error + ")";
+            planned = std::move(flat);
+        }
+    }
     if (!planned.ok || planned.value.contains("loading")) return planned;
     step.notes = planned.value;
     step.kits = std::move(made.kits);
     std::unordered_set<EntityId> used;
     used.reserve(had.size());
+    const std::optional<float> abandoned = common_abandoned(had);
     for (usize i = 0; i < made.pieces.size(); ++i) {
         world::Entity& piece = made.pieces[i];
         const world::BuildingLink link{after.id, numbers[i], by_hand[i] != Hand::none ? u64{0} : name_number(piece.kit),
@@ -247,6 +273,7 @@ CommandResult plan_step(EditorState& state, const std::optional<Building>& befor
         if (at == by_number.end()) {
             piece.transform = place;
             piece.building = link;
+            piece.material.grime.abandoned = abandoned;
             step.added.push_back(std::move(piece));
             continue;
         }
@@ -823,7 +850,7 @@ void register_living_building_commands(ai::CommandRegistry& registry, EditorStat
          "by hand stays: a piece swapped (swap_building_pieces) for another of the set, one moved or turned keeps how it was moved, one deleted stays "
          "away, while its place is there; `forget` true lets go of all that. `again` true makes it again though nothing of it "
          "changed (its set did). Refused, nothing changed: an outline whose sides cross, a side pushed through another, a world's building not all loaded. "
-         "Returns what add_building does, with how many pieces were `added`, `changed` and `removed` (`background` too).",
+         "A gable or hip on a shape it does not fit is made flat until it fits (`roof_note`). Returns what add_building does, with how many pieces were `added`, `changed` and `removed` (`background` too).",
          Json{{"type", "object"}, {"additionalProperties", false}, {"required", {"building"}}, {"properties", change}},
          false,
          [&state](const Json& args, CommandContext& context) {
@@ -1006,6 +1033,8 @@ void register_living_building_commands(ai::CommandRegistry& registry, EditorStat
              }
              Step step;
              if (CommandResult r = plan_step(state, std::nullopt, b, false, false, args.value("background", false), step); !r.ok || r.value.contains("loading")) return r;
+             const std::optional<float> abandoned = common_abandoned(pieces_of_building(state.scene, from->id));
+             for (world::Entity& e : step.added) e.material.grime.abandoned = abandoned;
              const Json notes = step.notes;
              const EntityId picked_before = state.selected;
              if (!make_step(state, context, std::move(step))) return CommandResult::failure("no entity ids left");

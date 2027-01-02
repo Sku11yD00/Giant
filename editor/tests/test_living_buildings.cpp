@@ -296,6 +296,16 @@ GIANT_TEST("living buildings: copied, dressed alike, taken away and let go of") 
     GIANT_CHECK(f.run("undo").ok && !(f.building("three").look == f.building("one").look));
     GIANT_CHECK(!f.run("copy_building_look", {{"from", "one"}, {"to", {"two", "nobody"}}}).ok);
 
+    // Left empty for years, what is added to it is as dusty; its copy too.
+    const std::string clean = kept(f.state.scene);
+    GIANT_CHECK(f.run("set_building_abandoned", {{"id", f.pieces("one").front()->id}, {"abandoned", 0.75}}).ok);
+    GIANT_CHECK(f.run("set_building", {{"building", "one"}, {"storeys", 3}}).ok && f.run("duplicate_building", {{"building", "one"}, {"name", "four"}}).ok);
+    for (const char* name : {"one", "four"}) {
+        for (const world::Entity* e : f.pieces(name)) GIANT_CHECK(e->material.grime.abandoned == 0.75f);
+    }
+    for (int i = 0; i < 3; ++i) GIANT_CHECK(f.run("undo").ok);
+    GIANT_CHECK(alike(kept(f.state.scene), clean));
+
     // The set's module changed: made again only when asked, and the height follows.
     const std::string was = kept(f.state.scene);
     GIANT_CHECK(f.run("rebuild_buildings").ok && alike(kept(f.state.scene), was));
@@ -507,6 +517,12 @@ GIANT_TEST("living buildings: a wing pushed back flush is gone; turned, its side
     const auto flush = push_building_side(winged, 3, -4.0);
     GIANT_CHECK(flush && flush->size() == 4);
     GIANT_CHECK(f.run("set_building", {{"building", "Building 1"}, {"push", {{"side", 3}, {"by", -4}}}}).ok && f.building("Building 1").points.size() == 4);
+    // (A gable house grows a wing under a flat roof, and has its gable again without it.)
+    GIANT_CHECK(f.run("add_building", {{"set", "grey box"}, {"name", "gabled"}, {"points", rectangle(0, 0, 24, 12)}, {"roof", "gable"}}).ok);
+    const auto gabled = standing(f.pieces("gabled"));
+    const ai::CommandResult grown = f.run("set_building", {{"building", "gabled"}, {"push", {{"side", 1}, {"by", 4}, {"wing", true}}}});
+    GIANT_CHECK(grown.ok && grown.value["roof"] == "gable" && grown.value["roof_made"] == "flat" && grown.value.contains("roof_note"));
+    GIANT_CHECK(f.run("set_building", {{"building", "gabled"}, {"push", {{"side", 3}, {"by", -4}}}}).ok && standing(f.pieces("gabled")) == gabled);
     for (const int yaw : {30, 90, 180, 270, 37}) {
         GIANT_CHECK(f.run("set_building", {{"building", "Building 1"}, {"yaw", yaw}}).ok);
         // (The same outline by way of the world: nothing is another piece after.)
