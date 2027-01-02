@@ -1013,10 +1013,11 @@ static const float k_reflection_alpha = 0.85; // how opaque a filled voxel is to
 static const float k_rough_reach = 12.0; // metres, over the cone's tan
 static const float k_smooth_step = 1.25; // voxels a blended step
 // g_quick_reflections: a cone this wide (its tangent; roughness squared) and wider has met enough
-// at k_quick_enough; narrower ones at more and more, up to all of it.
+// at k_quick_enough; narrower ones at more and more, up to all of it. Sooner is faster and shows: at
+// 0.85 a blurred edge is firmer and what is seen faintly through another thing goes (pictures at 4K).
 static const float k_quick_from = 0.1;
 static const float k_quick_whole = 0.25;
-static const float k_quick_enough = 0.7;
+static const float k_quick_enough = 0.9;
 
 // The light reflected towards a glossy surface point (camera-relative,
 // normal `n`): a cone through the lit voxel world along the mirror
