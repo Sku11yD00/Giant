@@ -1549,6 +1549,12 @@ struct RenderSettings {
     // nearest match works its own out. The same light (it changes over metres), a quarter of the
     // lookups, and out of the shading pass. Off: shading works each pixel's out itself.
     bool half_size_bounce = true;
+    // In that pass, a leaf's or a grass blade's pixel none of whose nearest match (among leaves they
+    // often lie on others, a hand's breadth behind) takes the nearest of its 8 x 8 pixels' points that
+    // does, or what another such pixel close by and facing alike works out: one lookup for the pixels
+    // of a leaf, not one each. 1: so (default); 0: each works its own out; 2, for timing alone: any
+    // point's light, none worked out (the picture is wrong at leaves' edges).
+    u32 bounce_shared = 1;
     // Contact shadows (lit views): the small shadows the sun's shadow maps
     // are too coarse for (a cup on a table, grass blades on the ground,
     // the crease under a rock), from this frame's depth marched towards

@@ -1473,6 +1473,7 @@ Json render_settings_json(const EditorState& state) {
             {"near_light", state.render_settings.near_light},
             {"near_light_strength", state.render_settings.near_light_strength},
             {"half_size_bounce", state.render_settings.half_size_bounce},
+            {"bounce_shared", state.render_settings.bounce_shared},
             {"contact_shadows", state.render_settings.contact_shadows},
             {"contact_shadow_length", state.render_settings.contact_shadow_length},
             {"shadow_softness", state.render_settings.shadow_softness},
@@ -4760,6 +4761,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "half_size_bounce: the bounce light (gi) worked out in a pass of its own, once for each 2 x 2 pixels, and "
          "taken up by the pixels round it that show the same surface; any other works its own out (default on; "
          "lit views with gi; last_frame.half_size_bounce). "
+         "bounce_shared: in that pass a leaf's or a grass blade's pixel that matches none of the points round it takes "
+         "a farther one's that does, or what another close by and facing alike works out (1, default; 0: each works "
+         "its own out; 2, for timing alone: none worked out). "
          "(With multisampling an edge pixel's other surfaces are listed and shaded in a pass of their own, GPU timing "
          "\"edge surfaces\", then mixed in by shading: last_frame.edge_pass, edge_room, the surfaces it has room for; past "
          "it each pixel's largest other alone.) "
@@ -4949,6 +4953,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"near_light", {{"type", "boolean"}}},
                 {"near_light_strength", number(0, 4, "How much of the near bounce light is added. Default 1.")},
                 {"half_size_bounce", {{"type", "boolean"}}},
+                {"bounce_shared", whole(0, 2, "Leaves' and blades' bounce light shared among close pixels: 1 (default), 0 off, 2 for timing alone.")},
                 {"contact_shadows", {{"type", "boolean"}}},
                 {"contact_shadow_length", number(0.05, 2, "Metres contact shadows are looked for towards the sun. Default 0.3.")},
                 {"shadow_softness", number(0, 4, "How soft the sun's shadows get with distance from what casts them. 1: the real sun; 0.5: the default; 0: hard.")},
@@ -5144,6 +5149,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.near_light = args.value("near_light", r.near_light);
              r.near_light_strength = args.value("near_light_strength", r.near_light_strength);
              r.half_size_bounce = args.value("half_size_bounce", r.half_size_bounce);
+             r.bounce_shared = std::min(args.value("bounce_shared", r.bounce_shared), 2u);
              r.contact_shadows = args.value("contact_shadows", r.contact_shadows);
              r.contact_shadow_length = args.value("contact_shadow_length", r.contact_shadow_length);
              r.shadow_softness = args.value("shadow_softness", r.shadow_softness);
