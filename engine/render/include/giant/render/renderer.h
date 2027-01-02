@@ -3380,6 +3380,7 @@ private:
     void copy_streaming_stats(); // and the voxel world's
     void finish_stats(const FrameData& data);
     bool ensure_voxel_light();
+    bool hold_gathered(u32 jobs); // room for so many bricks' gathers (m_voxel_gathered)
     // Global illumination's voxel lighting. False: the light pool may hold
     // stale words this frame (out of memory), so nothing may read it.
     // The land's heights round the camera for a pass this frame (copied up once); no data: none.
@@ -3955,10 +3956,15 @@ private:
     float m_shadow_fallen = 0.0f;   // the leaves fallen in the shadow pages kept (fallen_of)
     Lighting m_gi_light_before{};   // the last frame's light outside, with m_gi_light_known (VoxelLight::jumped)
     bool m_gi_light_known = false;
+    bool m_gi_day_begins = false;   // it jumped this frame
     std::array<u32, 2> m_gi_lit_before{}; // bricks lit the last two frames (the GPU's timings are a frame or two late)
     float m_gi_timed = -1.0f;             // the "gi" time last taken in (the same frame's is not taken twice)
     u32 m_gi_allowed = 0;                 // bricks allowed this frame
-    rhi::BufferHandle m_voxel_light; // two u32 slots per voxel (a thin voxel's back face's), beside the brick pool, then a byte a slot (made on first use)
+    rhi::BufferHandle m_voxel_light; // two u32 slots per voxel (a thin voxel's back face's), beside the brick pool, then a u32 a brick and a byte a slot (made on first use)
+    rhi::BufferHandle m_voxel_gathered; // what a frame's bricks gather, before they average it (voxel_light.slang)
+    u32 m_voxel_gathered_jobs = 0;      // bricks it holds
+    u32 m_voxel_gathered_refused = ~0u; // no memory for so many: not asked for again until gi is turned off and on
+    std::vector<u32> m_gather_groups;
     bool m_voxel_light_failed = false; // could not be made: not tried again until gi is turned off and on
     // Lamps in it (src/voxel_lamps.h): a lamp word per voxel (made with the
     // first lamp under global illumination), each frame's lists.
@@ -3974,6 +3980,7 @@ private:
     u32 m_gi_bodies = 0; // bodies listed this frame
     bool m_gi_on = false; // this frame
     rhi::PipelineHandle m_light_clear;
+    rhi::PipelineHandle m_light_gather;
     rhi::PipelineHandle m_light_voxels;
     // The sky.
     rhi::PipelineHandle m_sky_view_pass;

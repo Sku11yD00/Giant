@@ -654,7 +654,7 @@ Renderer::~Renderer() {
           m_resolve, m_cull_reset, m_cull_prepare, m_cull_instances,
           m_cull_traverse, m_cull_retest, m_hzb_first, m_hzb_down, m_smaa_edges, m_smaa_weights,
           m_smaa_blend, m_shrink, m_voxel_view, m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr, m_reflect, m_resolve_direct, m_shadow_mesh, m_shadow_vertex,
-          m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear, m_light_voxels, m_sky_view_pass,
+          m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear, m_light_gather, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_cover_guide_pass, m_shelter_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_local_grid_pass, m_local_blur_pass, m_bloom_up, m_post,
           m_ao_gtao, m_ao_denoise, m_near_gather, m_near_denoise, m_near_add, m_bounce_pass, m_bounce_glass_pass, m_sun_view_pass, m_far_pass, m_sun_pass, m_sun_open_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_water_over, m_water_line, m_particle_prepare, m_particle_draw, m_particle_composite,
@@ -721,6 +721,7 @@ Renderer::~Renderer() {
         m_device.destroy(t);
     }
     m_device.destroy(m_voxel_light);
+    m_device.destroy(m_voxel_gathered);
     m_device.destroy(m_voxel_lamps);
     m_device.destroy(m_smaa_area);
     m_device.destroy(m_frost_map);
@@ -896,6 +897,7 @@ bool Renderer::init() {
     pipelines.compute(m_shadow_clear_words, shaders::shadow_clear_words_cs(), "shadows: clear requests");
     pipelines.compute(m_lamp_bounds_faces, shaders::lamp_bounds_faces_cs(), "lamp shadows: lit boxes");
     pipelines.compute(m_light_clear, shaders::light_clear_cs(), "GI: clear new bricks");
+    pipelines.compute(m_light_gather, shaders::light_gather_cs(), "GI: gather light");
     pipelines.compute(m_light_voxels, shaders::light_voxels_cs(), "GI: light voxels");
     pipelines.compute(m_sky_view_pass, shaders::sky_view_cs(), "sky: view table");
     pipelines.compute(m_cloud_map_pass, shaders::cloud_map_cs(), "sky: cloud pattern");
@@ -1358,7 +1360,7 @@ bool Renderer::init() {
           m_shadow_vertex_cut, m_resolve, m_smaa_edges, m_smaa_weights, m_smaa_blend, m_shrink, m_voxel_view,
           m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr,
           m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear,
-          m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_cover_guide_pass, m_shelter_pass,
+          m_light_gather, m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_cover_guide_pass, m_shelter_pass,
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
           m_bloom_down, m_dof_pass, m_local_grid_pass, m_local_blur_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_near_gather, m_near_denoise, m_near_add, m_bounce_pass, m_bounce_glass_pass, m_sun_pass, m_sun_open_pass, m_sun_view_pass, m_far_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
           m_water, m_water_sea, m_water_lip, m_water_over, m_water_line, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
@@ -6340,10 +6342,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // voxel view), a budgeted number of bricks a frame.
     if (!settings.gi) {
         m_voxel_light_failed = false; // try again when turned back on
+        m_voxel_gathered_refused = ~0u;
         m_voxel_lamps_failed = false;
     }
     m_gi_on = settings.gi && settings.voxel_world && (lit_view || settings.debug_view == DebugView::voxels) &&
-              ensure_voxel_light();
+              ensure_voxel_light() && hold_gathered(std::clamp<u32>(settings.gi_bricks_per_frame, 1u, 4096u));
 
     if (m_gi_on) {
         // (Where characters' bodies changed since the last frame: lit again ahead of the round.)
@@ -6367,7 +6370,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 break;
             }
         }
-        const u32 most_bricks = std::clamp<u32>(settings.gi_bricks_per_frame, 1u, 4096u);
+        const u32 most_bricks = std::min(std::clamp<u32>(settings.gi_bricks_per_frame, 1u, 4096u), m_voxel_gathered_jobs);
         m_gi_allowed = m_gi_budget->bricks(most_bricks, std::min(settings.gi_ms_per_frame, 1000.0f));
         // Flying into new ground, the new bricks waiting (flat, unshaded light until lit) take
         // twice the time while they are many.
@@ -6379,7 +6382,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         const float fallen = fallen_of(frame);
         // (Leaves another colour at once, a date set by hand: the light they give back too.)
         const bool recolored = std::fabs(turned - m_gi_turned_before) + std::fabs(withered - m_gi_withered_before) + std::fabs(fallen - m_gi_fallen_before) > 0.1f;
-        if (m_gi_light_known && (recolored || light_jumped(m_gi_light_before, frame.lighting))) m_light_plan->jumped(frame.view.position);
+        m_gi_day_begins = m_gi_light_known && light_jumped(m_gi_light_before, frame.lighting);
+        if (m_gi_day_begins || (m_gi_light_known && recolored)) m_light_plan->jumped(frame.view.position);
         m_gi_light_before = frame.lighting;
         m_gi_turned_before = turned;
         m_gi_withered_before = withered;
@@ -10777,9 +10781,10 @@ void Renderer::copy_streaming_stats() {
 bool Renderer::ensure_voxel_light() {
     if (!m_voxel_light.valid() && !m_voxel_light_failed) {
         rhi::BufferDesc desc;
-        // Two slots a voxel (voxel_gi.slang's light_slot): a thin voxel's light for each face. A word each, and at
-        // the end a byte each: how bright the face was by its brick alone (voxel_light.slang's own_light).
-        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * 2 * (4 + 1);
+        // Two slots a voxel (voxel_gi.slang's light_slot): a thin voxel's light for each face. A word each, then a
+        // word a brick: the day it was last lit by (voxel_light.slang's brick_day_at), and at the end a byte a face:
+        // how bright it was by its brick alone (own_light).
+        desc.size = u64{m_voxels->capacity()} * (voxel::k_brick_voxels * 2 * (4 + 1) + 4);
         desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
         desc.name = "voxel light";
         m_voxel_light = m_device.create_buffer(desc);
@@ -10805,6 +10810,29 @@ bool Renderer::ensure_voxel_light() {
         }
     }
     return m_voxel_light.valid();
+}
+
+bool Renderer::hold_gathered(u32 jobs) {
+    if (jobs > m_voxel_gathered_jobs && jobs < m_voxel_gathered_refused) {
+        rhi::BufferDesc desc;
+        // (As many as any graphics level lights at first: 2 MiB for 512. More, asked for by hand: twice, and so on.)
+        const u32 room = std::bit_ceil(std::max(jobs, 512u));
+        desc.size = u64{room} * voxel::k_brick_voxels * 2 * 4;
+        desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
+        desc.name = "voxel light gathered";
+        const rhi::BufferHandle made = m_device.create_buffer(desc);
+        if (made.valid()) {
+            m_device.destroy(m_voxel_gathered); // (kept until the GPU is done with it)
+            m_voxel_gathered = made;
+            m_voxel_gathered_jobs = room;
+        } else {
+            // (Not tried again every frame, as ensure_voxel_light's: what there is does, with fewer bricks a frame.)
+            m_voxel_gathered_refused = jobs;
+            log_error("render", "could not create the voxel light's gather buffer (out of GPU memory?); "
+                                "the light follows changes more slowly, or there is no global illumination");
+        }
+    }
+    return m_voxel_gathered_jobs > 0;
 }
 
 bool Renderer::ensure_near() {
@@ -10996,6 +11024,7 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
         m_light_plan->lost(); // out of memory: nothing lit, the clears again next time
     } else if (!clears.empty() || !jobs.empty()) {
         gpu::LightPush push{};
+        push.day_begins = m_gi_day_begins ? 1u : 0u;
         push.frame = data.frame.descriptor;
         push.frame_offset = data.frame.offset;
         push.pool = m_device.read_descriptor(m_voxels->pool());
@@ -11080,14 +11109,29 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
         cmd.begin_timing("gi");
         timed = true;
         if (!jobs.empty()) {
+            gather_groups(jobs, [this](u32 i) -> const VoxelScene::BrickFaces& { return m_voxels->faces(i); }, m_gather_groups);
             const rhi::TransientMemory list = cmd.upload_array(jobs);
-            if (list.data != nullptr) {
+            const rhi::TransientMemory groups = m_gather_groups.empty() ? list : cmd.upload_array(std::span<const u32>(m_gather_groups));
+            if (list.data != nullptr && groups.data != nullptr && jobs.size() <= m_voxel_gathered_jobs) {
                 push.jobs = list.descriptor;
                 push.jobs_offset = list.offset;
+                push.gathers = groups.descriptor;
+                push.gathered = m_device.write_descriptor(m_voxel_gathered);
+                cmd.barrier(m_voxel_gathered, rhi::ResourceState::shader_write);
+                cmd.set_pipeline(m_light_gather);
+                for (usize first = 0; first < m_gather_groups.size(); first += 65535) { // groups per dimension
+                    push.gathers_offset = groups.offset + static_cast<u32>(first * 4);
+                    push.count = static_cast<u32>(std::min<usize>(m_gather_groups.size() - first, 65535));
+                    cmd.push(push);
+                    cmd.dispatch(push.count);
+                }
+                // All of it there, and every cone traced by the light words of the round before, before any is kept.
+                cmd.barrier(m_voxel_gathered, rhi::ResourceState::shader_write);
+                cmd.barrier(m_voxel_light, rhi::ResourceState::shader_write);
                 push.count = static_cast<u32>(jobs.size());
                 cmd.set_pipeline(m_light_voxels);
                 cmd.push(push);
-                cmd.dispatch(push.count); // (a thread per voxel)
+                cmd.dispatch(push.count); // (a group a brick)
                 m_gi_lamps = lamps ? m_voxel_lamp_lists->lit() : 0u;
             } else {
                 m_light_plan->lost(); // lit next frame instead (they read as not lit meanwhile)

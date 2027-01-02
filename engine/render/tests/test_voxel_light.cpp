@@ -12,6 +12,7 @@
 #include "voxel_scene.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -108,6 +109,92 @@ GIANT_TEST("gi light: pool bricks know their slot, and say what was placed or re
     voxel::BrickCoord brick;
     GIANT_CHECK(!b.voxels->pool_brick(*owned.begin(), level, brick));
     GIANT_CHECK(!b.voxels->pool_brick(b.voxels->capacity(), level, brick)); // out of range
+}
+
+GIANT_TEST("gi light: a brick's faces are gathered in groups of a march or two a thread, none left out or done twice") {
+    using Faces = std::array<u8, 16>;
+    std::vector<Faces> bricks(5);
+    bricks[0].fill(32);                                       // full
+    bricks[1].fill(64);                                       // full of thin voxels
+    bricks[2] = {3, 0, 0, 8, 0, 9, 1, 0, 0, 0, 0, 0, 0, 0, 0, 7}; // a little of a wall
+    bricks[4] = {0, 0, 40, 2, 1, 30, 20, 12, 10, 1, 0, 0, 64, 0, 0, 1};
+    std::vector<gpu::LightJob> jobs(6);
+    for (u32 j = 0; j < 5; ++j) jobs[j].index = j;
+    jobs[5].index = 2;
+    jobs[5].lamp_count = 200; // (more lamps than threads: each 32 voxels by itself)
+    std::vector<u32> groups{7, 7}; // (what was there goes)
+    gather_groups(jobs, [&](u32 i) -> const Faces& { return bricks[i]; }, groups);
+    std::vector<Faces> done(jobs.size());
+    u32 of_job[6] = {};
+    u32 last = 0;
+    for (const u32 g : groups) {
+        const u32 job = g >> 9, first = (g >> 5) & 15u, count = g & 31u;
+        GIANT_CHECK(job < jobs.size() && job >= last && count >= 1 && first + count <= 16);
+        last = job;
+        if (job >= jobs.size()) continue;
+        ++of_job[job];
+        const Faces& faces = bricks[jobs[job].index];
+        u32 held = 0;
+        for (u32 w = first; w < first + count; ++w) {
+            held += faces[w];
+            ++done[job][w];
+        }
+        GIANT_CHECK(held > 0 && held <= k_gather_faces);
+        if (count > 1) {
+            GIANT_CHECK(held * k_gather_rays <= k_gather_turns * k_gather_threads);
+            GIANT_CHECK(k_gather_threads / held * k_gather_turns >= jobs[job].lamp_count);
+        }
+    }
+    for (usize j = 0; j < jobs.size(); ++j) {
+        for (u32 w = 0; w < 16; ++w) GIANT_CHECK(done[j][w] == 1 || (done[j][w] == 0 && bricks[jobs[j].index][w] == 0));
+    }
+    GIANT_CHECK(of_job[0] == 16 && of_job[1] == 16); // (32 faces twice over are more than two marches a thread)
+    GIANT_CHECK(of_job[2] == 1 && of_job[3] == 0 && of_job[5] == 5);
+}
+
+GIANT_TEST("gi light: the voxel world knows how many faces to light each of its bricks has") {
+    Bench b;
+    GIANT_CHECK(b.voxels->init());
+    Instance cube;
+    cube.mesh = 0;
+    cube.position = {0.3, 1.1, 0.2};
+    b.instances = {cube};
+    // By hand: a voxel one, a thin one two.
+    voxel::Brick made;
+    for (const u32 v : {0u, 31u, 33u, 34u, 500u, 511u}) made.set(v, voxel::pack_voxel({0.5f, 0.5f, 0.5f}, {0.0f, 1.0f, 0.0f}));
+    for (const u32 v : {1u, 32u, 501u}) made.set(v, voxel::pack_thin_voxel({0.5f, 0.5f, 0.5f}, 2));
+    GIANT_CHECK((VoxelScene::faces_of(made) == VoxelScene::BrickFaces{4, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4}));
+    // As the pool got them: a cube has no thin voxel, a sheet thinner than one has.
+    const auto check = [&](bool thin) {
+        b.settle();
+        u32 bricks = 0, twice = 0;
+        for (const u32 i : b.owned()) {
+            u32 level = 0;
+            voxel::BrickCoord brick;
+            GIANT_CHECK(b.voxels->pool_brick(i, level, brick));
+            const voxel::Clipmap& clip = b.voxels->clipmap();
+            const DVec3 lo = clip.brick_min(level, brick);
+            const double size = clip.brick_size(level) / 8.0;
+            for (u32 w = 0; w < 16; ++w) {
+                u32 filled = 0;
+                for (u32 v = w * 32; v < w * 32 + 32; ++v) {
+                    filled += b.voxels->probe(level, {lo.x + (v % 8 + 0.5) * size, lo.y + (v / 8 % 8 + 0.5) * size, lo.z + (v / 64 + 0.5) * size}) == VoxelProbe::solid ? 1u : 0u;
+                }
+                const u32 faces = b.voxels->faces(i)[w];
+                GIANT_CHECK(faces >= filled && faces <= 2 * filled);
+                twice += faces - filled;
+            }
+            ++bricks;
+        }
+        GIANT_CHECK(bricks > 0 && (twice > 0) == thin);
+    };
+    check(false);
+    // Built again in place, and in pool indices others had before.
+    b.instances[0].scale = {0.02f, 1.0f, 1.0f};
+    check(true);
+    b.instances[0].position = {3.3, 1.1, 0.2};
+    b.instances[0].scale = {1.5f, 1.5f, 1.5f};
+    check(false);
 }
 
 GIANT_TEST("gi light: new bricks are cleared and lit first, then every brick in turn") {

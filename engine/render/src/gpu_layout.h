@@ -1648,8 +1648,12 @@ struct LightPush {
     float land_x;     // its corner, camera-relative
     float land_z;
     u32 land_on;
+    u32 day_begins;   // light_jumped this frame: the sky's light in the shaders' table is the last frame's
+    u32 gathers;         // cs_gather's groups, a word each (src/voxel_light.h gather_groups)
+    u32 gathers_offset;
+    u32 gathered;        // write descriptor: what it found, k_light_slots words a job
 };
-static_assert(sizeof(LightPush) == 104);
+static_assert(sizeof(LightPush) == 120);
 inline constexpr u32 k_no_brick = ~0u;  // a slot with nothing in it
 inline constexpr u32 k_unbuilt = ~1u;   // a slot not built yet: use the next coarser level
 

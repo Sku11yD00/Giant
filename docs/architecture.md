@@ -16694,17 +16694,15 @@ voxels, in the world), so the image is as sharp moving as standing still.
 
 - Every filled voxel has a light word in the light pool, a buffer beside
   the brick pool in the same pool indices (two u32 slots per voxel, and at the
-  buffer's end a byte for each, below: 5 KiB a
+  buffer's end a word a brick and a byte for each slot, below: 5 KiB a
   brick, 160 MiB for 32768 bricks and twice that for 65536, made on the first
   frame with GI; the second slot only a thin voxel's, its back face's light): the
   bounce and sky light reaching it (RGB, 9-bit mantissas over a
   shared exponent, `voxel::pack_light`) and a bit for whether the sun
   reaches it. A word of 0 means "not lit yet".
 - The GPU lights up to `gi_bricks_per_frame` bricks a frame (256 by
-  default, at least one; a 256-thread group per brick, its filled voxels
-  listed first (in order within a wave; a thin voxel's two faces as two) and lit one a thread, two at most (four for a brick of thin voxels), so
-  a brick takes a voxel's or two's time rather than up to eight in turn: a forest's full bricks with long
-  marches made the frame wait on the slowest brick however few were lit), fewer where they cost more than `gi_ms_per_frame` (1.5 ms by
+  default, at least one; in two passes, `cs_gather` and `cs_light`: first what
+  reaches each face, then its averaging with its neighbours'), fewer where they cost more than `gi_ms_per_frame` (1.5 ms by
   default; 0: no cap) allows: the renderer takes the "gi" GPU timing a
   frame or two late against the bricks lit then and fits it as a fixed part
   and a part a brick (least squares, newer frames weighing more:
@@ -16723,7 +16721,15 @@ voxels, in the world), so the image is as sharp moving as standing still.
   town's are surface shells, so the same 256 bricks cost several times as
   much there (7.9 ms against about 1.9 on an RTX 5090); the cap holds the
   pass on a mainstream card, and light follows the sun and changes more
-  slowly there instead. `last_frame.gi` has `allowed`, `ms_per_brick` and `fixed_ms`. For each filled voxel: a march through the voxel world towards
+  slowly there instead. `last_frame.gi` has `allowed`, `ms_per_brick` and `fixed_ms`. Since a pass takes as long as its
+  slowest thread, `cs_gather` gives a brick as many groups of 128 threads as
+  its faces fill (`gather_groups`, from the faces the voxel world counts as
+  it puts a brick in the pool) and shares a face's marches out among
+  them, a cone or a ray a thread, two at most. One group a brick, a thread tracing a face's
+  six marches or two faces' in turn, left 1.4 to 2.1 ms on an RTX 5090
+  that no brick fewer saved. What it finds waits in a buffer (`m_voxel_gathered`, 4 KiB
+  a brick lit) until every cone is done: they all go by the light words of the round before (a lamp's words change
+  at once, as they did). For each filled voxel: a march through the voxel world towards
   the sun (from its own level up) sets the sun bit, and five cones (half angle's tan 0.3) over the
   hemisphere around its normal (a sunflower's spiral, each for the same
   share of the light by its cosine) gather the light. Each voxel's set is
@@ -16738,9 +16744,14 @@ voxels, in the world), so the image is as sharp moving as standing still.
   the darker more. Twice the brick does so by itself, then twice with the next
   bricks' faces, which count as what *their* brick alone made of them the
   last round (`own_light`: how much brighter or darker than the face's light word, a byte a
-  face, at the end of the light pool's buffer) and
-  for no more than one and a half times what the brick's own
-  range over there (where it has four faces or more to go by). So light is evened out across bricks and yet goes one
+  face, at the end of the light pool's buffer). Where this face's own light changed since (a sign that blinks), what a next brick
+  holds may be the light of a moment before: of that, of as many times over, and of all between, it takes what is nearest
+  its own, so no grid of it stands on a wall of blinking signs. Each brick keeps the day it was
+  last lit by (`day_word`: the light outside, its brightness, the sky's and the sun's way; a word a brick
+  before those bytes). Faces of a brick lit by another day than this one count for no more than one and a half times what the
+  brick's own range over there, and are first brought along by as much as this face's own light changed with the
+  day; so after noon turned to midnight no grid of old light stands along the bricks' edges, however long the next
+  brick waits. (One lit in the very frame the light jumps keeps no day: the sky's table is the last frame's.) (All held so, a wall lit from one side had a straight edge where two bricks meet.) So light is evened out across bricks and yet goes one
   brick over and no farther, and the old is gone with the second round (an old
   tint fades over a few: the byte holds no colour). (Given the next bricks' light as shown,
   which holds this brick's of the round before, the old went to and fro: noon turned to midnight
@@ -16831,6 +16842,12 @@ voxels, in the world), so the image is as sharp moving as standing still.
   thickness (`tools/indoor_outdoor_probe.py`, 2026-12-24). What
   gets through comes from the sky (`ambient_light`: the physical sky's
   table, or the sky and ground colours by direction).
+  Crowns stop a cone as walls do, yet the floor of a real closed wood gets 1
+  to 5 hundredths of the day, through gaps and leaves too small for voxels:
+  what a voxel's cones above it meet of trees' voxels (grass and hedges
+  too) counts for 3 in 100 (`k_wood_least`) of the sky overhead and the
+  sun, leaf-green, if one steep ray past the trees finds nothing else over
+  it within 100 m (so none under a roof over the trees), not under the sea. Without it a dense wood's floor and trunks were black.
 - `VoxelLight` picks the bricks on the CPU: a brick just put in a pool
   index is first cleared to "not lit" (what the index held was another
   brick's), then lit before anything else, as is a brick built again in
@@ -16881,7 +16898,10 @@ voxels, in the world), so the image is as sharp moving as standing still.
   what trust is missing from the lit voxels side on to it, each blend's
   first level's (those facing away stay out: not a wall's other side), and
   no brighter than the sky's light it takes the place of, so
-  shaded ground there is not lit by the sky. Far voxels use their own light word.
+  shaded ground there is not lit by the sky. A leaf, a strand, a puff or
+  frosted glass takes it from every lit voxel about it, whichever way that faces, each
+  level (up to six) what the finer ones lack: with the open sky's in its place the leaves
+  inside a dense wood shone over its dark floor. Far voxels use their own light word.
 - Lit views (and the voxel view, which then shows voxels with their own
   light) with `voxel_world` on; the debug view `lighting` is the lit view
   in plain white-grey, the light alone. (The voxel view without GI keeps

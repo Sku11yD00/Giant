@@ -3,7 +3,8 @@
 //
 // The light pool sits beside the voxel world's brick pool: two u32 slots per
 // voxel (voxel::pack_light; the second a thin voxel's back face's), brick after
-// brick, in the same pool indices, and after them all a byte a slot (voxel_light.slang's own_light).
+// brick, in the same pool indices, and after them all a u32 a brick (voxel_light.slang's brick_day_at) and a byte a slot
+// (own_light).
 // The GPU lights a budgeted number of bricks a frame (voxel_light.slang);
 // this picks them:
 // - a brick just put in a pool index is first cleared to "not lit" (what
@@ -43,9 +44,11 @@
 #pragma once
 
 #include "giant/core/types.h"
+#include "giant/voxel/brick.h"
 #include "gpu_layout.h"
 #include "voxel_bodies.h"
 
+#include <algorithm>
 #include <deque>
 #include <span>
 #include <vector>
@@ -118,6 +121,32 @@ private:
     float m_slope = 0.0f;
     u32 m_frame = 0; // for vary()
 };
+
+// The groups of voxel_light.slang's cs_gather: each job's brick in as many as its faces fill (`faces` of a pool
+// index: VoxelScene::faces), so that every thread has a march or two to do and none waits for a brick's whole list.
+// A word a group: job << 9 | its first 32 voxels (as 32s) << 5 | how many 32s. At most k_gather_faces faces a group.
+inline constexpr u32 k_gather_threads = 128;
+inline constexpr u32 k_gather_faces = 64;
+inline constexpr u32 k_gather_rays = 6;  // marches a face has besides its lamps' (five cones, the sun's)
+inline constexpr u32 k_gather_turns = 2; // marches a thread does, one after another, at most (where a group's least, 32 voxels, allows)
+template <class Faces>
+void gather_groups(std::span<const gpu::LightJob> jobs, const Faces& faces, std::vector<u32>& out) {
+    constexpr u32 words = voxel::k_brick_voxels / 32;
+    out.clear();
+    for (u32 j = 0; j < jobs.size(); ++j) {
+        const auto& of = faces(jobs[j].index);
+        // (Its lamps' marches are done apart from those, each face's shared out among as many threads as there are for it.)
+        const u32 sharing = (jobs[j].lamp_count + k_gather_turns - 1) / k_gather_turns;
+        const u32 most = std::min(k_gather_turns * k_gather_threads / k_gather_rays, k_gather_threads / std::max(sharing, 1u));
+        for (u32 first = 0; first < words;) {
+            u32 held = of[first];
+            u32 count = 1;
+            while (first + count < words && held + of[first + count] <= most) held += of[first + count++];
+            if (held > 0) out.push_back(j << 9 | first << 5 | count);
+            first += count;
+        }
+    }
+}
 
 // Whether the light outside is another from one frame to the next (the sun's or moon's way or
 // strength, the sky's), more than any clock or weather running changes it. Both dark: no.
