@@ -1723,7 +1723,7 @@ struct RenderSettings {
     // a bilateral grid made each frame: no history, no halo at the edge between them).
     // local_exposure_highlights: of each stop a place is over middle grey, how much is taken back
     // (0 to 1); local_exposure_shadows: of each stop under it, how much is given (0 to 1).
-    bool local_exposure = false;
+    bool local_exposure = true; // (on by default: the owner, 2027-01-02; under 0.1 ms at 4K on an RTX 5090)
     float local_exposure_highlights = 0.25f;
     float local_exposure_shadows = 0.1f;
     // Bloom (lit views): light spread round bright things as a lens does,
@@ -2573,7 +2573,7 @@ struct RenderStats {
     // -16 to 8, exposure.h). For tuning the metering from a script; all 0 before the first.
     std::array<u32, 64> exposure_bins{};
     bool bloom = false;
-    bool local_exposure = false; // bright and dark places in the view each brought towards middle grey
+    bool local_exposure = true; // (on by default: the owner, 2027-01-02; under 0.1 ms at 4K on an RTX 5090) // bright and dark places in the view each brought towards middle grey
     // HDR output (this frame): drawn into an HDR10 target, with the peak
     // and paper white used (nits).
     bool hdr = false;

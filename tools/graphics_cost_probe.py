@@ -53,7 +53,7 @@ KNOBS = {
     "no cloud shadows": {"cloud_shadows": False},
     "no bloom": {"bloom": False},
     "no grime": {"grime": False},
-    "local exposure on": {"local_exposure": True},  # (off by default: its cost shows as a negative saving)
+    "local exposure off": {"local_exposure": False},
     "far field 1500 m": {"far_field_distance": 1500.0},
 }
 # (As lay_graphics_quality lays them over a world's own settings as they come: kept in step by hand;

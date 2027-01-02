@@ -3426,8 +3426,8 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     multiplied in. It is one number, eased: no image history, so nothing
     smears. The light it measures is before exposure, so it never measures
     itself.
-  - **Local exposure** (`local_exposure`, default off until judged on
-    the owner's PC; `local_exposure_highlights` 0.25,
+  - **Local exposure** (`local_exposure`, default on since the owner's
+    look, 2027-01-02: under 0.1 ms at 4K on an RTX 5090; `local_exposure_highlights` 0.25,
     `local_exposure_shadows` 0.1). As the eye does, a bright place in the
     view (a window or doorway seen from inside) is brought down and a dark
     one up, each by its own mean brightness, while the detail inside each

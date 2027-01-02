@@ -4991,7 +4991,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"exposure_bright", {{"type", "boolean"}, {"description", "By day the view's bright part, where it is daylight (about as bright as open ground), is kept from burning though most of the view is shade: sunlit ground under a wood's crowns stays ground coloured. A room's walls by a window and a lamp's light, far under the open, change nothing. Default on."}}},
                 {"exposure_speed_up", number(0, 100, "Stops a second brightening. Default 3.")},
                 {"exposure_speed_down", number(0, 100, "Stops a second darkening. Default 1.5.")},
-                {"local_exposure", {{"type", "boolean"}, {"description", "Bright places in the view (a window or door seen from inside) brought down and dark ones up, each by its own mean brightness, the detail inside each kept; made each frame, no history. Default off."}}},
+                {"local_exposure", {{"type", "boolean"}, {"description", "Bright places in the view (a window or door seen from inside) brought down and dark ones up, each by its own mean brightness, the detail inside each kept; made each frame, no history. Default on."}}},
                 {"local_exposure_highlights", number(0, 1, "Of each stop a place is over middle grey, how much local exposure takes back. Default 0.25.")},
                 {"local_exposure_shadows", number(0, 1, "Of each stop a place is under middle grey, how much local exposure gives. Default 0.1.")},
                 {"bloom", {{"type", "boolean"}}},
