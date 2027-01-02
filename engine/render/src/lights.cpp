@@ -30,13 +30,6 @@ float light_range(const LocalLight& light) {
 }
 
 // The source's size as the shading softens with it (a rect: its stand-in where lit as a point).
-float light_source(const LocalLight& light, float range) {
-    if (light.kind == LightKind::rect) {
-        return std::min(0.5f * std::sqrt(rect_size(light.width) * rect_size(light.height)), range * 0.5f);
-    }
-    return std::isfinite(light.source_radius) ? std::clamp(light.source_radius, 0.0f, range * 0.5f) : 0.0f;
-}
-
 Vec3 spot_direction(const LocalLight& light) {
     const Vec3 d = light.direction;
     const float len = finite(d) ? length(d) : 0.0f;
@@ -107,6 +100,13 @@ u32 light_slice(float depth) {
     return s >= static_cast<float>(k_light_slices) ? k_light_slices : static_cast<u32>(s);
 }
 
+float light_source(const LocalLight& light, float range) {
+    if (light.kind == LightKind::rect) {
+        return std::min(0.5f * std::sqrt(rect_size(light.width) * rect_size(light.height)), range * 0.5f);
+    }
+    return std::isfinite(light.source_radius) ? std::clamp(light.source_radius, 0.0f, range * 0.5f) : 0.0f;
+}
+
 gpu::Light to_gpu(const LocalLight& light, const DVec3& camera) {
     gpu::Light out{};
     const Vec3 t = to_camera_relative(light.position, camera);
@@ -121,6 +121,7 @@ gpu::Light to_gpu(const LocalLight& light, const DVec3& camera) {
     out.color[1] = std::min(std::max(c.y, 0.0f) * intensity, k_max_light);
     out.color[2] = std::min(std::max(c.z, 0.0f) * intensity, k_max_light);
     out.source_radius = light_source(light, out.range);
+    out.glow = light.glow ? 1u : 0u;
     if (light.kind == LightKind::rect) {
         const Vec3 d = spot_direction(light);
         out.direction[0] = d.x;

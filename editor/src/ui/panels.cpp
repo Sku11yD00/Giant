@@ -2667,7 +2667,7 @@ void EditorPanels::draw_properties() {
         }
         cards.end();
     }
-    if (cards.begin("Look", icons::palette, {"Base colour", "Colour", "Roughness", "Metallic", "Emissive", "Glow", "Glow map", "Glass",
+    if (cards.begin("Look", icons::palette, {"Base colour", "Colour", "Roughness", "Metallic", "Emissive", "Glow", "Glow brightness", "Glow map", "Lights what is near", "Glow moves", "Glow dips", "Glow speed", "Glows only at night", "Glass",
                                               "Glass bends", "Glass tint", "Coating", "Two-sided", "Cut-out", "Light through", "Light through colour",
                                               "Light through map", "Visible", "Mirror", "Mirror faces", "Mirror size", "Mirror offset"})) {
         const world::Material plain{};
@@ -2690,6 +2690,28 @@ void EditorPanels::draw_properties() {
         if (ImGui::SliderFloat("Metallic", &metallic, 0.0f, 1.0f)) {
             set("metallic", std::clamp(metallic, 0.0f, 1.0f));
         }
+        // How bright its glow is, its colour kept (the brightest of the three; from none, its own colour glows).
+        const Vec3 glow = e->material.emissive;
+        const float bright_now = std::max({glow.x, glow.y, glow.z});
+        // (Its colour is kept while it is off, so one slid down to nothing comes back as it was.)
+        static world::EntityId hue_of = 0;
+        static Vec3 hue_was{};
+        if (bright_now > 0.0f) {
+            hue_of = e->id;
+            hue_was = glow;
+        }
+        float bright = bright_now;
+        if (Cards::reset_dot(!near(bright_now, std::max({plain.emissive.x, plain.emissive.y, plain.emissive.z})), "Glow brightness")) {
+            set("emissive", triple_json(plain.emissive));
+        }
+        if (ImGui::SliderFloat("Glow brightness", &bright, 0.0f, 1000.0f, bright > 0.0f ? "%.3f" : "off", ImGuiSliderFlags_Logarithmic)) {
+            bright = std::clamp(bright, 0.0f, 1000.0f);
+            const Vec3 of = bright_now > 0.0f ? glow : hue_of == e->id ? hue_was : !e->material.maps.emissive.empty() ? Vec3{1.0f, 1.0f, 1.0f} : e->material.base_color;
+            const float most = std::max({of.x, of.y, of.z});
+            const Vec3 hue = most > 1e-4f ? of * (1.0f / most) : Vec3{1.0f, 1.0f, 1.0f};
+            const Vec3 to = hue * bright;
+            set("emissive", triple_json(Vec3{std::min(to.x, 1000.0f), std::min(to.y, 1000.0f), std::min(to.z, 1000.0f)}));
+        }
         float emissive[3] = {e->material.emissive.x, e->material.emissive.y, e->material.emissive.z};
         if (Cards::reset_dot(!same3(e->material.emissive, plain.emissive), "Emissive")) set("emissive", triple_json(plain.emissive));
         room_for_numbers("Emissive");
@@ -2702,6 +2724,30 @@ void EditorPanels::draw_properties() {
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Light it gives off (Glow). With a glow map: the map's colour times this,\n"
                               "so [1, 1, 1] shows the map as painted.");
+        }
+        if (e->material.emissive.x > 0.0f || e->material.emissive.y > 0.0f || e->material.emissive.z > 0.0f) {
+            bool lights = e->material.glow_light;
+            if (Cards::reset_dot(!lights, "Lights what is near")) set("glow_light", true);
+            if (ImGui::Checkbox("Lights what is near", &lights)) set("glow_light", lights);
+            static constexpr const char* k_motions[] = {"Steady", "Flickers", "Pulses", "Blinks"}; // (world::GlowMotion's order)
+            int motion = static_cast<int>(e->material.glow_motion);
+            if (Cards::reset_dot(motion != 0, "Glow moves")) set("glow_motion", "steady");
+            if (ImGui::Combo("Glow moves", &motion, k_motions, IM_ARRAYSIZE(k_motions))) {
+                set("glow_motion", world::to_string(static_cast<world::GlowMotion>(motion)));
+            }
+            if (motion != 0) {
+                float dip = e->material.glow_dip;
+                if (Cards::reset_dot(!near(dip, 1.0f), "Glow dips")) set("glow_dip", 1.0f);
+                if (ImGui::SliderFloat("Glow dips", &dip, 0.0f, 1.0f)) set("glow_dip", std::clamp(dip, 0.0f, 1.0f));
+                float speed = e->material.glow_speed;
+                if (Cards::reset_dot(!near(speed, 1.0f), "Glow speed")) set("glow_speed", 1.0f);
+                if (ImGui::SliderFloat("Glow speed", &speed, world::k_least_glow_speed, world::k_most_glow_speed, "%.2f x")) {
+                    set("glow_speed", std::clamp(speed, world::k_least_glow_speed, world::k_most_glow_speed));
+                }
+            }
+            bool at_night = e->material.glow_at_night;
+            if (Cards::reset_dot(at_night, "Glows only at night")) set("glow_at_night", false);
+            if (ImGui::Checkbox("Glows only at night", &at_night)) set("glow_at_night", at_night);
         }
         // A map's file by name, with a button to take it off (set from a file's own look or by command).
         const auto map_line = [&](const char* label, const std::string& path, const char* field, const char* tip) {
@@ -3235,6 +3281,20 @@ void EditorPanels::draw_look() {
         run("set_render_settings", {{"bloom_strength", std::clamp(bloom_strength, 0.0f, 1.0f)}});
     }
     ImGui::EndDisabled();
+    bool local = r.local_exposure;
+    if (ImGui::Checkbox("Local exposure", &local)) {
+        run("set_render_settings", {{"local_exposure", local}});
+    }
+    ImGui::BeginDisabled(!r.local_exposure);
+    float highlights = r.local_exposure_highlights;
+    if (ImGui::SliderFloat("Bright places down", &highlights, 0.0f, 1.0f, "%.2f")) {
+        run("set_render_settings", {{"local_exposure_highlights", std::clamp(highlights, 0.0f, 1.0f)}});
+    }
+    float shadows = r.local_exposure_shadows;
+    if (ImGui::SliderFloat("Dark places up", &shadows, 0.0f, 1.0f, "%.2f")) {
+        run("set_render_settings", {{"local_exposure_shadows", std::clamp(shadows, 0.0f, 1.0f)}});
+    }
+    ImGui::EndDisabled();
     ImGui::SeparatorText("HDR screen");
     bool hdr = r.hdr_output;
     if (ImGui::Checkbox("HDR output", &hdr)) {
@@ -3363,6 +3423,9 @@ void EditorPanels::draw_look() {
                                     {"exposure_compensation", 0.0},
                                     {"bloom", true},
                                     {"bloom_strength", 0.04},
+                                    {"local_exposure", render::RenderSettings{}.local_exposure},
+                                    {"local_exposure_highlights", render::RenderSettings{}.local_exposure_highlights},
+                                    {"local_exposure_shadows", render::RenderSettings{}.local_exposure_shadows},
                                     {"grade_temperature", 0.0},
                                     {"grade_tint", 0.0},
                                     {"grade_lift", ai::Json::array({0.0, 0.0, 0.0})},

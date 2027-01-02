@@ -10,6 +10,7 @@
 #include "giant/rhi/rhi.h"
 #include "gltf_test_files.h"
 
+#include <set>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -873,6 +874,71 @@ GIANT_TEST("scene cells: a placed kit with a piece in parts moves in place, each
     GIANT_CHECK(now[0].position.x == 12.0 && now[1].position.x == 12.0 && now[2].position.x == 15.0 &&
                 now[3].position.x == 20.0);
     GIANT_CHECK(now[0].mesh == loaded.mesh->parts[0].id && now[1].mesh == loaded.mesh->parts[1].id);
+}
+
+GIANT_TEST("scene cells: glows blink together, flicker apart, and one for the night waits for it") {
+    Cells c;
+    if (c.renderer == nullptr) return;
+    const auto sign = [&](double x, world::GlowMotion motion, bool at_night) {
+        world::Entity e;
+        e.transform.position = {x, 3.0, 5.0};
+        e.material.emissive = {4.0f, 2.0f, 1.0f};
+        e.material.glow_motion = motion;
+        e.material.glow_at_night = at_night;
+        c.scene.add(e);
+    };
+    for (int i = 0; i < 16; ++i) sign(1.0 + i, world::GlowMotion::blink, false);
+    for (int i = 0; i < 16; ++i) sign(1.0 + i, world::GlowMotion::flicker, false);
+    sign(30.0, world::GlowMotion::steady, true);
+    sign(31.0, world::GlowMotion::steady, false);
+    c.build();
+    // (One material for all that blinks, eight for what flickers, one each for the last two.)
+    GIANT_CHECK(c.frame.moving_glows.size() == 10);
+    const auto glows = [&](double seconds, float darkness) {
+        lit_at_night(c.frame, darkness, seconds);
+        std::set<float> found;
+        for (const render::Instance& i : c.live()) found.insert(c.frame.materials[i.material].emissive.x);
+        return found;
+    };
+    const std::set<float> on = glows(0.2, 20.0f), off = glows(0.7, -30.0f);
+    GIANT_CHECK(on.count(4.0f) == 1 && on.count(0.0f) == 0 && on.size() >= 5);
+    GIANT_CHECK(off.count(4.0f) == 1 && off.count(0.0f) == 1 && off.count(4.0f / 1024.0f) == 1);
+}
+
+GIANT_TEST("scene cells: a decal's glow blinks too, and two of one kit flicker each its own way") {
+    Cells c;
+    if (c.renderer == nullptr) return;
+    world::Entity sign;
+    sign.shape = world::Shape::decal;
+    sign.transform.position = {5.0, 0.0, 5.0};
+    sign.material.emissive = {4.0f, 2.0f, 1.0f};
+    sign.material.glow_motion = world::GlowMotion::blink;
+    c.scene.add(sign);
+    world::Kit kit;
+    kit.name = "sign";
+    world::KitPiece tube;
+    tube.material.emissive = {3.0f, 2.0f, 1.0f};
+    tube.material.glow_motion = world::GlowMotion::flicker;
+    kit.pieces.push_back(tube);
+    c.scene.kits.push_back(kit);
+    for (int i = 0; i < 2; ++i) {
+        world::Entity e;
+        e.shape = world::Shape::kit;
+        e.kit = kit.name;
+        e.transform.position = {10.0 + 5.0 * i, 0.0, 5.0};
+        c.scene.add(e);
+    }
+    c.build();
+    GIANT_CHECK(c.frame.decals.size() == 1 && c.live().size() == 2);
+    lit_at_night(c.frame, 0.0f, 0.2);
+    GIANT_CHECK(c.frame.decals[0].emissive.x == 4.0f);
+    GIANT_CHECK(c.live()[0].material != c.live()[1].material);
+    GIANT_CHECK(c.frame.materials[c.live()[0].material].emissive.x != c.frame.materials[c.live()[1].material].emissive.x);
+    lit_at_night(c.frame, 0.0f, 0.7);
+    GIANT_CHECK(c.frame.decals[0].emissive.x < 0.01f);
+    c.build(); // (and with nothing made again)
+    lit_at_night(c.frame, 0.0f, 1.2);
+    GIANT_CHECK(c.frame.decals[0].emissive.x == 4.0f);
 }
 
 GIANT_TEST("scene cells: a lamp lit only at night comes on at dusk with the glow of what carries it, others burn on") {

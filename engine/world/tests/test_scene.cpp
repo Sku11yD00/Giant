@@ -1451,12 +1451,31 @@ GIANT_TEST("world: glass materials save and load, only when set, and are checked
     GIANT_CHECK(error.has_value() && contains(error->message, "refraction"));
 }
 
+GIANT_TEST("world: a glow's motion stays between its dip and whole, whatever the clock") {
+    const double odd[] = {0.0, 0.3, 0.7, 1.2, 77777.7, -3.3, 1e12, std::numeric_limits<double>::infinity()};
+    for (const GlowMotion m : {GlowMotion::steady, GlowMotion::flicker, GlowMotion::pulse, GlowMotion::blink}) {
+        GIANT_CHECK(glow_motion_from_string(to_string(m)) == m);
+        for (const double t : odd) {
+            const float s = glow_share(m, 0.4f, 1.0f, t, 3);
+            GIANT_CHECK(s >= 0.6f - 1e-5f && s <= 1.0f);
+        }
+    }
+    GIANT_CHECK(glow_share(GlowMotion::blink, 1.0f, 1.0f, 0.2, 0) == 1.0f && glow_share(GlowMotion::blink, 1.0f, 1.0f, 0.7, 0) == 0.0f);
+    GIANT_CHECK(glow_share(GlowMotion::pulse, 1.0f, 1.0f, 1.0, 0) < 1e-5f && glow_share(GlowMotion::pulse, 1.0f, 2.0f, 1.0, 0) > 0.999f);
+    GIANT_CHECK(glow_share(GlowMotion::flicker, 1.0f, 1.0f, 5.0, 1) != glow_share(GlowMotion::flicker, 1.0f, 1.0f, 5.0, 2));
+}
+
 GIANT_TEST("world: two-sided and translucent materials save and load, only when set, and are checked") {
     Scene scene;
     Entity leaf = named("Leaf");
     leaf.material.two_sided = true;
     leaf.material.translucency = 0.45f;
     leaf.material.casts_shadow = false;
+    leaf.material.glow_light = false;
+    leaf.material.glow_motion = GlowMotion::blink;
+    leaf.material.glow_dip = 0.5f;
+    leaf.material.glow_speed = 2.0f;
+    leaf.material.glow_at_night = true;
     scene.add(leaf);
     scene.add(named("Rock"));
     ScatterLayer layer;
@@ -1473,9 +1492,15 @@ GIANT_TEST("world: two-sided and translucent materials save and load, only when 
     Scene loaded;
     GIANT_CHECK(!load_scene(text, loaded).has_value());
     GIANT_CHECK(loaded.find(1) && loaded.find(1)->material.two_sided && loaded.find(1)->material.translucency == 0.45f &&
-                !loaded.find(1)->material.casts_shadow);
+                !loaded.find(1)->material.casts_shadow && !loaded.find(1)->material.glow_light);
+    GIANT_CHECK(loaded.find(1)->material == leaf.material);
+    GIANT_CHECK(text.find("\"glow_motion\"") == text.rfind("\"glow_motion\"")); // (only when set)
+    std::string unknown = text;
+    unknown.replace(unknown.find("blink"), 5, "blank");
+    GIANT_CHECK(load_scene(unknown, loaded).has_value());
+    GIANT_CHECK(!load_scene(text, loaded).has_value());
     GIANT_CHECK(loaded.find(2) && !loaded.find(2)->material.two_sided && loaded.find(2)->material.translucency == 0.0f &&
-                loaded.find(2)->material.casts_shadow);
+                loaded.find(2)->material.casts_shadow && loaded.find(2)->material.glow_light);
     GIANT_CHECK(loaded.scatter[0].items[0].material.two_sided);
     GIANT_CHECK(save_scene(loaded) == text);
     Scene bad;
@@ -1741,6 +1766,8 @@ GIANT_TEST("world: skin saves and loads, only when set, and is checked") {
     skin.shine.cavity_map = "maps/cavity.png";
     skin.shine.cavity = 0.25f;
     skin.shine.areas = {{"maps/nose.png", {1.5f, 0.75f, 1.0f, 0.0f}}, {"maps/neck.png", {2.0f, 1.0f, 1.0f, 1.0f}}};
+    skin.shine.wet = 0.5f;
+    skin.shine.wet_spots = {{0.0f, 0.25f, 0.125f, 1.0f}, {0.875f, 0.25f, 1.0f, 1.0f}};
     face.material.skin = skin;
     scene.add(face);
     scene.add(named("Rock"));
@@ -1778,7 +1805,9 @@ GIANT_TEST("world: skin saves and loads, only when set, and is checked") {
                                  R"({"transmission": 2})", R"({"detail_tiling": 0.5})", R"({"detail_strength": 1.5})", R"({"gloss": -0.1})", R"({"glow": 1})",
                                  R"({"displacement_depth": 0.5})", R"({"displacement_depth": -0.001})", R"({"relief_levels": 7})",
                                  R"({"relief_levels": 2.5})", R"({"displacement": 3})",
-                                 R"({"shine": {"cavity": 2}})", R"({"shine": {"other": 1}})", R"({"shine": {"areas": 3}})",
+                                 R"({"shine": {"cavity": 2}})", R"({"shine": {"wet": 2}})", R"({"shine": {"wet_spots": 1}})",
+                                 R"({"shine": {"wet_spots": [[0, 0, 1]]}})", R"({"shine": {"wet_spots": [[0, 0, 1, 1.5]]}})",
+                                 R"({"shine": {"wet_spots": [[0,0,1,1],[0,0,1,1],[0,0,1,1],[0,0,1,1],[0,0,1,1]]}})", R"({"shine": {"other": 1}})", R"({"shine": {"areas": 3}})",
                                  R"({"shine": {"areas": [{"gloss": [1, 1, 1, 1]}]}})", R"({"shine": {"areas": [{"mask": "a", "gloss": [1, 1, 1]}]}})",
                                  R"({"shine": {"areas": [{"mask": "a", "gloss": [1, 1, 1, 3]}]}})",
                                  R"({"shine": {"areas": [{"mask": "a", "gloss": [1, 1, 1, 1]}, {"mask": "a", "gloss": [1, 1, 1, 1]}, {"mask": "a", "gloss": [1, 1, 1, 1]}, {"mask": "a", "gloss": [1, 1, 1, 1]}]}})"}) {

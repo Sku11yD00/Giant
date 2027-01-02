@@ -144,6 +144,11 @@ Json part_look_json(const world::Material& m) {
               {"emissive", vec3_json(m.emissive)},
               {"two_sided", m.two_sided},
               {"casts_shadow", m.casts_shadow},
+              {"glow_light", m.glow_light},
+              {"glow_motion", world::to_string(m.glow_motion)},
+              {"glow_dip", m.glow_dip},
+              {"glow_speed", m.glow_speed},
+              {"glow_at_night", m.glow_at_night},
               {"translucency", m.translucency},
               {"glass", m.glass},
               {"refraction", m.refraction},
@@ -175,6 +180,11 @@ Json entity_json(const Entity& e) {
             {"flutter", e.material.flutter},
             {"two_sided", e.material.two_sided},
             {"casts_shadow", e.material.casts_shadow},
+            {"glow_light", e.material.glow_light},
+            {"glow_motion", world::to_string(e.material.glow_motion)},
+            {"glow_dip", e.material.glow_dip},
+            {"glow_speed", e.material.glow_speed},
+            {"glow_at_night", e.material.glow_at_night},
             {"translucency", e.material.translucency},
             {"glass", e.material.glass},
             {"refraction", e.material.refraction},
@@ -732,6 +742,16 @@ Json entity_properties_listed() {
         {"casts_shadow", {{"type", "boolean"},
                           {"description", "In the sun's and lamps' shadows. Default true; false for what should "
                                           "shade nothing (eyelashes over the eye)."}}},
+        {"glow_light", {{"type", "boolean"},
+                        {"description", "What it gives off (emissive) lights what is round it, as bounce light (with global "
+                                        "illumination). Default true; false: it glows itself alone. One with a lamp in it "
+                                        "(set_entity's light) leaves that to the lamp."}}},
+        {"glow_motion", {{"enum", {"steady", "flicker", "pulse", "blink"}},
+                         {"description", "How its glow changes by itself: steady (default), flicker (a failing tube, embers; each "
+                                         "thing its own way), pulse (a slow breath, 2 s) or blink (on and off, 1 s)."}}},
+        {"glow_dip", number(0, 1, "How far down that takes its glow: 1 out (default), 0.3 a slight waver.")},
+        {"glow_speed", number(world::k_least_glow_speed, world::k_most_glow_speed, "How fast (default 1).")},
+        {"glow_at_night", {{"type", "boolean"}, {"description", "Glows only once it is dark, as lamps lit at night do (signs, windows). Default false."}}},
         {"translucency", number(0, 1, "How much sun shines through it to the side away from the sun, tinted by its "
                                       "colour (leaves 0.3 to 0.6). Default 0.")},
         {"glass", {{"type", "boolean"},
@@ -769,6 +789,13 @@ Json entity_properties_listed() {
               {"emissive", triple(0, 1000, "Linear RGB light it gives off.")},
               {"two_sided", {{"type", "boolean"}, {"description", "Drawn from both sides (hair cards, lashes)."}}},
               {"casts_shadow", {{"type", "boolean"}, {"description", "In the sun's and lamps' shadows (false: eyelashes, as imported)."}}},
+              {"glow_light", {{"type", "boolean"}, {"description", "What it gives off lights what is round it (default true)."}}},
+              {"glow_motion", {{"enum", {"steady", "flicker", "pulse", "blink"}},
+                               {"description", "How its glow changes by itself: steady (default), flicker (a failing tube, embers; each "
+                                               "thing its own way), pulse (a slow breath, 2 s) or blink (on and off, 1 s)."}}},
+              {"glow_dip", number(0, 1, "How far down that takes its glow: 1 out (default), 0.3 a slight waver.")},
+              {"glow_speed", number(world::k_least_glow_speed, world::k_most_glow_speed, "How fast (default 1).")},
+              {"glow_at_night", {{"type", "boolean"}, {"description", "Glows only once it is dark, as lamps lit at night do (signs, windows). Default false."}}},
               {"translucency", number(0, 1, "How much sun shines through it.")},
               {"glass", {{"type", "boolean"}, {"description", "Glass: seen through (as the entity's)."}}},
               {"refraction", number(0, 1, "Glass: how far it bends what is behind it.")},
@@ -912,6 +939,11 @@ std::string apply_parts(const Json& parts, Entity& e, EditorState& state) {
         if (given.contains("metallic")) look.metallic = given["metallic"].get<float>();
         if (given.contains("emissive")) look.emissive = vec3_from(given["emissive"]);
         if (given.contains("two_sided")) look.two_sided = given["two_sided"].get<bool>();
+        if (given.contains("glow_light")) look.glow_light = given["glow_light"].get<bool>();
+        if (given.contains("glow_motion")) look.glow_motion = world::glow_motion_from_string(given["glow_motion"].get<std::string>()).value_or(look.glow_motion);
+        look.glow_dip = given.value("glow_dip", look.glow_dip);
+        look.glow_speed = given.value("glow_speed", look.glow_speed);
+        look.glow_at_night = given.value("glow_at_night", look.glow_at_night);
         if (given.contains("casts_shadow")) look.casts_shadow = given["casts_shadow"].get<bool>();
         if (given.contains("translucency")) look.translucency = given["translucency"].get<float>();
         if (given.contains("through_color")) look.through_color = through_color_from(given["through_color"]);
@@ -1176,6 +1208,11 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
     if (args.contains("sway")) e.material.sway = args["sway"].get<float>();
     if (args.contains("flutter")) e.material.flutter = args["flutter"].get<float>();
     if (args.contains("two_sided")) e.material.two_sided = args["two_sided"].get<bool>();
+    if (args.contains("glow_light")) e.material.glow_light = args["glow_light"].get<bool>();
+    if (args.contains("glow_motion")) e.material.glow_motion = world::glow_motion_from_string(args["glow_motion"].get<std::string>()).value_or(e.material.glow_motion);
+    e.material.glow_dip = args.value("glow_dip", e.material.glow_dip);
+    e.material.glow_speed = args.value("glow_speed", e.material.glow_speed);
+    e.material.glow_at_night = args.value("glow_at_night", e.material.glow_at_night);
     if (args.contains("casts_shadow")) e.material.casts_shadow = args["casts_shadow"].get<bool>();
     if (args.contains("translucency")) e.material.translucency = args["translucency"].get<float>();
     if (args.contains("through_color")) e.material.through_color = through_color_from(args["through_color"]);
@@ -1448,6 +1485,7 @@ Json render_settings_json(const EditorState& state) {
             {"far_grass", state.render_settings.far_grass},
             {"character_occlusion", state.render_settings.character_occlusion},
             {"gi_characters", state.render_settings.gi_characters},
+            {"glow_light", state.render_settings.glow_light},
             {"subsurface_scattering", state.render_settings.subsurface_scattering},
             {"skin_relief", state.render_settings.skin_relief},
             {"local_lights", state.render_settings.local_lights},
@@ -1473,6 +1511,9 @@ Json render_settings_json(const EditorState& state) {
             {"exposure_speed_down", state.render_settings.exposure_speed_down},
             {"bloom", state.render_settings.bloom},
             {"bloom_strength", state.render_settings.bloom_strength},
+            {"local_exposure", state.render_settings.local_exposure},
+            {"local_exposure_highlights", state.render_settings.local_exposure_highlights},
+            {"local_exposure_shadows", state.render_settings.local_exposure_shadows},
             {"grime", state.render_settings.grime},
             {"night_vision", state.render_settings.night_vision},
             {"tone_mapper", render::k_tone_mapper_names[static_cast<u32>(state.render_settings.tone_mapper) % render::k_tone_mapper_count]},
@@ -1584,6 +1625,7 @@ Json render_settings_json(const EditorState& state) {
               {"gi",
                {{"on", s.gi}, {"lit", s.gi_lit}, {"cleared", s.gi_cleared}, {"waiting", s.gi_waiting},
                 {"allowed", s.gi_allowed}, {"ms_per_brick", s.gi_ms_per_brick}, {"fixed_ms", s.gi_fixed_ms}, {"lamps", s.gi_lamps},
+                {"glowing", s.glowing}, {"glow_lights", s.glow_lights},
                 {"bodies", s.gi_bodies}}},
               {"reflections", {{"voxel", s.reflections}, {"screen", s.screen_reflections}, {"glossy", s.glossy_reflections}, {"glass_back_walls", s.glass_back_walls}}},
               {"ambient_occlusion", s.ambient_occlusion},
@@ -1616,7 +1658,8 @@ Json render_settings_json(const EditorState& state) {
                 {"bright_stops", std::isfinite(s.bright_stops) ? Json(s.bright_stops) : Json(nullptr)},
                 {"outside_stops", std::isfinite(s.outside_stops) ? Json(s.outside_stops) : Json(nullptr)},
                 {"bins", s.exposure_bins},
-                {"bloom", s.bloom}}},
+                {"bloom", s.bloom},
+                {"local", s.local_exposure}}},
               {"hdr",
                {{"on", s.hdr},
                 {"peak_nits", s.hdr_peak_nits},
@@ -4500,8 +4543,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "sides, under any given with it, and the solid parts keep the file's sides; a map with nothing under the cutoff costs nothing, it draws as a solid. A clear shell (blended, its "
          "base colour's alpha under 0.4: a cornea over an eye, a window pane) is not drawn on entities (hidden "
          "true) unless the entity gives the part a look, which draws it solid; scatter items and kit pieces cannot. "
-         "A glow only an emissive map places is no glow (emissive "
-         "maps are not drawn): give emissive on the entity or part. Cut-out materials with no map, a character's first part, and hair alone in its file "
+         "A glow map (emissive) that cannot be read leaves the "
+         "part without its glow, warned of: give maps.emissive or emissive on the entity or part. Cut-out materials with no map, a character's first part, and hair alone in its file "
          "draw solid and are warned of. (More than 32, or more than 8 scattered: drawn whole with "
          "the busiest material, its maps only if it covers three quarters of the triangles.) `reload` of a character "
          "reads its animation files (add_animations) again too, and `reload` of an animation file alone reads it again "
@@ -4778,6 +4821,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "every edge is cut coarser alike; last_frame.skin_relief: refined triangles, clusters drawn as "
          "relief, clusters left plain for want of room, and the budget step used, each 2^(1/2) coarser, "
          "8: none). "
+         "glow_light: what glows (a material's emissive) lights what is round it, as bounce light (default on; with "
+         "gi): screens, signs, lava, tubes, by their size, colour and brightness, with no lamps to place; set_entity's "
+         "glow_light false leaves one out, as does a lamp in it (last_frame.gi.glowing: things that glow, glow_lights: "
+         "the lights made of them). "
          "gi_characters: characters in the bounce light (default on; with gi): their bodies (the same capsules) "
          "shade the voxel world's light from the sun, so the ground in a character's shadow bounces none, hide "
          "their share of its sky, and send on the sunlight that falls on them in their colour, so a sunlit "
@@ -4950,6 +4997,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"grass_shade", number(0, 4, "How dark dense grass makes the ground and its own lower blades (the sun and sky through its leaf). Default 1; 0: none.")},
                 {"character_occlusion", {{"type", "boolean"}}},
                 {"gi_characters", {{"type", "boolean"}}},
+                {"glow_light", {{"type", "boolean"}}},
                 {"subsurface_scattering", {{"type", "boolean"}}},
                 {"skin_relief", {{"type", "boolean"}}},
                 {"local_lights", {{"type", "boolean"}}},
@@ -4974,6 +5022,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"exposure_bright", {{"type", "boolean"}, {"description", "By day the view's bright part, where it is daylight (about as bright as open ground), is kept from burning though most of the view is shade: sunlit ground under a wood's crowns stays ground coloured. A room's walls by a window and a lamp's light, far under the open, change nothing. Default on."}}},
                 {"exposure_speed_up", number(0, 100, "Stops a second brightening. Default 3.")},
                 {"exposure_speed_down", number(0, 100, "Stops a second darkening. Default 1.5.")},
+                {"local_exposure", {{"type", "boolean"}, {"description", "Bright places in the view (a window or door seen from inside) brought down and dark ones up, each by its own mean brightness, the detail inside each kept; made each frame, no history. Default off."}}},
+                {"local_exposure_highlights", number(0, 1, "Of each stop a place is over middle grey, how much local exposure takes back. Default 0.25.")},
+                {"local_exposure_shadows", number(0, 1, "Of each stop a place is under middle grey, how much local exposure gives. Default 0.1.")},
                 {"bloom", {{"type", "boolean"}}},
                 {"bloom_strength", number(0, 1, "Share of each pixel's light spread round. Default 0.04.")},
                 {"grime", {{"type", "boolean"}, {"description", "Materials' grime (copies' brightness, blotches, dirt from the ground, the ground's creep, rain streaks, algae) as each asks. Default true; false to compare or measure."}}},
@@ -5140,6 +5191,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.grass_shade = args.value("grass_shade", r.grass_shade);
              r.far_grass = args.value("far_grass", r.far_grass);
              r.character_occlusion = args.value("character_occlusion", r.character_occlusion);
+             r.glow_light = args.value("glow_light", r.glow_light);
              r.gi_characters = args.value("gi_characters", r.gi_characters);
              r.subsurface_scattering = args.value("subsurface_scattering", r.subsurface_scattering);
              r.skin_relief = args.value("skin_relief", r.skin_relief);
@@ -5164,6 +5216,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.exposure_bright = args.value("exposure_bright", r.exposure_bright);
              r.exposure_speed_up = args.value("exposure_speed_up", r.exposure_speed_up);
              r.exposure_speed_down = args.value("exposure_speed_down", r.exposure_speed_down);
+             r.local_exposure = args.value("local_exposure", r.local_exposure);
+             r.local_exposure_highlights = args.value("local_exposure_highlights", r.local_exposure_highlights);
+             r.local_exposure_shadows = args.value("local_exposure_shadows", r.local_exposure_shadows);
              r.bloom = args.value("bloom", r.bloom);
              r.bloom_strength = args.value("bloom_strength", r.bloom_strength);
              r.grime = args.value("grime", r.grime);

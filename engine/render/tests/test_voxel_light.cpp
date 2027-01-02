@@ -317,6 +317,47 @@ GIANT_TEST("gi light: bricks where bodies changed are lit again ahead of the rou
     GIANT_CHECK(light.stats().again == 0);
 }
 
+GIANT_TEST("gi light: what glows and changes in many places keeps the first of them, and never a change of the world out") {
+    Bench b;
+    GIANT_CHECK(b.voxels->init());
+    Instance ground;
+    ground.mesh = 0;
+    ground.position = {0.0, -0.05, 0.0};
+    ground.scale = {1000.0f, 0.1f, 1000.0f};
+    Instance wall;
+    wall.mesh = 0;
+    wall.position = {0.3, 1.1, 0.2};
+    b.instances = {ground, wall};
+    b.settle();
+    VoxelLight light(b.voxels->capacity());
+    for (int frame = 0; frame < 1000 && (frame == 0 || light.stats().waiting > 0); ++frame) {
+        light.plan(*b.voxels, 8);
+        b.step();
+    }
+    b.instances.pop_back(); // (the wall goes, while a street of signs flickers round it)
+    u32 at_wall = 0, at_first = 0;
+    for (u32 frame = 0; frame < 400; ++frame) {
+        b.step();
+        for (int i = 0; i < 12; ++i) {
+            const double x = 12.0 * (i + 1) * (i % 2 == 0 ? 1.0 : -1.0);
+            light.changed({x - 2.0, -2.0, 10.0}, {x + 2.0, 2.0, 14.0});
+        }
+        light.plan(*b.voxels, 8);
+        if (frame < 40) continue;
+        for (u32 k = 0; k < light.stats().again; ++k) {
+            const gpu::LightJob& job = light.jobs()[k];
+            const DVec3 lo = b.voxels->clipmap().brick_min(job.level, {job.brick[0], job.brick[1], job.brick[2]});
+            const double size = b.voxels->clipmap().brick_size(job.level);
+            const auto near = [&](double x, double z, double reach) {
+                return std::abs(lo.x + size / 2 - x) <= reach + size && std::abs(lo.z + size / 2 - z) <= reach + size;
+            };
+            at_wall += frame < 80 && near(0.0, 0.0, 14.0) ? 1u : 0u; // (while the signs flicker all along)
+            at_first += frame > 200 && near(12.0, 12.0, 3.0) ? 1u : 0u;
+        }
+    }
+    GIANT_CHECK(at_wall > 0 && at_first > 0);
+}
+
 GIANT_TEST("gi light: bricks round a change of the world are lit again ahead of the round, for a while") {
     Bench b;
     GIANT_CHECK(b.voxels->init());

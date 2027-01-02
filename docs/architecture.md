@@ -3426,6 +3426,34 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     multiplied in. It is one number, eased: no image history, so nothing
     smears. The light it measures is before exposure, so it never measures
     itself.
+  - **Local exposure** (`local_exposure`, default off until judged on
+    the owner's PC; `local_exposure_highlights` 0.25,
+    `local_exposure_shadows` 0.1). As the eye does, a bright place in the
+    view (a window or doorway seen from inside) is brought down and a dark
+    one up, each by its own mean brightness, while the detail inside each
+    stays. post.slang builds a bilateral grid (Chen, Paris and Durand 2007;
+    Unreal's local exposure works the same way) from this frame's exposed
+    light: cells of 32 x 32 pixels, 16 bins a stop apart from -12 to +4
+    stops, each bin the mean stops of the cell's lit pixels in it and their
+    share, each pixel shared between its two nearest bins so one crossing
+    between them changes nothing at once (one group a cell, shared-memory
+    sums: `cs_local_grid`), spread by a 5 x 5 tent over cells and 3 over
+    bins (`cs_local_blur`), with the cells' mean over all bins beside it.
+    The image's pass reads it trilinearly at the pixel's place and its own
+    brightness (before depth of field and bloom mix in, as the grid was
+    made), so a window and the dark wall beside it keep their own means
+    and no halo forms at the edge between them; where few pixels round it
+    are as bright (a lamp, a thin window) the cells' overall mean is eased
+    in instead. That mean's stops over where global exposure put the view's
+    mean (middle grey by day; under it where exposure holds a night or a
+    wood dark, so those stay dark) times `highlights` are taken back
+    (under it, times `shadows` given), at most 3 stops down and 2 up.
+    Known: the cells are 32 of the frame's pixels, so with supersampling
+    they cover fewer screen pixels. Rebuilt each frame from
+    this frame's light: nothing from earlier frames, so nothing smears or
+    trails. The background (alpha 0) and debug views are left as they are.
+    Two small dispatches (a 4K grid is 1920 x 68 texels) and 8 loads a
+    pixel in the image's pass.
   - **Bloom** (`bloom`, default on). The light halves six times (Jimenez's
     13-tap filter; on the first, each texel held to 64 times white once
     exposed, so a lone blazing pixel cannot flicker it, and only lit pixels
@@ -3551,7 +3579,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   (about 2.7 MB of extra targets at 1440p). The light stays in the
   engine's relative units (the sun about 3); auto exposure makes the
   absolute scale not matter, and real units (lux, EV100 cameras) are not
-  done. Not yet: lens flare, local exposure.
+  done. Not yet: lens flare.
 - **Rain, snow and wet ground (N3 part 8).** `world::falling` splits the
   weather's precipitation into rain and snow by temperature;
   `world::weather_ground` steps the ground's wetness and snow cover
@@ -6501,6 +6529,16 @@ much of its highlights and reflections the skin keeps in the second channel,
 where other materials have metal (`render::SkinLook::shine` says so to the
 shader; skin is no metal). So it takes no texture, no memory and no sample
 more. Where it is wet the film fills the pores and the mask gives way.
+The pink inner corners of the eyes are wet always: Character Creator's tear
+line shell lies over them too, and it is no part here. `cc_eye_corners`
+finds them by it on import: the pieces of the head's uvs that lie whole by
+a shell (a fifth of its size; in the two exports measured the corners reach
+a tenth, the sockets two fifths). They are kept as boxes of the uvs
+(`SkinShine::wet_spots`), and the cook takes the roughness there down by
+the shell's strength, to what the skin's gloss leaves, with its bumps
+levelled for the roughening a finer normal map brings
+(`level_under_water`; the normal map drawn keeps them): they glint as the
+shell does, for nothing.
 
 Skin at giant sizes. A giant's skin is a person's drawn hundreds of times
 larger: her pores grow with her, and a camera near her shin sees the
@@ -16810,8 +16848,7 @@ voxels, in the world), so the image is as sharp moving as standing still.
   camera, doubling outwards), so small gaps and contact shadows are left
   to ambient occlusion and the near light (bounce within its radius); walls thinner than a voxel leak light;
   coarse voxels are fuller than what they hold, so cones far out see a
-  little too much blocked; emissive surfaces do not light the voxels yet;
-  light lags changes by up to a round of the pool.
+  little too much blocked; light lags changes by up to a round of the pool.
 - Characters are not in the voxel world (their pose changes every frame,
   which would keep it rebuilding); their bodies shade the light round them
   instead (characters plan C2a, `src/occluders.h`,
@@ -17217,8 +17254,66 @@ foliage too, as grown for the frame's own frustum), the sun and
   second sharp one); water's and glass's own screen reflections are
   mirror sharp; voxel reflections are only as fine as the voxels they
   meet (coarse further out, and they lose the foot of distant things
-  standing on the reflecting plane), miss emissive light and leak through
-  thin walls; far voxels (the far field) do not reflect.
+  standing on the reflecting plane) and leak through thin walls; far voxels (the far field) do not reflect.
+
+## Glowing surfaces
+
+What glows (`render::Material::emissive`, times its map) lights what is
+round it by itself. Nothing is placed for it: `src/glow_lights.h` makes
+lights of the glowing instances each frame, for the voxel world only, and
+the bounce light's cones bring that to the pixels.
+
+- `GlowLights::find` keeps the list of glowing instances cell by cell (only
+  changed cells are read again), takes the 512 that send most to the eye,
+  and makes lights from each one's box and area: a thin one is a panel on
+  the sides that show, a small or long one a row of points, a big one its
+  six sides. What touches it is asked of the voxel world (`VoxelScene::over`,
+  32 looks a frame, again every 90): a side against a wall sends nothing,
+  and one with a lamp inside leaves its light to the lamp. Lights near each
+  other for their distance are merged; at most 512 are left.
+- They are `LocalLight`s with `glow` set: no shadow map, no highlight, and no
+  place in the pixels' lamp loop, which costs the same however many glow.
+  Once more than 512 glow, one lit by stays until another is half again as
+  bright, and those near the least come and go unannounced: walking past
+  thousands has next to nothing lit again.
+  A brick takes up to 8 lamps and 8 glows, apart, so signs never push a
+  lamp out. Of more glows than that none is left out
+  (`VoxelLamps::share_out`; bricks of voxels under 2 m): those with their
+  backs to all of the brick are dropped, the rest stand in one group for
+  each way they face, and the group it matters most for is parted in two
+  until there are 8. A group is one light where its members are, as bright
+  as gives the brick what they all do. What reaches no further than the
+  brick's size costs its other voxels nothing: up to 16 of those are listed
+  alone besides, and what lies in the brick itself always, if only for its
+  own voxels' glow (`gpu::k_lamp_entry_own`). (The 8 brightest at the brick were
+  the signs on its own wall, which light nothing of it: a street's walls
+  were black, four fifths of the signs' light lost.)
+- A voxel's own glow is its lamp word with the top bit set
+  (`k_lamp_glows`): reflections and the far field show it, and the bounce
+  cones skip it, for the lights above have counted it already. Where lamps
+  light it four times as brightly the word stays the lamps'.
+- In fog the air takes them from a list of clusters of their own
+  (`FogLightPush::glows`). They throw no shadows there: one in a closed room
+  lights the air of rooms and one outside the air outside (`air_open`,
+  looked up once a light for each group of rays), and two steps of a ray
+  take them together.
+- A glow that changes by more than an eighth, moves, comes or goes has the
+  bricks round it lit again soon (`GlowLights::changes`, within 12 m), in
+  up to 4 boxes of their own, so flickering signs never hold up the light
+  round a door that opened.
+- `world::Material::glow_motion` (flicker, pulse, blink), `glow_dip`,
+  `glow_speed` and `glow_at_night` change the material's row each frame
+  (the editor's `lit_at_night`), so nothing is gathered again: what blinks or
+  pulses shares one row and keeps step; what flickers takes one of eight by
+  its id, so neighbours differ (a scatter layer's copies flicker together).
+  A decal follows such a row too (`Decal::glow_from`). A blink goes to a thousandth, not to
+  nothing: the list of what glows stays as it is.
+- Off: `Material::glow_light` for one thing, `RenderSettings::glow_light` for
+  all. `last_frame.gi` tells `glowing` and `glow_lights`.
+- Known limits: with global illumination off a glowing thing lights nothing;
+  its light is as fine as the voxels and throws no sharp shadow (a lamp is
+  for that); skinned meshes glow and light nothing. `tools/glow_stress_probe.py`
+  looks at it and times it.
 
 ## Profiler
 

@@ -558,6 +558,41 @@ const char* to_string(SeasonTurn turn) {
     return "automatic";
 }
 
+const char* to_string(GlowMotion motion) {
+    switch (motion) {
+    case GlowMotion::steady: return "steady";
+    case GlowMotion::flicker: return "flicker";
+    case GlowMotion::pulse: return "pulse";
+    case GlowMotion::blink: return "blink";
+    }
+    return "steady";
+}
+
+std::optional<GlowMotion> glow_motion_from_string(std::string_view name) {
+    for (const GlowMotion m : {GlowMotion::steady, GlowMotion::flicker, GlowMotion::pulse, GlowMotion::blink}) {
+        if (name == to_string(m)) return m;
+    }
+    return std::nullopt;
+}
+
+float glow_share(GlowMotion motion, float dip, float speed, double seconds, u64 seed) {
+    dip = std::isfinite(dip) ? std::clamp(dip, 0.0f, 1.0f) : 0.0f;
+    speed = std::isfinite(speed) ? std::clamp(speed, k_least_glow_speed, k_most_glow_speed) : 1.0f;
+    const double t = std::isfinite(seconds) ? seconds * static_cast<double>(speed) : 0.0;
+    if (motion == GlowMotion::flicker) return effect_flicker(dip, t, seed);
+    if (motion == GlowMotion::pulse) {
+        const double turn = t * 0.5 - std::floor(t * 0.5);
+        return 1.0f - dip * static_cast<float>(0.5 - 0.5 * std::cos(6.283185307179586 * turn));
+    }
+    if (motion == GlowMotion::blink) {
+        // On for half of it, a twentieth of it to come and to go.
+        const double turn = t - std::floor(t);
+        const double off = std::clamp((turn - 0.45) / 0.05, 0.0, 1.0) - std::clamp((turn - 0.95) / 0.05, 0.0, 1.0);
+        return 1.0f - dip * static_cast<float>(off);
+    }
+    return 1.0f;
+}
+
 std::optional<SeasonTurn> season_turn_from_string(std::string_view name) {
     for (const SeasonTurn t : {SeasonTurn::automatic, SeasonTurn::evergreen, SeasonTurn::leaves, SeasonTurn::grass}) {
         if (name == to_string(t)) return t;
@@ -1403,6 +1438,11 @@ void write_wind(Json& material, const Material& m) {
     if (m.flutter != 0.0f) material["flutter"] = m.flutter;
     if (m.two_sided) material["two_sided"] = true;
     if (!m.casts_shadow) material["casts_shadow"] = false;
+    if (!m.glow_light) material["glow_light"] = false;
+    if (m.glow_motion != GlowMotion::steady) material["glow_motion"] = to_string(m.glow_motion);
+    if (m.glow_dip != 1.0f) material["glow_dip"] = m.glow_dip;
+    if (m.glow_speed != 1.0f) material["glow_speed"] = m.glow_speed;
+    if (m.glow_at_night) material["glow_at_night"] = true;
     if (m.translucency != 0.0f) material["translucency"] = m.translucency;
     if (m.through_color) material["through_color"] = vec3_json(*m.through_color);
     if (m.glass) material["glass"] = true;
@@ -1459,6 +1499,12 @@ void write_wind(Json& material, const Material& m) {
                     areas.push_back({{"mask", a.mask}, {"gloss", Json::array({a.gloss[0], a.gloss[1], a.gloss[2], a.gloss[3]})}});
                 }
                 shine["areas"] = std::move(areas);
+            }
+            if (!s.shine.wet_spots.empty()) {
+                Json spots = Json::array();
+                for (const std::array<float, 4>& w : s.shine.wet_spots) spots.push_back(Json::array({w[0], w[1], w[2], w[3]}));
+                shine["wet_spots"] = std::move(spots);
+                shine["wet"] = s.shine.wet;
             }
             skin["shine"] = std::move(shine);
         }
@@ -4639,6 +4685,21 @@ void read_season(Reader& r, SeasonTurn& out) {
     }
 }
 
+void read_glow(Reader& r, Material& m) {
+    r.boolean("glow_light", m.glow_light);
+    r.number("glow_dip", m.glow_dip, 0, 1);
+    r.number("glow_speed", m.glow_speed, k_least_glow_speed, k_most_glow_speed);
+    r.boolean("glow_at_night", m.glow_at_night);
+    std::string name = to_string(m.glow_motion);
+    r.string("glow_motion", name, false, 16);
+    if (!r.ok()) return;
+    if (const auto parsed = glow_motion_from_string(name)) {
+        m.glow_motion = *parsed;
+    } else {
+        r.fail("glow_motion", "must be steady, flicker, pulse or blink");
+    }
+}
+
 void read_surface(Reader& r, Surface& out) {
     std::string name = to_string(out);
     r.string("surface", name, false, 64);
@@ -4790,6 +4851,22 @@ void read_skin(Reader& r, const std::string& path, std::optional<SkinLook>& out,
                     }
                 }
             }
+            hr.number("wet", s.shine.wet, 0, 1);
+            if (const Json* spots = hr.get("wet_spots", false); spots != nullptr && hr.ok()) {
+                bool good = spots->is_array() && spots->size() <= k_max_skin_wet_spots;
+                for (usize i = 0; good && i < spots->size(); ++i) {
+                    const Json& given = (*spots)[i];
+                    std::array<float, 4> w{};
+                    good = given.is_array() && given.size() == 4;
+                    for (usize c = 0; good && c < 4; ++c) {
+                        const double at = given[c].is_number() ? given[c].get<double>() : -1.0;
+                        good = at >= 0.0 && at <= 1.0;
+                        if (good) w[c] = static_cast<float>(at);
+                    }
+                    if (good) s.shine.wet_spots.push_back(w);
+                }
+                if (!good) hr.fail("wet_spots", "must be a list of at most 4, each four numbers from 0 to 1");
+            }
             hr.finish();
         }
         sr.finish();
@@ -4913,6 +4990,7 @@ void read_material(const Json& json, const std::string& path, Material& material
     mr.number("flutter", material.flutter, 0, 4);
     mr.boolean("two_sided", material.two_sided);
     mr.boolean("casts_shadow", material.casts_shadow);
+    read_glow(mr, material);
     mr.number("translucency", material.translucency, 0, 1);
     read_through_color(mr, material);
     mr.boolean("glass", material.glass);
@@ -6637,6 +6715,7 @@ void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer&
                 mr.number("flutter", item.material.flutter, 0, 4);
                 mr.boolean("two_sided", item.material.two_sided);
                 mr.boolean("casts_shadow", item.material.casts_shadow);
+                read_glow(mr, item.material);
                 mr.number("translucency", item.material.translucency, 0, 1);
                 read_through_color(mr, item.material);
                 mr.boolean("glass", item.material.glass);

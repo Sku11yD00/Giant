@@ -391,7 +391,6 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
         out.glass = true;
         out.two_sided = true;
         out.metallic = 0.0f;
-        out.emissive = {};
         // Bent by how thick it is: a 2.5 mm tumbler wall barely (0.05), a 2.5 cm glass block or
         // a solid paperweight fully (0.5). A cup's walls are thin, so it must not lens like a ball.
         out.refraction = std::clamp(m.thickness * 20.0f, 0.05f, 0.5f);
@@ -403,9 +402,7 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
         out.glass = true;
         out.two_sided = true;
         out.metallic = 0.0f;
-        out.emissive = {};
-        out.maps.emissive.clear(); // (glass draws neither: kept, they would only cost cooking)
-        out.maps.through.clear();
+        out.maps.through.clear(); // (glass draws none: kept, it would only cost cooking)
         out.through_color.reset();
         out.translucency = 0.0f;
         out.base_color = {1.0f + (m.base_color.x - 1.0f) * tint, 1.0f + (m.base_color.y - 1.0f) * tint,
@@ -2490,6 +2487,23 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& a
             }
         }
     }
+    // (The pink inner corners of a character's eyes, wet under the tear line's shells, which are not drawn.)
+    std::vector<std::vector<std::array<float, 4>>> eye_corners(sources.size());
+    float tears = 0.0f;
+    if (cc && in_parts) {
+        std::vector<u16> shells;
+        for (usize m = 0; m < imported.materials.size() && m < geometry::k_default_material; ++m) {
+            const CcMaterial* material = imported.materials[m].triangles != 0 ? cc_of(static_cast<u16>(m)) : nullptr;
+            if (material == nullptr || material->shader != CcShader::tearline || cc_tear_strength(*material) <= 0.0f) continue;
+            shells.push_back(static_cast<u16>(m));
+            tears = std::max(tears, cc_tear_strength(*material));
+        }
+        for (usize p = 0; p < sources.size() && !shells.empty(); ++p) {
+            const CcMaterial* material = sources[p].material != geometry::k_default_material ? cc_of(sources[p].material) : nullptr;
+            if (material == nullptr || material->shader != CcShader::skin) continue;
+            eye_corners[p] = cc_eye_corners(imported.mesh, imported.triangle_materials, sources[p].material, shells);
+        }
+    }
     step("clusters");
     if (stopped()) return fail(path + ": stopped");
     float top = 0.0f; // (the whole's: its parts bend in the wind as one)
@@ -2775,6 +2789,10 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& a
                 if (part.material->eye && !part.hidden && !std::isnan(lid_angles[p])) {
                     cc_lid_shade(*cc, name, lid_angles[p], openings[p][0], openings[p][1], *part.material->eye);
                     cc_tear_line(*cc, name, lid_angles[p], *part.material->eye);
+                }
+                if (part.material->skin && !eye_corners[p].empty()) {
+                    part.material->skin->shine.wet_spots = eye_corners[p];
+                    part.material->skin->shine.wet = tears;
                 }
                 // Eyelashes cast no shadow (world::Material::casts_shadow); drawn solid they keep theirs.
                 part.material->casts_shadow = !(part.cut_out && (material->lash_node || named_as_lashes(name)));

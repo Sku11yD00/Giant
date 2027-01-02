@@ -78,11 +78,20 @@ static const float k_gi_pi = 3.14159265;
 // its light word: `slot` its light_slot), over pi as the light
 // word holds it. Kept apart from the light word: what the voxel sends on,
 // not what pixels near it take again (the lamps light those themselves).
+// A voxel of something that glows holds its own light here instead (the top
+// bit: k_lamp_glows), for what sees it: reflections, the far field. Not for
+// the bounce light's cones: src/glow_lights.h's lights bring that, evenly,
+// where a few cones would find a small bright thing by chance.
+static const uint k_lamp_glows = 0x80000000u;
+uint voxel_lamp_word(VoxelWorld w, uint slot) {
+    return w.lamps_on != 0u ? write_buffer(w.lamps).Load(slot * 4) : 0u; // (else the descriptor is no lamp words: never loaded)
+}
+float3 lamp_light(uint word) { return (word & k_lamp_glows) == 0u ? unpack_light(word) : float3(0.0, 0.0, 0.0); }
+float3 lamp_glow(uint word) { return (word & k_lamp_glows) != 0u ? unpack_light(word) : float3(0.0, 0.0, 0.0); }
+static uint g_lamp_word = 0u; // what voxel_lamp read last: its glow is lamp_glow(g_lamp_word)
 float3 voxel_lamp(VoxelWorld w, uint slot) {
-    if (w.lamps_on == 0u) {
-        return float3(0.0, 0.0, 0.0); // (the descriptor is no lamp words then: never loaded)
-    }
-    return unpack_light(write_buffer(w.lamps).Load(slot * 4));
+    g_lamp_word = voxel_lamp_word(w, slot);
+    return lamp_light(g_lamp_word);
 }
 
 // What a filled voxel sends back (diffuse, the same every way), as shading
@@ -1000,6 +1009,7 @@ bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, 
         const uint lw = light.Load(slot * 4);
         const float3 lamp = voxel_lamp(w, slot);
         met += wt * voxel_opacity_now(w.stand_ins, packed) * float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
+        met.rgb += wt * voxel_opacity_now(w.stand_ins, packed) * lamp_glow(g_lamp_word);
     }
     return true;
 }
@@ -1134,6 +1144,7 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
                     const float3 lamp = voxel_lamp(w, slot);
                     const float alpha = k_reflection_alpha * voxel_opacity_now(w.stand_ins, packed) * fade;
                     color += (1.0 - a) * alpha * voxel_seen(f, packed, lw, lamp, dir);
+                    color += (1.0 - a) * alpha * lamp_glow(g_lamp_word);
                     a += (1.0 - a) * alpha;
                 }
             }

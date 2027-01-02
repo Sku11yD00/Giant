@@ -346,6 +346,7 @@ AssetDrop drop_target(const world::Scene& scene, const MeshLibrary* meshes, cons
         return drop;
     }
     drop.entity_name = e->name.empty() ? world::to_string(e->shape) : e->name;
+    drop.glows = !(e->material.emissive == Vec3{});
     drop.packed_map = !e->material.maps.roughness_metal.empty();
     if (e->person != 0) {
         drop.unpaintable = drop.entity_name + " is a person: set_person_look changes how people look";

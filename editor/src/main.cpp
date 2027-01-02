@@ -1458,7 +1458,8 @@ int run(const Options& options) {
             hour.on ? static_cast<float>(std::asin(std::clamp(static_cast<double>(world::sky_bodies(hour).sun.y), -1.0, 1.0)) * 57.29577951308232)
                      : state.scene.lighting.sun_elevation_degrees;
         const float cover = weather.shown() ? weather.shown()->cloud_cover : 0.0f;
-        const std::span<const render::LocalLight> scene_lights = editor::lit_at_night(scene_frame, std::max(editor::darkness_out(sun_degrees, cover), lit.eclipse.dark));
+        const std::span<const render::LocalLight> scene_lights = editor::lit_at_night(scene_frame, std::max(editor::darkness_out(sun_degrees, cover), lit.eclipse.dark),
+                                                                                          effects.clock());
         input.lighting = editor::weather_lighting(lit.lighting, weather.shown(), lit.daylight,
             editor::snow_in_view(weather.ground().snow_cover, weather_cover, state.render_settings.wet_surfaces),
             weather.shown() ? static_cast<float>(input.view.position.y) - weather.shown()->ground_level : 0.0f,

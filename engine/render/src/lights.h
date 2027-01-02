@@ -82,6 +82,8 @@ u32 light_slice(float depth);
 // The GPU record of one light (camera-relative).
 // A light's range as shaded (clamped; a rect's at least its own size across).
 float light_reach(const LocalLight& light);
+// Its own radius as the shaders soften it near by (a rect's: half its size), `range` its reach.
+float light_source(const LocalLight& light, float range);
 
 gpu::Light to_gpu(const LocalLight& light, const DVec3& camera);
 

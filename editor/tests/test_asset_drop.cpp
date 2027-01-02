@@ -60,9 +60,10 @@ GIANT_TEST("asset drop: a texture's file name says which map it paints") {
     GIANT_CHECK(map("Mat_OcclusionRoughnessMetallic.png") == "roughness_metal");
     GIANT_CHECK(map("rock-roughness.jpg") == "roughness" && map("crate_metallic.png") == "metallic" && map("Rock_Metalness_1001.png") == "metallic");
     GIANT_CHECK(map("crate_AO.png") == "occlusion" && map("leaf_opacity.png") == "opacity");
+    GIANT_CHECK(map("lamp_Emissive.png") == "emissive" && map("sign_emission_2k.jpg") == "emissive");
     // Maps no material takes.
     for (const char* none : {"rock_disp_4k.png", "rock_Height.png", "Rock_Displacement.exr", "bark_Bump.png", "Gloss.png",
-                             "rock_Specular.png", "lamp_Emissive.png", "Mat_MetallicSmoothness.png", "MaskMap.png", "rock_Cavity.png"}) {
+                             "rock_Specular.png", "Mat_MetallicSmoothness.png", "MaskMap.png", "rock_Cavity.png"}) {
         GIANT_CHECK(map(none).empty());
     }
 }
@@ -99,6 +100,13 @@ GIANT_TEST("asset drop: a model stands where it lands, a texture paints what it 
     const AssetUse packed = asset_drop(f.type("texture"), "t/bark_roughness.png", {{0, 0, 0}, 7, false, "Crate", "", true, true});
     GIANT_CHECK(packed.args["maps"]["roughness_metal"] == "" && packed.label.find("main part") != std::string::npos);
     GIANT_CHECK(asset_drop(f.type("texture"), "t/bark_height.png", {{0, 0, 0}, 7, false, "Crate", "", false, false}).command.empty());
+
+    // A glow map: what does not glow yet glows at 1, what does keeps its brightness.
+    AssetDrop sign{{0, 0, 0}, 7, false, "Sign", "", false, false};
+    const AssetUse lit = asset_drop(f.type("texture"), "t/sign_emissive.png", sign);
+    GIANT_CHECK(lit.args["maps"]["emissive"] == "t/sign_emissive.png" && lit.args["emissive"] == Json::array({1.0, 1.0, 1.0}));
+    sign.glows = true;
+    GIANT_CHECK(!asset_drop(f.type("texture"), "t/sign_emissive.png", sign).args.contains("emissive"));
 
     const AssetUse sound = asset_drop(f.type("sound"), "s/wind.wav", ground);
     GIANT_CHECK(sound.command.empty() && !sound.label.empty());

@@ -21,6 +21,7 @@ giant_module(render
     src/voxel_light.cpp
     src/voxel_bodies.cpp
     src/voxel_lamps.cpp
+    src/glow_lights.cpp
     src/voxel_ground.cpp
     src/bolt_shape.cpp
     src/exposure.cpp
@@ -178,6 +179,8 @@ giant_shaders(render
     shaders/post.slang:cs_histogram:compute:histogram_cs
     shaders/post.slang:cs_bloom_down:compute:bloom_down_cs
     shaders/post.slang:cs_dof:compute:dof_cs
+    shaders/post.slang:cs_local_grid:compute:local_grid_cs
+    shaders/post.slang:cs_local_blur:compute:local_blur_cs
     shaders/post.slang:cs_bloom_up:compute:bloom_up_cs
     shaders/post.slang:vs_main:vertex:post_vs
     shaders/post.slang:ps_main:pixel:post_ps
@@ -230,6 +233,7 @@ giant_module_tests(render
     tests/test_voxel_light.cpp
     tests/test_voxel_bodies.cpp
     tests/test_voxel_lamps.cpp
+    tests/test_glow_lights.cpp
     tests/test_voxel_ground.cpp
     tests/test_instance_store.cpp
     tests/test_foliage.cpp

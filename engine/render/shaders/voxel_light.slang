@@ -117,6 +117,28 @@ float3 lamp_on_voxel(VoxelWorld w, LocalLight lamp, float3 centre, float3 n, flo
     return blocked ? float3(0.0, 0.0, 0.0) : light;
 }
 
+// What a glowing surface's light (src/glow_lights.h) says a voxel sends out by itself: its brightness where the
+// voxel lies on it, as much as it covers of the voxel. None: it is not of it.
+float3 own_glow(LocalLight lamp, float3 centre, float3 n, float size) {
+    const float3 from = centre - lamp.position;
+    float area;
+    if (light_is_rect(lamp)) {
+        const float3 up = cross(lamp.right, lamp.direction);
+        if (dot(n, lamp.direction) < 0.5 || abs(dot(from, lamp.direction)) > 0.8 * size + 0.05 ||
+            abs(dot(from, lamp.right)) > lamp.half_width + 0.5 * size || abs(dot(from, up)) > lamp.half_height + 0.5 * size) {
+            return float3(0.0, 0.0, 0.0);
+        }
+        area = 4.0 * lamp.half_width * lamp.half_height;
+    } else {
+        if (length(from) > 1.2 * max(lamp.source_radius, 0.5 * size)) {
+            return float3(0.0, 0.0, 0.0);
+        }
+        area = k_gi_pi * lamp.source_radius * lamp.source_radius; // (what is seen of it)
+    }
+    const float3 bright = lamp.color / max(max(area, size * size), 1e-6);
+    return bright * min(1.0, 60.0 / max(bright.x, max(bright.y, max(bright.z, 1e-6)))); // (a word's most, its colour kept)
+}
+
 // --- Characters' bodies (src/voxel_bodies.h) --------------------------------
 //
 // The capsules a brick lists. One standing between a voxel and the sun
@@ -610,17 +632,39 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                          body_sunlit * f.sun_light.rgb * (once / k_gi_pi);
             }
         }
-        g_gathered[g_filled[j]] = pack_light(bounce, sun);
+        float3 glow = float3(0.0, 0.0, 0.0);
         if (push.lamps_on != 0u) {
             float3 lamp = float3(0.0, 0.0, 0.0);
+            float3 own = float3(0.0, 0.0, 0.0);
             ByteAddressBuffer lamps = read_buffer(push.lamp_lights);
             for (uint k = 0; k < head.w; ++k) {
-                const uint li = lamps.Load(push.lamp_entries_offset + (head.z + k) * 4);
-                lamp += lamp_on_voxel(w, load_light(lamps, push.lamp_lights_offset + li * k_light_bytes), centre, n,
-                                      size, origin, level);
+                const uint entry = lamps.Load(push.lamp_entries_offset + (head.z + k) * 4);
+                const uint at = push.lamp_lights_offset + (entry & 0x7FFFFFFFu) * k_light_bytes;
+                const LocalLight source = load_light(lamps, at);
+                if (entry >= 0x80000000u) { // (gpu::k_lamp_entry_own: what it sends is in another's light)
+                    own = max(own, own_glow(source, centre, n, size));
+                    continue;
+                }
+                const float3 sent = lamp_on_voxel(w, source, centre, n, size, origin, level);
+                // (A glowing surface's is no lamp's: what is near takes it from here, as bounce light.)
+                const uint glows_as = lamps.Load(at + k_light_glow_at);
+                if (glows_as != 0u) {
+                    glow += sent;
+                    if (glows_as == 2u) {
+                        continue; // (several as one: on no surface, gpu::k_light_glows_together)
+                    }
+                    own = max(own, own_glow(source, centre, n, size));
+                } else {
+                    lamp += sent;
+                }
             }
-            write_buffer(push.lamps).Store(slot * 4, pack_light(lamp, false));
+            // (Its own light in the lamps' place only where that is what is seen of it: a floor that glows
+            // faintly under a bright lamp still sends the lamp's light on.)
+            const float own_most = max(own.x, max(own.y, own.z));
+            const bool glows = own_most > 0.001 && own_most > 0.25 * max(lamp.x, max(lamp.y, lamp.z));
+            write_buffer(push.lamps).Store(slot * 4, pack_light(glows ? own : lamp, glows)); // (k_lamp_glows)
         }
+        g_gathered[g_filled[j]] = pack_light(bounce + glow, sun);
     }
     // Each face's own gather, averaged with its neighbours' (the brick's own are all here), and what that made
     // of them again.

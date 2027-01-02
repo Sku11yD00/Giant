@@ -18,6 +18,8 @@ bool usable(const LocalLight& l) {
            std::max({l.color.x, l.color.y, l.color.z}) > 0.0f;
 }
 
+DVec3 to_d(const Vec3& v) { return {v.x, v.y, v.z}; }
+
 // Grid g's cells are k_voxel_lamp_cell * 2^g across.
 double cell_size(u32 g) { return k_voxel_lamp_cell * static_cast<double>(u64{1} << g); }
 i64 cell_of(double v, double size) { return static_cast<i64>(std::floor(v / size)); }
@@ -166,17 +168,27 @@ void VoxelLamps::list(std::span<const LocalLight> lights, std::span<const gpu::L
         }
         if (picks.empty()) continue;
         j.lamp_first = static_cast<u32>(m_entries.size());
-        if (picks.size() > k_max_voxel_lamps && size / 8.0 >= k_voxel_lamp_merge) {
-            merge(j, picks, lights, lo, size, camera);
-            continue;
+        // Lamps and what glows (LocalLight::glow) apart: neither takes the other's places, nor is one with it.
+        const auto glows = std::partition(picks.begin(), picks.end(),
+                                          [&](const Pick& p) { return !lights[m_lamps[p.lamp].source].glow; });
+        for (const std::span<Pick> of : {std::span<Pick>(picks.begin(), glows), std::span<Pick>(glows, picks.end())}) {
+            if (of.empty()) continue;
+            if (of.size() > k_max_voxel_lamps && size / 8.0 >= k_voxel_lamp_merge) {
+                merge(of, lights, lo, size, camera);
+                continue;
+            }
+            if (of.size() > k_max_voxel_lamps && lights[m_lamps[of[0].lamp].source].glow) {
+                share_out(of, lights, lo, size, camera);
+                continue;
+            }
+            const usize keep = std::min<usize>(of.size(), k_max_voxel_lamps);
+            std::partial_sort(of.begin(), of.begin() + static_cast<std::ptrdiff_t>(keep), of.end(),
+                              [](const Pick& x, const Pick& y) {
+                                  return x.score != y.score ? x.score > y.score : x.lamp < y.lamp;
+                              });
+            for (usize k = 0; k < keep; ++k) m_entries.push_back(record(of[k].lamp, lights, camera));
         }
-        const usize keep = std::min<usize>(picks.size(), k_max_voxel_lamps);
-        std::partial_sort(picks.begin(), picks.begin() + static_cast<std::ptrdiff_t>(keep), picks.end(),
-                          [](const Pick& x, const Pick& y) {
-                              return x.score != y.score ? x.score > y.score : x.lamp < y.lamp;
-                          });
-        j.lamp_count = static_cast<u32>(keep);
-        for (usize k = 0; k < keep; ++k) m_entries.push_back(record(picks[k].lamp, lights, camera));
+        j.lamp_count = static_cast<u32>(m_entries.size()) - j.lamp_first;
     }
 }
 
@@ -197,7 +209,199 @@ void VoxelLamps::count(Lamp& lamp) {
     }
 }
 
-void VoxelLamps::merge(gpu::LightJob& j, std::span<const Pick> picks, std::span<const LocalLight> lights,
+namespace {
+
+// What a light of intensity 1 gives a brick (its middle, its size), on average over it: nothing behind a rect's face.
+double given_at(const DVec3& at, const Vec3& facing, bool rect, double range, double source, const DVec3& centre, double size) {
+    const DVec3 to = centre - at;
+    const double d2 = std::max(dot(to, to), 0.25 * size * size) + source * source;
+    const double q = dot(to, to) / std::max(range * range, 1e-9);
+    const double window = std::clamp(1.0 - q * q, 0.0, 1.0);
+    double cone = 1.0;
+    if (rect) {
+        const DVec3 way = to_d(facing);
+        const double front = dot(to, way);
+        const double half = 0.5 * size * (std::fabs(way.x) + std::fabs(way.y) + std::fabs(way.z));
+        // (The brick's part before the face, and how far before it that is.)
+        cone = (front >= half ? front : front <= -half ? 0.0 : (front + half) * (front + half) / (4.0 * half)) / std::sqrt(d2);
+    }
+    return std::min(cone, 1.0) * window * window / d2;
+}
+
+// ...and the same for one that reaches only part of it: its eighths each, averaged.
+double given(const DVec3& at, const Vec3& facing, bool rect, double range, double source, const DVec3& centre, double size) {
+    if (range > 2.0 * size) return given_at(at, facing, rect, range, source, centre, size);
+    double sum = 0.0;
+    for (u32 i = 0; i < 8; ++i) {
+        const DVec3 off{(i & 1u) != 0 ? 0.25 : -0.25, (i & 2u) != 0 ? 0.25 : -0.25, (i & 4u) != 0 ? 0.25 : -0.25};
+        sum += given_at(at, facing, rect, range, source, centre + off * size, 0.5 * size);
+    }
+    return sum / 8.0;
+}
+
+double along(const DVec3& v, u32 axis) { return axis == 0 ? v.x : axis == 1 ? v.y : v.z; }
+
+} // namespace
+
+VoxelLamps::Group VoxelLamps::group(u32 first, u32 count, const DVec3& centre) const {
+    Group g{first, count, 0.0, 0.0, 0, 0.0};
+    DVec3 lo{1e300, 1e300, 1e300}, hi{-1e300, -1e300, -1e300}, sum{};
+    for (u32 i = first; i < first + count; ++i) {
+        const Part& p = m_shares[i];
+        const DVec3& at = m_lamps[p.lamp].position;
+        g.score += p.score;
+        sum = sum + at * p.score;
+        lo = {std::min(lo.x, at.x), std::min(lo.y, at.y), std::min(lo.z, at.z)};
+        hi = {std::max(hi.x, at.x), std::max(hi.y, at.y), std::max(hi.z, at.z)};
+    }
+    if (count < 2) return g;
+    const DVec3 wide = hi - lo, middle = sum * (1.0 / g.score);
+    g.axis = wide.x >= wide.y && wide.x >= wide.z ? 0u : wide.y >= wide.z ? 1u : 2u;
+    g.middle = std::clamp(along(middle, g.axis), along(lo, g.axis), along(hi, g.axis));
+    g.worth = g.score * std::min(length(wide) / std::max(length(middle - centre), 1e-3), 4.0);
+    return g;
+}
+
+void VoxelLamps::share_out(std::span<const Pick> picks, std::span<const LocalLight> lights, const DVec3& lo, double size,
+                           const DVec3& camera) {
+    const DVec3 centre = lo + DVec3{size, size, size} * 0.5, hi = lo + DVec3{size, size, size};
+    const usize first = m_entries.size();
+    m_own.clear();
+    m_near.clear();
+    m_shares.clear();
+    m_groups.clear();
+    for (const Pick& p : picks) {
+        const Lamp& lamp = m_lamps[p.lamp];
+        const LocalLight& l = lights[lamp.source];
+        const bool rect = l.kind == LightKind::rect;
+        const double gives = given(lamp.position, l.direction, rect, lamp.range, light_source(l, lamp.range), centre, size);
+        // (One that lies in the brick is in its list whatever it gives it: its own voxels glow by it.)
+        if (rect ? distance2(lamp.position, lo, hi) <= std::pow(0.5 * double(std::max(l.width, l.height)) + 0.125 * size, 2.0)
+                 : distance2(lamp.position, lo, hi) <= std::pow(0.125 * size + double(l.source_radius), 2.0)) {
+            m_own.push_back({p.lamp, double(lamp.power)});
+        }
+        // (It may reach a corner only, and give the eighths' middles nothing.)
+        if (double(lamp.range) < size) m_near.push_back({p.lamp, std::max(gives, 1e-9) * double(lamp.power)});
+        if (!(gives > 0.0)) continue; // (its back to all of the brick)
+        u32 way = 0;
+        if (rect) {
+            const Vec3& d = l.direction;
+            const Vec3 a{std::fabs(d.x), std::fabs(d.y), std::fabs(d.z)};
+            way = a.x >= a.y && a.x >= a.z ? (d.x > 0.0f ? 1u : 2u) : a.y >= a.z ? (d.y > 0.0f ? 3u : 4u) : (d.z > 0.0f ? 5u : 6u);
+        }
+        m_shares.push_back({p.lamp, gives, gives * double(lamp.power), way});
+    }
+    // Those that reach only a part of the brick cost its other voxels nothing: alone, the ones that give most.
+    if (m_near.size() > k_max_voxel_near_glows) {
+        std::nth_element(m_near.begin(), m_near.begin() + k_max_voxel_near_glows, m_near.end(),
+                         [](const Pick& a, const Pick& b) { return a.score != b.score ? a.score > b.score : a.lamp < b.lamp; });
+        m_near.resize(k_max_voxel_near_glows);
+    }
+    for (const Pick& p : m_near) {
+        m_entries.push_back(record(p.lamp, lights, camera));
+        m_lamps[p.lamp].stamp = ~u64{0};
+    }
+    std::erase_if(m_shares, [this](const Part& p) { return m_lamps[p.lamp].stamp == ~u64{0}; });
+    std::sort(m_shares.begin(), m_shares.end(), [](const Part& a, const Part& b) { return a.way != b.way ? a.way < b.way : a.lamp < b.lamp; });
+    for (u32 i = 0; i < m_shares.size();) {
+        u32 end = i + 1;
+        while (end < m_shares.size() && m_shares[end].way == m_shares[i].way) ++end;
+        m_groups.push_back(group(i, end - i, centre));
+        i = end;
+    }
+    static_assert(k_max_voxel_lamps >= 7, "a light for each way at least");
+    // The one it matters most for in two, until the places are taken.
+    while (m_groups.size() < k_max_voxel_lamps) {
+        const auto most = std::max_element(m_groups.begin(), m_groups.end(), [](const Group& a, const Group& b) { return a.worth < b.worth; });
+        if (most == m_groups.end() || !(most->worth > 0.0)) break;
+        const Group g = *most;
+        const auto begin = m_shares.begin() + g.first;
+        const auto half = std::partition(begin, begin + g.count,
+                                         [&](const Part& p) { return along(m_lamps[p.lamp].position, g.axis) <= g.middle; });
+        const u32 left = static_cast<u32>(half - begin);
+        if (left == 0 || left == g.count) { // (rounding: no way to tell them apart)
+            most->worth = 0.0;
+            continue;
+        }
+        *most = group(g.first, left, centre);
+        m_groups.push_back(group(g.first + left, g.count - left, centre));
+    }
+    for (const Group& g : m_groups) {
+        const Part& one = m_shares[g.first];
+        if (g.count == 1) {
+            m_entries.push_back(record(one.lamp, lights, camera));
+            continue;
+        }
+        Vec3 total{}, facing{}, sent{};
+        DVec3 sum{};
+        for (u32 i = g.first; i < g.first + g.count; ++i) {
+            const Part& p = m_shares[i];
+            Lamp& lamp = m_lamps[p.lamp];
+            const LocalLight& l = lights[lamp.source];
+            total = total + l.color * static_cast<float>(l.intensity * p.gives);
+            sent = sent + l.color * l.intensity;
+            facing = facing + l.direction * static_cast<float>(p.score / g.score);
+            sum = sum + lamp.position * p.score;
+            count(lamp);
+        }
+        LocalLight merged;
+        merged.glow = true;
+        merged.kind = one.way != 0 ? LightKind::rect : LightKind::point;
+        merged.direction = one.way != 0 ? normalize_or_zero(facing) : facing;
+        merged.position = sum * (1.0 / g.score);
+        // Where they are: among them, or at the nearest of them where they lie at different depths (what
+        // is between could be inside a wall).
+        double apart = 1e300, deep = 0.0, spread = 0.0;
+        const DVec3 middle = merged.position;
+        for (u32 i = g.first; i < g.first + g.count; ++i) {
+            const DVec3 off = m_lamps[m_shares[i].lamp].position - middle;
+            deep = std::max(deep, one.way != 0 ? std::fabs(dot(off, to_d(merged.direction))) : length(off));
+            spread += dot(off, off) * m_shares[i].score / g.score;
+            if (length(off) < apart) {
+                apart = length(off);
+                merged.position = m_lamps[m_shares[i].lamp].position;
+            }
+        }
+        if (deep < 0.3) merged.position = middle;
+        double reach = 0.0;
+        for (u32 i = g.first; i < g.first + g.count; ++i) {
+            const Lamp& lamp = m_lamps[m_shares[i].lamp];
+            reach = std::max(reach, length(lamp.position - merged.position) + double(lamp.range));
+        }
+        merged.range = static_cast<float>(reach);
+        merged.source_radius = static_cast<float>(0.5 * std::sqrt(spread));
+        merged.width = merged.height = std::max(2.0f * merged.source_radius, 0.01f); // (a rect's is half its size)
+        const double source = light_source(merged, merged.range);
+        // As bright as gives the brick what they all do.
+        const double gives = given(merged.position, merged.direction, one.way != 0, reach, source, centre, size);
+        const float peak = std::max({total.x, total.y, total.z});
+        // (No more than they send: seen almost from behind, what it gives the brick tells nothing of how bright it is.)
+        const float sends = std::max({sent.x, sent.y, sent.z});
+        merged.intensity = static_cast<float>(std::min(double(peak) / std::max(gives, 1e-12), double(sends)));
+        if (!(peak > 0.0f) || !(merged.intensity > 0.0f)) {
+            m_entries.push_back(record(one.lamp, lights, camera));
+            continue;
+        }
+        merged.color = total * (1.0f / peak);
+        m_entries.push_back(static_cast<u32>(m_lights.size()));
+        m_lights.push_back(to_gpu(merged, camera));
+        m_lights.back().glow = gpu::k_light_glows_together;
+        ++m_merged;
+    }
+    if (m_own.size() > k_max_voxel_lamps) {
+        std::nth_element(m_own.begin(), m_own.begin() + k_max_voxel_lamps, m_own.end(),
+                         [](const Pick& a, const Pick& b) { return a.score != b.score ? a.score > b.score : a.lamp < b.lamp; });
+        m_own.resize(k_max_voxel_lamps);
+    }
+    const usize lit_by = m_entries.size();
+    for (const Pick& p : m_own) {
+        const u32 at = record(p.lamp, lights, camera);
+        const auto from = m_entries.begin() + static_cast<std::ptrdiff_t>(first), to = m_entries.begin() + static_cast<std::ptrdiff_t>(lit_by);
+        if (std::find(from, to, at) == to) m_entries.push_back(at | gpu::k_lamp_entry_own);
+    }
+}
+
+void VoxelLamps::merge(std::span<const Pick> picks, std::span<const LocalLight> lights,
                        const DVec3& lo, double size, const DVec3& camera) {
     // Lamps inside the brick reaching no further than an eighth of it are
     // merged by eighth; the rest (bigger, or from outside) keep their own,
@@ -270,11 +474,11 @@ void VoxelLamps::merge(gpu::LightJob& j, std::span<const Pick> picks, std::span<
         merged.intensity = peak;
         merged.color = total * (1.0f / peak);
         merged.source_radius = 0.0f;
+        merged.glow = lights[m_lamps[part[0]].source].glow;
         m_entries.push_back(static_cast<u32>(m_lights.size()));
         m_lights.push_back(to_gpu(merged, camera));
         ++m_merged;
     }
-    j.lamp_count = static_cast<u32>(m_entries.size()) - j.lamp_first;
 }
 
 } // namespace giant::render

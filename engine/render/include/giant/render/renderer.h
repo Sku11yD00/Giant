@@ -88,7 +88,8 @@ struct DepthSnapshot;   // src/light_occlusion.h
 struct MirrorView;      // src/mirror.h
 class LocalShadows;     // src/local_shadows.h
 struct LampBoundsReading; // src/local_shadows.h
-class VoxelLamps;       // src/voxel_lamps.h
+class VoxelLamps;
+class GlowLights;       // src/voxel_lamps.h
 class WaterSim;         // src/water_sim.h
 class VoxelBodies;      // src/voxel_bodies.h
 class ParticleRing;     // src/particles.h
@@ -550,6 +551,10 @@ struct Material {
     // It has a glow map, drawn or not yet (still cooking, streaming or failed): while
     // emissive_texture is none it gives off no light (`emissive` all over would be wrong).
     bool emissive_mapped = false;
+    // The glow map's average colour (linear), and whether what glows lights what is round it (the
+    // voxel world's light: "Glowing surfaces" in docs/architecture.md).
+    Vec3 emissive_average{1.0f, 1.0f, 1.0f};
+    bool glow_light = true;
     // The colour of the sun's light through a thin surface (`translucency`'s), in the base
     // colour's place when `through_tinted`: through_color times through_texture (sRGB, the
     // base colour's uvs; none: through_color alone). A leaf's light through it is yellower than
@@ -804,6 +809,7 @@ struct Decal {
     float roughness = 0.8f;
     float metallic = 0.0f;
     Vec3 emissive{};
+    u32 glow_from = 0; // the caller's own (the editor: 1 more than the material whose glow it follows); not read here
     DecalShape shape = DecalShape::disc;
     float softness = 0.1f; // edge fade, as a fraction of the stamp
     u32 seed = 0;          // varies splat and cracks
@@ -1306,6 +1312,9 @@ struct LocalLight {
     // Past half a metre only one about as large as this (within 3%): the thing carrying it, not a
     // room of one mesh round both. 0: all cast. (Skinned meshes always do.)
     float shadow_housing = 0.0f;
+    // A glowing surface's (src/glow_lights.h, made by the renderer): it lights voxels alone, and
+    // pixels take it from them as bounce light. (A lamp lights pixels itself.)
+    bool glow = false;
 };
 // Lights one frame shades at most (the nearest of FrameInput::lights in
 // view), and at most per cluster of the screen (the nearest again).
@@ -1607,6 +1616,9 @@ struct RenderSettings {
     // on them, so the ground in a character's shadow bounces none and a
     // sunlit one tints what is near. Off: none of it.
     bool gi_characters = true;
+    // What glows (a material's emissive) lights what is round it through the voxel world's light
+    // (global illumination on; src/glow_lights.h). Material::glow_light leaves one out.
+    bool glow_light = true;
     // Local lights (FrameInput::lights; lit views).
     bool local_lights = true;
     // Lights whose whole reach a finished frame's depth hid (behind walls, floors, hills) are
@@ -1699,6 +1711,15 @@ struct RenderSettings {
     bool exposure_bright = true;
     float exposure_speed_up = 3.0f;     // stops a second, 0 (held) to 100
     float exposure_speed_down = 1.5f;
+    // Local exposure (lit views): as the eye does, a bright place in the view (a window or a door
+    // seen from inside, the sky's glare on a street) is brought down and a dark one up, each by
+    // its own mean brightness round it, while the detail inside each stays as it is (post.slang,
+    // a bilateral grid made each frame: no history, no halo at the edge between them).
+    // local_exposure_highlights: of each stop a place is over middle grey, how much is taken back
+    // (0 to 1); local_exposure_shadows: of each stop under it, how much is given (0 to 1).
+    bool local_exposure = false;
+    float local_exposure_highlights = 0.25f;
+    float local_exposure_shadows = 0.1f;
     // Bloom (lit views): light spread round bright things as a lens does,
     // from the light before exposure blurred over six halvings of the
     // screen, mixed in as bloom_strength (0 to 1) of every pixel's light
@@ -2546,6 +2567,7 @@ struct RenderStats {
     // -16 to 8, exposure.h). For tuning the metering from a script; all 0 before the first.
     std::array<u32, 64> exposure_bins{};
     bool bloom = false;
+    bool local_exposure = false; // bright and dark places in the view each brought towards middle grey
     // HDR output (this frame): drawn into an HDR10 target, with the peak
     // and paper white used (nits).
     bool hdr = false;
@@ -2618,6 +2640,8 @@ struct RenderStats {
     u32 local_shadow_tiles = 0;   // tiles in use (of RendererDesc::local_shadow_tiles; quarters rounded up)
     u32 local_shadow_small = 0;   // of the lights shaded with shadows, those on small tiles
     u32 local_shadow_no_room = 0; // lights that cast but found no tiles this frame (the furthest)
+    u32 glowing = 0;              // instances that glow (RenderSettings::glow_light and global illumination on)
+    u32 glow_lights = 0;          // the lights made of them for the voxel world this frame
     u32 gi_lamps = 0;             // lamps lighting the voxel bricks lit this frame (global illumination)
     u32 gi_bodies = 0;            // characters' capsules taken by the voxel bricks lit this frame (gi_characters)
     bool glass = false;           // glass drawn this frame (an instance of it with its bounds in the view, hidden or not)
@@ -2811,6 +2835,15 @@ struct PictureLook {
     bool neutral = true; // nothing to do: the pass is as without it
 };
 PictureLook picture_look(const RenderSettings& settings);
+
+// Local exposure as the image's last pass takes it (RenderSettings' local_exposure*, kept in 0 to 1):
+// on only in lit views and with something to do.
+struct LocalExposure {
+    bool on = false;
+    float highlights = 0.0f; // of each stop a place is over middle grey, how much is taken back
+    float shadows = 0.0f;    // of each stop under it, how much is given
+};
+LocalExposure local_exposure(const RenderSettings& settings);
 
 // The colour-blind filter as the image's last pass takes it: bits 6 and 7
 // of its flags the kind, bits 8 to 15 the strength in 255ths (0: no filter).
@@ -3539,6 +3572,8 @@ private:
     rhi::PipelineHandle m_histogram;
     rhi::PipelineHandle m_bloom_down;
     rhi::PipelineHandle m_dof_pass;
+    rhi::PipelineHandle m_local_grid_pass; // local exposure: the grid, then spread
+    rhi::PipelineHandle m_local_blur_pass;
     rhi::PipelineHandle m_ao_gtao;
     rhi::PipelineHandle m_ao_denoise;
     rhi::TextureHandle m_ao_raw; // half size: cs_gtao's, then cs_denoise's into m_ao
@@ -3752,6 +3787,9 @@ private:
     // Depth of field's blurred light at half size (a: how blurred, 0 to 1); made with the frame's
     // targets whether it is on or not, so turning it on makes nothing.
     rhi::TextureHandle m_dof;
+    rhi::TextureHandle m_local_grid; // local exposure's grid: (cells across x bins) by cells down
+    rhi::TextureHandle m_local_blur; // and spread
+    u32 m_local_cells_x = 0;
     u32 m_bloom_width[k_bloom_halvings] = {};
     u32 m_bloom_height[k_bloom_halvings] = {};
     // (Blurry reflections make their levels in m_bloom_downs too, before
@@ -3920,6 +3958,9 @@ private:
     bool m_voxel_lamps_failed = false;
     bool m_voxel_lamps_seen = false; // some frame has had lamps under global illumination
     std::unique_ptr<VoxelLamps> m_voxel_lamp_lists;
+    std::unique_ptr<GlowLights> m_glow_lights;
+    std::unique_ptr<LightBins> m_glow_bins; // for the light in the air
+    std::vector<LocalLight> m_voxel_lit_by; // this frame's lamps and glows
     u32 m_gi_lamps = 0; // lamps listed this frame
     std::unique_ptr<VoxelBodies> m_voxel_body_lists;
     u32 m_gi_bodies = 0; // bodies listed this frame
