@@ -96,7 +96,8 @@ std::optional<std::string> check_groups(std::span<const Group> groups, std::span
                                         std::span<const Person> people);
 const Group* find_group(std::span<const Group> groups, std::string_view name);
 // How `from` feels about `to` (-100 to 100): 100 for itself, what it lists, else 0 (and 0 when
-// either is "" or `from` is not there). Not the same both ways unless set so.
+// either is "" or `from` is not there). A scan by name: fine for rules and tools, not per pair of
+// people every frame (build a table by group number for that). Not the same both ways unless set so.
 float group_relation(std::span<const Group> groups, std::string_view from, std::string_view to);
 // What a feeling means for what one does on meeting the other: at or under k_enemy_at an enemy
 // (attacks on sight), over k_ally_over an ally (helps), else neutral (leaves it be).
@@ -108,7 +109,7 @@ constexpr GroupStance group_stance(float relation) {
 }
 // One of the shares by weight, from a roll (any u32: the same roll, the same one); null for none.
 const GroupShare* pick_share(std::span<const GroupShare> shares, u32 roll);
-// "<group> <number>", the group's name cut to fit k_max_name_bytes.
+// "<group> <number>", the group's name cut to fit k_max_name_bytes (never within a character).
 std::string group_member_name(std::string_view group, u64 number);
 // The people a spawn makes (`count` of them, ids from `first_id` rising, named from
 // `first_number` on), or what is wrong (no place with its tag, too many, ids run out). Each
@@ -116,7 +117,9 @@ std::string group_member_name(std::string_view group, u64 number);
 // id), so a member has them whatever else is made; where it stands from `seed` and its number
 // (a disc of the spawn's radius about its centre, or in turn at each place with its tag, within
 // 0.8 of the place's radius, its home that place, facing its way). `ground` (when given) says
-// the ground's height at x, z (none: the centre's or the place's height is kept).
+// the ground's height at x, z for a spread in the open (none: the centre's height is kept); at
+// tagged places the place's own height is kept. A group check_group refuses, or a member
+// check_person would refuse (as past the world's edge), is an error. Radius 0 puts all on one spot.
 std::variant<std::vector<Person>, std::string> group_spawn_people(const Group& group, const GroupSpawn& spawn,
                                                                   std::span<const Place> places, PersonId first_id,
                                                                   u64 first_number, u32 seed, u32 count,

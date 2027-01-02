@@ -5333,6 +5333,10 @@ void read_people(Reader& root, std::vector<Place>& places, std::vector<PersonLoo
                                "and its group's name";
                 return;
             }
+            if (of_mod && row.size() == 12) { // (a mod world keeps no groups to name)
+                error = path + ": a mod's people have no group";
+                return;
+            }
             Person p;
             p.id = row[0].get<PersonId>();
             p.name = row[1].get<std::string>();

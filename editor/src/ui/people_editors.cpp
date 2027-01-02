@@ -508,6 +508,13 @@ bool PeopleEditors::draw_head(Kind kind, const std::vector<T>& list, usize at, P
     if (ImGui::SmallButton("Remove")) {
         const std::vector<Person>& people = m_state.scene.people;
         const auto have = std::count_if(people.begin(), people.end(), [&](const Person& p) { return p.*words.field == one.name; });
+        if constexpr (std::is_same_v<T, Group>) {
+            // A group goes with its members, in one undo step (up to what one step takes).
+            if (have != 0 && have <= static_cast<std::ptrdiff_t>(world::k_max_spawned)) {
+                m_remove_members = {one.name, static_cast<usize>(have)};
+                return true;
+            }
+        }
         if (have != 0) {
             m_error = std::to_string(have) + (have == 1 ? " person has this " : " people have this ") + words.have + ". Give them another first.";
         } else {
@@ -515,7 +522,20 @@ bool PeopleEditors::draw_head(Kind kind, const std::vector<T>& list, usize at, P
         }
         return true;
     }
-    item_help("Remove", "Takes it away, once nobody has it. Undo brings it back.");
+    item_help("Remove", std::is_same_v<T, Group> ? "Takes it away, with its members when it has any (asked first). Undo brings it back."
+                                                  : "Takes it away, once nobody has it. Undo brings it back.");
+    if constexpr (std::is_same_v<T, Group>) {
+        if (m_remove_members && m_remove_members->first == one.name) {
+            ImGui::TextWrapped("Remove \"%s\" and its %zu people?", plain(one.name).c_str(), m_remove_members->second);
+            if (ImGui::SmallButton("Remove them all")) {
+                run("remove_group", {{"name", one.name}, {"with_people", true}});
+                m_remove_members.reset();
+                return true;
+            }
+            beside(button_width("Keep them"));
+            if (ImGui::SmallButton("Keep them")) m_remove_members.reset();
+        }
+    }
     return false;
 }
 
@@ -1386,7 +1406,15 @@ void PeopleEditors::draw_groups() {
 
     ImGui::SeparatorText("Feelings about other groups");
     if (groups.size() < 2) hint("Make another group to set how this one feels about it.");
-    for (const Group& other : groups) {
+    // Only the rows in view are drawn (a scene may have 256 groups).
+    const float row = ImGui::GetFrameHeightWithSpacing();
+    const int others = static_cast<int>(groups.size()) - 1;
+    if (others > 0) ImGui::BeginChild("feelings", ImVec2(0.0f, row * static_cast<float>(std::min(others, 10)) + 4.0f), ImGuiChildFlags_None);
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(groups.size()), row);
+    while (clipper.Step())
+    for (int gi = clipper.DisplayStart; gi < clipper.DisplayEnd; ++gi) {
+        const Group& other = groups[static_cast<usize>(gi)];
         if (other.name == g.name) continue;
         auto it = std::find_if(g.relations.begin(), g.relations.end(), [&](const world::GroupRelation& r) { return r.group == other.name; });
         float value = it == g.relations.end() ? 0.0f : it->value;
@@ -1402,6 +1430,7 @@ void PeopleEditors::draw_groups() {
                               "The other's feeling back is set on its own page.");
         ImGui::PopID();
     }
+    if (others > 0) ImGui::EndChild();
 
     ImGui::SeparatorText("Spawn rules");
     std::optional<usize> gone_rule;
@@ -1409,9 +1438,11 @@ void PeopleEditors::draw_groups() {
     for (usize i = 0; i < g.spawns.size(); ++i) {
         GroupSpawn& sp = g.spawns[i];
         ImGui::PushID(static_cast<int>(i));
-        const std::string text = plain(sp.name) + ": " + std::to_string(sp.count) +
-                                 (sp.tag.empty() ? " within " + std::to_string(static_cast<int>(sp.radius)) + " m" : " at places tagged " + sp.tag);
-        if (ImGui::TreeNodeEx("##spawn", ImGuiTreeNodeFlags_SpanAvailWidth, "%s", text.c_str())) {
+        // (Formatted in place: no strings made a frame for each rule.)
+        const bool open = sp.tag.empty()
+                              ? ImGui::TreeNodeEx("##spawn", ImGuiTreeNodeFlags_SpanAvailWidth, "%s: %u within %d m", sp.name.c_str(), sp.count, static_cast<int>(sp.radius))
+                              : ImGui::TreeNodeEx("##spawn", ImGuiTreeNodeFlags_SpanAvailWidth, "%s: %u at places tagged %s", sp.name.c_str(), sp.count, sp.tag.c_str());
+        if (open) {
             if (const std::optional<std::string> typed = text_box("Rule", sp.name, world::k_max_tag_bytes)) {
                 const std::string to = word_of(*typed);
                 if (to.empty() || std::any_of(g.spawns.begin(), g.spawns.end(), [&](const GroupSpawn& o) { return &o != &sp && o.name == to; })) {
@@ -1426,8 +1457,8 @@ void PeopleEditors::draw_groups() {
             sp.count = static_cast<u32>(std::clamp(count, 1, static_cast<int>(world::k_max_spawned)));
             done |= ImGui::IsItemDeactivatedAfterEdit();
             item_help("How many", "Members it makes each time (at most 4096).");
-            if (choose("At places tagged", sp.tag, "Anywhere in the ring", Typed::no, tags())) done = true;
-            item_help("At places tagged", "Members are made at these places in turn (a base's beds, a camp's posts), each living there. None: anywhere in the ring.");
+            if (choose("At places tagged", sp.tag, "Anywhere in the disc", Typed::no, tags())) done = true;
+            item_help("At places tagged", "Members are made at these places in turn (a base's beds, a camp's posts), each living there. None: anywhere within the radius.");
             double centre[3] = {sp.centre.x, sp.centre.y, sp.centre.z};
             room_for_numbers("Middle");
             if (ImGui::DragScalarN("Middle", ImGuiDataType_Double, centre, 3, 0.1f, nullptr, nullptr, "%.1f")) sp.centre = {centre[0], centre[1], centre[2]};

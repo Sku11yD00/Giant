@@ -186,7 +186,7 @@ GIANT_TEST("group commands: stress, 65,536 people spawned in 4,096s stay quick t
     GIANT_CHECK(f.state.scene.people.size() == world::k_max_people && f.members("Horde") == world::k_max_people);
     GIANT_CHECK(!f.run("spawn_group", {{"group", "Horde"}, {"count", 1}}).ok); // the scene is full
     // A call of 4,096 is a command, not a frame's work, but it must never be a long stall: well under
-    // 100 ms on a slow machine with sanitizers (it is a few ms in a release build).
+    // 400 ms on a slow machine with sanitizers (it is a few ms in a release build).
     GIANT_CHECK(worst_ms < 400.0);
     {
         const test::Work work;
@@ -203,4 +203,28 @@ GIANT_TEST("group commands: stress, 65,536 people spawned in 4,096s stay quick t
     }
     for (int step = 0; step < 17; ++step) GIANT_CHECK(f.run("undo").ok); // the rename, then each spawn
     GIANT_CHECK(f.state.scene.people.empty() && world::find_group(f.state.scene.groups, "Horde") != nullptr);
+}
+
+GIANT_TEST("group commands: review findings: a rename never lists itself, big groups go in steps, a tag given means any place") {
+    Fixture f;
+    GIANT_CHECK(f.run("set_group", {{"name", "Red"}, {"looks", {share("thug")}}}).ok);
+    // Renamed while listing its own old name: refused (it would list itself and the scene would not load).
+    GIANT_CHECK(!f.run("set_group", {{"name", "Red"}, {"new_name", "Crimson"}, {"relations", {{{"group", "Red"}, {"value", 5}}}}}).ok);
+    GIANT_CHECK(world::find_group(f.state.scene.groups, "Red") != nullptr);
+    // A rule with a radius and no tag; another tag given for one call, no radius: any place with it.
+    GIANT_CHECK(f.run("set_group", {{"name", "Red"}, {"spawns", {{{"name", "street"}, {"count", 3}, {"centre", at(0, 0, 0)}, {"radius", 5}}}}}).ok);
+    const ai::CommandResult beds = f.run("spawn_group", {{"group", "Red"}, {"spawn", "street"}, {"tag", "bed"}});
+    GIANT_CHECK(beds.ok);
+    for (const world::Person& p : f.state.scene.people) GIANT_CHECK(p.home.starts_with("bed "));
+    // More members than one step takes: refused, saying how.
+    for (int i = 0; i < 2; ++i) GIANT_CHECK(f.run("spawn_group", {{"group", "Red"}, {"count", 4096}}).ok);
+    const ai::CommandResult big = f.run("remove_group", {{"name", "Red"}, {"with_people", true}});
+    GIANT_CHECK(!big.ok && big.error.find("remove_people") != std::string::npos);
+    // A multi-byte name near the limit: members' names stay whole letters and the scene saves and loads.
+    std::string long_name;
+    for (int i = 0; i < 63; ++i) long_name += "\xc3\xa9";
+    GIANT_CHECK(f.run("set_group", {{"name", long_name}, {"looks", {share("boss")}}}).ok);
+    GIANT_CHECK(f.run("spawn_group", {{"group", long_name}, {"count", 12}}).ok);
+    world::Scene loaded;
+    GIANT_CHECK(!world::load_scene(world::save_scene(f.state.scene), loaded).has_value() && loaded.people.size() == f.state.scene.people.size());
 }

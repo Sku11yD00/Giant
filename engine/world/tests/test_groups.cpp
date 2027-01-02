@@ -1,6 +1,7 @@
 // Groups of people (world/people.h, scene.h Group): checking them, how one
 // feels about another, picking by weight, spawning members by rule, and
 // saving them with the scene and the world.
+#include "giant/world/mods.h"
 #include "giant/world/people.h"
 
 #include "giant_test.h"
@@ -160,7 +161,7 @@ GIANT_TEST("groups: shares are picked by weight, the same roll the same pick") {
     GIANT_CHECK(group_member_name(std::string(k_max_name_bytes, 'x'), 4096).size() == k_max_name_bytes);
 }
 
-GIANT_TEST("groups: a spawn in a ring makes members on the ground, the same each time") {
+GIANT_TEST("groups: a spawn in a disc makes members on the ground, the same each time") {
     Group g = gang("Red");
     g.routines = {{"guard", 1.0f}, {"roam", 1.0f}};
     GroupSpawn s;
@@ -297,4 +298,103 @@ GIANT_TEST("groups: saved and loaded with the scene and the world, every field; 
     refused([](Scene& s) { s.groups[0].looks[0].name = "elf"; }, "no person look named \"elf\"");
     refused([](Scene& s) { s.groups[1].name = "Red Gang"; }, "two groups are named");
     refused([](Scene& s) { s.groups[0].spawns[0].count = 0; }, "groups[0].spawns[0]");
+}
+
+GIANT_TEST("groups: spawning never makes what cannot be saved or loaded") {
+    // A name cut to fit is never cut within a character (the save would refuse the text).
+    std::string long_name = "a";
+    for (int i = 0; i < 63; ++i) long_name += "\xc3\xa9"; // é: 127 bytes
+    for (u64 number : {1ull, 12ull, 4096ull}) {
+        const std::string name = group_member_name(long_name, number);
+        GIANT_CHECK(name.size() <= k_max_name_bytes && name.ends_with(" " + std::to_string(number)));
+        const std::string kept = name.substr(0, name.rfind(' '));
+        GIANT_CHECK(kept.size() % 2 == 1); // "a" and whole é's only
+    }
+    Scene scene;
+    scene.person_looks = {look("thug"), look("boss")};
+    scene.routines = {routine("guard")};
+    scene.behaviours = {behaviour("fights")};
+    Group g = gang("x");
+    g.name = long_name;
+    scene.groups = {g};
+    GroupSpawn s;
+    s.name = "here";
+    s.radius = 3.0f;
+    scene.people = spawned(g, s, {}, 1, 3u, 20);
+    scene.next_person_id = 21;
+    Scene loaded;
+    GIANT_CHECK(!load_scene(save_scene(scene), loaded).has_value() && loaded.people == scene.people);
+    // Past the world's edge: refused, not made.
+    s.centre = {1e8, 0.0, 0.0};
+    s.radius = 1000.0f;
+    GIANT_CHECK(std::holds_alternative<std::string>(group_spawn_people(g, s, {}, 1, 1, 3u, 50)));
+    // A group check_group refuses (no weight to pick a look by): refused, not a crash.
+    Group none = gang("none");
+    for (GroupShare& l : none.looks) l.weight = 0.0f;
+    s.centre = {};
+    GIANT_CHECK(std::holds_alternative<std::string>(group_spawn_people(none, s, {}, 1, 1, 3u, 5)));
+}
+
+GIANT_TEST("groups: at tagged places members keep the place's height, in the open they stand on the ground") {
+    std::vector<Place> places = {post("roof", 0, 0, "post")};
+    places[0].position.y = 12.0; // a post on a roof
+    Group g = gang("Guard");
+    GroupSpawn s;
+    s.name = "posts";
+    s.tag = "post";
+    const auto ground = [](double, double) -> std::optional<double> { return 1.0; };
+    auto made = group_spawn_people(g, s, places, 1, 1, 9u, 4, ground);
+    for (const Person& p : std::get<std::vector<Person>>(made)) GIANT_CHECK(p.position.y == 12.0);
+    s.tag.clear();
+    s.radius = 5.0f;
+    made = group_spawn_people(g, s, places, 1, 1, 9u, 4, ground);
+    for (const Person& p : std::get<std::vector<Person>>(made)) GIANT_CHECK(p.position.y == 1.0);
+    // How a group missing feels: 0, even about itself.
+    GIANT_CHECK(group_relation({}, "Ghost", "Ghost") == 0.0f);
+}
+
+GIANT_TEST("groups: people rows old and new load; wrong ones and too many are refused") {
+    Scene with;
+    with.person_looks = {look("v")};
+    with.routines = {routine("r")};
+    std::string base = save_scene(with);
+    base = base.substr(0, base.rfind('}'));
+    const auto error = [&](const std::string& more) {
+        Scene out;
+        const auto e = load_scene(base + more + "}", out);
+        return e ? e->message : std::string();
+    };
+    const std::string red = R"(,"groups":[{"name":"Red","color":[1,0,0],"looks":[{"name":"v","weight":1}]}])";
+    // 9, 10 and 11 columns (older files) and 12 with a group.
+    GIANT_CHECK(error(R"(,"people":{"next_id":3,"list":[[2,"a","v","",0,0,0,0,5]]})") == "");
+    GIANT_CHECK(error(R"(,"people":{"next_id":3,"list":[[2,"a","v","",0,0,0,0,5,"r"]]})") == "");
+    GIANT_CHECK(error(R"(,"people":{"next_id":3,"list":[[2,"a","v","",0,0,0,0,5,"",""]]})").find("people.list[0]") != std::string::npos);
+    GIANT_CHECK(error(red + R"(,"people":{"next_id":3,"list":[[2,"a","v","",0,0,0,0,5,"","","Red"]]})") == "");
+    GIANT_CHECK(error(red + R"(,"people":{"next_id":3,"list":[[2,"a","v","",0,0,0,0,5,"","",""]]})").find("people.list[0]") != std::string::npos);
+    GIANT_CHECK(error(R"(,"people":{"next_id":3,"list":[[2,"a","v","",0,0,0,0,5,"","","Red"]]})").find("Red") != std::string::npos);
+    // Too many: groups, looks in one, spawns, a spawn's count, relations.
+    const auto group = [](const std::string& name, const std::string& looks_list, const std::string& spawns, const std::string& relations) {
+        return R"({"name":")" + name + R"(","color":[1,0,0],"relations":[)" + relations + R"(],"looks":[)" + looks_list +
+               R"(],"spawns":[)" + spawns + "]}";
+    };
+    std::string many;
+    for (usize i = 0; i <= k_max_groups; ++i) many += std::string(i ? "," : "") + group("g" + std::to_string(i), R"({"name":"v","weight":1})", "", "");
+    GIANT_CHECK(error(R"(,"groups":[)" + many + "]") != "");
+    std::string shares;
+    for (usize i = 0; i <= k_max_group_shares; ++i) shares += (i ? "," : "") + std::string(R"({"name":"v","weight":1})");
+    GIANT_CHECK(error(R"(,"groups":[)" + group("g", shares, "", "") + "]") != "");
+    const auto spawn = [](usize i, u32 count) {
+        return R"({"name":"s)" + std::to_string(i) + R"(","count":)" + std::to_string(count) + R"(,"centre":[0,0,0],"radius":1})";
+    };
+    std::string spawns;
+    for (usize i = 0; i <= k_max_group_spawns; ++i) spawns += std::string(i ? "," : "") + spawn(i, 1);
+    GIANT_CHECK(error(R"(,"groups":[)" + group("g", R"({"name":"v","weight":1})", spawns, "") + "]") != "");
+    GIANT_CHECK(error(R"(,"groups":[)" + group("g", R"({"name":"v","weight":1})", spawn(0, 1), "") + "]") == "");
+    GIANT_CHECK(error(R"(,"groups":[)" + group("g", R"({"name":"v","weight":1})", spawn(0, k_max_spawned + 1), "") + "]") != "");
+    std::string relations;
+    for (usize i = 0; i < k_max_groups; ++i) relations += std::string(i ? "," : "") + R"({"group":"o)" + std::to_string(i) + R"(","value":1})";
+    GIANT_CHECK(error(R"(,"groups":[)" + group("g", R"({"name":"v","weight":1})", "", relations) + "]") != "");
+    // A mod keeps no groups: its people name none.
+    ModWorld mod;
+    GIANT_CHECK(load_mod_world(R"({"format":"giant-mod-world","version":1,"people":{"list":[[1,"a","v","",0,0,0,0,5,"","","Red"]]}})", mod).has_value());
 }

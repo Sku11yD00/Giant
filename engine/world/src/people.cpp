@@ -543,9 +543,9 @@ const Group* find_group(std::span<const Group> groups, std::string_view name) {
 
 float group_relation(std::span<const Group> groups, std::string_view from, std::string_view to) {
     if (from.empty() || to.empty()) return 0.0f;
-    if (from == to) return k_most_relation;
     const Group* g = find_group(groups, from);
     if (g == nullptr) return 0.0f;
+    if (from == to) return k_most_relation;
     for (const GroupRelation& r : g->relations) {
         if (r.group == to) return r.value;
     }
@@ -566,7 +566,12 @@ const GroupShare* pick_share(std::span<const GroupShare> shares, u32 roll) {
 
 std::string group_member_name(std::string_view group, u64 number) {
     const std::string tail = " " + std::to_string(number);
-    return std::string(group.substr(0, k_max_name_bytes - tail.size())) + tail;
+    usize keep = std::min(group.size(), k_max_name_bytes - tail.size());
+    // Never cut a character in two: step back to the start of one.
+    if (keep < group.size()) {
+        while (keep > 0 && (static_cast<unsigned char>(group[keep]) & 0xc0) == 0x80) --keep;
+    }
+    return std::string(group.substr(0, keep)) + tail;
 }
 
 std::variant<std::vector<Person>, std::string> group_spawn_people(const Group& group, const GroupSpawn& spawn,
@@ -574,7 +579,7 @@ std::variant<std::vector<Person>, std::string> group_spawn_people(const Group& g
                                                                   u64 first_number, u32 seed, u32 count,
                                                                   const std::function<std::optional<double>(double, double)>& ground) {
     if (count < 1 || count > k_max_spawned) return "count must be from 1 to " + std::to_string(k_max_spawned);
-    if (group.looks.empty()) return std::string("the group has no looks");
+    if (auto bad = check_group(group)) return "the group: " + *bad;
     if (u64{first_id} + count > k_mod_person_base) return std::string("this scene has run out of person ids");
     // At places with the tag: those within the radius (any with radius 0), in the scene's order.
     std::vector<const Place*> at;
@@ -604,11 +609,12 @@ std::variant<std::vector<Person>, std::string> group_spawn_people(const Group& g
         p.look = pick_share(group.looks, mix(p.seed, 1))->name;
         if (const GroupShare* r = pick_share(routines, mix(p.seed, 2))) p.routine = r->name;
         if (const GroupShare* b = pick_share(behaviours, mix(p.seed, 3))) p.behaviour = b->name;
-        // Where: a spot in a disc, the same for the same seed and member.
-        const u32 a = mix(seed, 2 * i + 11), b = mix(seed, 2 * i + 12);
+        // Where: a spot in a disc, the same for the same seed and member (one stream a member).
+        const u32 r = mix(seed, i);
+        const u32 a = mix(r, 11), b = mix(r, 12);
         DVec3 middle = spawn.centre;
         double radius = spawn.radius;
-        p.yaw = static_cast<float>(unit(mix(seed, 3 * i + 7)) * 360.0 - 180.0);
+        p.yaw = static_cast<float>(unit(mix(r, 13)) * 360.0 - 180.0);
         if (!at.empty()) {
             const Place& place = *at[i % at.size()];
             p.home = place.name;
@@ -618,9 +624,11 @@ std::variant<std::vector<Person>, std::string> group_spawn_people(const Group& g
         }
         const double d = radius * std::sqrt(unit(a)), angle = unit(b) * k_tau;
         p.position = {middle.x + d * std::cos(angle), middle.y, middle.z + d * std::sin(angle)};
-        if (ground) {
+        // On the ground when spread in the open; at a tagged place its own height (an upstairs bed, a roof post).
+        if (ground && at.empty()) {
             if (const std::optional<double> y = ground(p.position.x, p.position.z)) p.position.y = *y;
         }
+        if (auto bad = check_person(p)) return "member " + std::to_string(i + 1) + ": " + *bad;
         out.push_back(std::move(p));
     }
     return out;

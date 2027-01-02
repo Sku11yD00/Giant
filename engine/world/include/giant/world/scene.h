@@ -1847,7 +1847,7 @@ struct Person {
 // members are made of: the looks, routines and behaviours they may have,
 // each with a weight (a member has one, picked by its seed). Its spawns are
 // rules that make members at once (people.h group_spawn_people; the
-// `spawn_group` command): so many in a ring about a point, or at the
+// `spawn_group` command): so many in a disc about a point, or at the
 // places with a tag (a base's beds, a checkpoint's posts), each member then
 // living there.
 constexpr usize k_max_groups = 256;
@@ -1873,7 +1873,7 @@ struct GroupSpawn {
     u32 count = 10;      // members it makes (1 to k_max_spawned)
     // Where: `tag` given, at the places with that tag (within `radius` of `centre`,
     // or anywhere with radius 0), shared out in turn, each member's home the place it
-    // is at; else in a ring of `radius` about `centre` (metres, 0 to 100000).
+    // is at; else in a disc of `radius` about `centre` (metres, 0 to 100000).
     DVec3 centre;
     float radius = 10.0f;
     std::string tag;

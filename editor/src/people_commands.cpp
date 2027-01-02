@@ -532,6 +532,15 @@ void apply(world::Scene& scene, const PeopleChange& change, bool forward) {
     edit_listed(scene.behaviours, change.behaviour, world::k_max_behaviours, &Person::behaviour, ListedBy::behaviour);
     // A group taken out with its members: they go first (a group people are in is never taken out).
     const bool group_goes = change.group.any && !(forward ? change.group.after : change.group.before);
+    if (group_goes) {
+        // Someone else still in it (put there outside the history): none of it is done, not half.
+        const std::string& gone = forward ? change.group.before->name : change.group.after->name;
+        const std::vector<Person>& leaving = forward ? change.out : change.in;
+        const bool others = std::any_of(scene.people.begin(), scene.people.end(), [&](const Person& p) {
+            return p.group == gone && std::none_of(leaving.begin(), leaving.end(), [&](const Person& l) { return l.id == p.id; });
+        });
+        if (others) return;
+    }
     if (group_goes) swap_people(scene, forward ? change.out : change.in, forward ? change.in : change.out);
     if (apply(scene.groups, change.group, forward, world::k_max_groups, scene.people, &Person::group)) {
         // Others feel about it as before.
@@ -1269,7 +1278,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
          "the same member, the same pick). `relations`: how it feels about other groups, -100 (kill on "
          "sight) to 100 (as its own); one not listed is 0 (set_group_relation sets one, both ways if asked). "
          "`player`: how it feels about the player. `spawns`: rules that make members at once "
-         "(spawn_group): so many in a ring about a point, or in turn at the places with a tag, each then "
+         "(spawn_group): so many in a disc about a point, or in turn at the places with a tag, each then "
          "living there. People join with create_people / set_person `group`. Saved with the scene or the "
          "world (at most 256). Undoable.",
          object_schema({"name"},
@@ -1315,6 +1324,11 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
                      spawn.name = j["name"].get<std::string>();
                      read_spawn(j, spawn);
                      group.spawns.push_back(std::move(spawn));
+                 }
+             }
+             if (had != nullptr && args.contains("new_name")) {
+                 for (const world::GroupRelation& r : group.relations) {
+                     if (r.group == had->name) return CommandResult::failure("relations names the group itself (by its old name)");
                  }
              }
              if (std::string bad = renamed(args, groups, had == nullptr, group, state.scene, &Person::group); !bad.empty()) return CommandResult::failure(bad);
@@ -1401,7 +1415,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
     add(registry,
         {"remove_group",
          "Removes a group (by name); other groups stop listing it. Refused while people are in it, unless "
-         "`with_people` (then its members go too, all in the same undo step). Undoable.",
+         "`with_people` (then its members go too, all in the same undo step; at most 4096 of them). Undoable.",
          object_schema({"name"}, {{"name", name_schema("The group.")},
                                   {"with_people", {{"type", "boolean"}, {"description", "Its members are removed with it (default false)."}}}}),
          false,
@@ -1416,6 +1430,10 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
              if (!change.out.empty() && !args.value("with_people", false)) {
                  return CommandResult::failure(std::to_string(change.out.size()) + " people are in the group \"" + name +
                                                "\": give them another (set_person), remove them, or give with_people");
+             }
+             if (change.out.size() > k_most_a_call) {
+                 return CommandResult::failure(std::to_string(change.out.size()) + " people are in the group "" + name + "": at most " +
+                                               std::to_string(k_most_a_call) + " go in one step; remove some first (remove_people)");
              }
              if (std::any_of(change.out.begin(), change.out.end(), [](const Person& p) { return p.id >= world::k_mod_person_base; })) {
                  return CommandResult::failure("a mod's people are in the group \"" + name + "\": it stays while the mod is on");
@@ -1479,7 +1497,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
          "by one of its `spawn` rules, or by the fields given (`count`, `centre`, `radius`, `tag`, "
          "`routines`, `behaviours`; a rule's own changed by those given). Each member gets a look, "
          "routine and behaviour by the group's weights from its seed, a name (the group's and a number), "
-         "and a place: in a ring of `radius` about `centre`, on the ground where it is loaded, or in turn "
+         "and a place: in a disc of `radius` about `centre`, on the ground where it is loaded, or in turn "
          "at each place with `tag` (its home then). Returns their `ids`. One undo step.",
          object_schema({"group"}, spawn_group_props),
          false,
@@ -1495,7 +1513,8 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
                  if (it == group->spawns.end()) return CommandResult::failure("the group \"" + name + "\" has no spawn named \"" + rule + "\"");
                  spawn = *it;
                  Json given = args;
-                 if (!given.contains("radius")) given["radius"] = spawn.radius; // (the rule's, not a default)
+                 // (The rule's radius, not a default; with another tag given, any of its places.)
+                 if (!given.contains("radius")) given["radius"] = given.contains("tag") ? 0.0f : spawn.radius;
                  read_spawn(given, spawn);
              } else {
                  spawn.name = "now";

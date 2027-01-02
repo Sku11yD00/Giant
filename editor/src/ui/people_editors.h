@@ -18,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace giant::editor {
@@ -43,7 +44,7 @@ public:
     // Groups (a gang, a guard): what its members are made of, how it feels about others, its spawn rules.
     void draw_groups();
     static constexpr usize k_kinds_counted = 4; // looks, routines, behaviours, groups
-    // One person's name, look, home, routine, behaviour and start, and Remove.
+    // One person's name, look, home, routine, behaviour, group and start, and Remove.
     void draw_person(const world::Person& person);
     // The button that puts one more person in front of the camera: its id when it did.
     std::optional<world::PersonId> draw_add_person();
@@ -76,7 +77,7 @@ private:
     // False when refused: why, shown at the top of the tab until the next that is not.
     bool run(const char* command, const ai::Json& args);
     void show_error();
-    // How many people have each look, routine and behaviour: counted a share a frame.
+    // How many people have each look, routine, behaviour and group: counted a share a frame.
     void count_people();
     usize people_with(Kind kind, const std::string& name) const;
     // The names, one to pick. Its place in the list, or none (there are none).
@@ -119,6 +120,8 @@ private:
     Draft<world::Behaviour> m_behaviour_draft;
     Draft<world::Group> m_group_draft;
     int m_quick_count = 20; // members Spawn here makes
+    // A group asked to go with its members: its name and how many (asked first).
+    std::optional<std::pair<std::string, usize>> m_remove_members;
     Draft<world::Person> m_person_draft;
     std::string m_new_look; // what the next person added looks like ("": the first)
     int m_open_part = -1;   // the day's part to open next
