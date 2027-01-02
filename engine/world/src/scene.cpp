@@ -778,7 +778,7 @@ Scene::Scene(const Scene& other)
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
       routines(other.routines), behaviours(other.behaviours), routes(other.routes),
       particle_looks(other.particle_looks), effects(other.effects), cutscenes(other.cutscenes),
-      sound_emitters(other.sound_emitters), reverb_zones(other.reverb_zones), look_zones(other.look_zones), building_sets(other.building_sets), weather_zones(other.weather_zones), weather_everywhere(other.weather_everywhere), weather_on_lens(other.weather_on_lens), icicles(other.icicles),
+      sound_emitters(other.sound_emitters), reverb_zones(other.reverb_zones), look_zones(other.look_zones), building_sets(other.building_sets), models(other.models), weather_zones(other.weather_zones), weather_everywhere(other.weather_everywhere), weather_on_lens(other.weather_on_lens), icicles(other.icicles),
       m_character_animations(other.m_character_animations),
       m_character_animations_stamp(other.m_character_animations_stamp), m_entities(other.m_entities),
       m_index(other.m_index),
@@ -794,7 +794,7 @@ Scene::Scene(Scene&& other) noexcept
       routines(std::move(other.routines)), behaviours(std::move(other.behaviours)), routes(std::move(other.routes)),
       particle_looks(std::move(other.particle_looks)),
       effects(std::move(other.effects)), cutscenes(std::move(other.cutscenes)),
-      sound_emitters(std::move(other.sound_emitters)), reverb_zones(std::move(other.reverb_zones)), look_zones(std::move(other.look_zones)), building_sets(std::move(other.building_sets)), weather_zones(std::move(other.weather_zones)), weather_everywhere(other.weather_everywhere), weather_on_lens(other.weather_on_lens), icicles(other.icicles), m_character_animations(std::move(other.m_character_animations)),
+      sound_emitters(std::move(other.sound_emitters)), reverb_zones(std::move(other.reverb_zones)), look_zones(std::move(other.look_zones)), building_sets(std::move(other.building_sets)), models(std::move(other.models)), weather_zones(std::move(other.weather_zones)), weather_everywhere(other.weather_everywhere), weather_on_lens(other.weather_on_lens), icicles(other.icicles), m_character_animations(std::move(other.m_character_animations)),
       m_character_animations_stamp(other.m_character_animations_stamp), m_entities(std::move(other.m_entities)),
       m_index(std::move(other.m_index)), m_next_id(other.m_next_id), m_damage(std::move(other.m_damage)),
       m_kept_kits(std::move(other.m_kept_kits)), m_game(std::move(other.m_game)),
@@ -868,6 +868,7 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         reverb_zones = std::move(other.reverb_zones);
         look_zones = std::move(other.look_zones);
         building_sets = std::move(other.building_sets);
+        models = std::move(other.models);
         weather_zones = std::move(other.weather_zones);
         weather_everywhere = other.weather_everywhere;
         weather_on_lens = other.weather_on_lens;
@@ -1991,6 +1992,31 @@ Json building_sets_json(std::span<const BuildingSet> sets) {
             pieces.push_back(std::move(piece));
         }
         one["pieces"] = std::move(pieces);
+        list.push_back(std::move(one));
+    }
+    return list;
+}
+
+// A model plainly: its points as one flat list of numbers (x y z, millimetre-rounded where that is exact
+// enough), each face its corners, and its colour only where a model has more than one.
+Json models_json(std::span<const Model> models) {
+    Json list = Json::array();
+    for (const Model& m : models) {
+        Json points = Json::array();
+        for (const Vec3& p : m.points) {
+            for (const float v : {p.x, p.y, p.z}) points.push_back(v);
+        }
+        Json faces = Json::array();
+        for (const ModelFace& f : m.faces) faces.push_back(f.corners);
+        Json one{{"name", m.name}, {"points", std::move(points)}, {"faces", std::move(faces)}};
+        Json colours = Json::array();
+        for (const Vec3& c : m.colours) colours.push_back({c.x, c.y, c.z});
+        one["colours"] = std::move(colours);
+        if (std::any_of(m.faces.begin(), m.faces.end(), [](const ModelFace& f) { return f.colour != 0; })) {
+            Json face_colours = Json::array();
+            for (const ModelFace& f : m.faces) face_colours.push_back(f.colour);
+            one["face_colours"] = std::move(face_colours);
+        }
         list.push_back(std::move(one));
     }
     return list;
@@ -3340,6 +3366,7 @@ std::string save_scene(const Scene& scene) {
     if (!scene.reverb_zones.empty()) out["reverb_zones"] = reverb_zones_json(scene.reverb_zones);
     if (!scene.look_zones.empty()) out["look_zones"] = look_zones_json(scene.look_zones);
     if (!scene.building_sets.empty()) out["building_sets"] = building_sets_json(scene.building_sets);
+    if (!scene.models.empty()) out["models"] = models_json(scene.models);
     if (!scene.weather_zones.empty()) out["weather_zones"] = weather_zones_json(scene.weather_zones);
     if (scene.weather_everywhere) out["weather_everywhere"] = true;
     if (scene.weather_on_lens != 0.0f) out["weather_on_lens"] = scene.weather_on_lens;
@@ -4594,6 +4621,79 @@ void read_building_sets(Reader& root, std::vector<BuildingSet>& out, std::string
         if (r.ok()) {
             if (const std::string bad = building_set_problem(b); !bad.empty()) r.fail("", bad);
         }
+    });
+}
+
+void read_models(Reader& root, std::vector<Model>& out, std::string& error) {
+    read_named_list(root, "models", k_max_models, out, error, [&](Reader& r, const std::string&, Model& m) {
+        r.string("name", m.name, true, k_max_name_bytes);
+        const Json* points = r.get("points", true);
+        const Json* faces = r.get("faces", true);
+        const Json* colours = r.get("colours", false);
+        const Json* face_colours = r.get("face_colours", false);
+        if (!r.ok()) return;
+        const auto number = [](const Json& j) { return j.is_number() ? std::optional<double>(j.get<double>()) : std::nullopt; };
+        if (!points->is_array() || points->size() % 3 != 0 || points->size() / 3 > k_max_model_points) {
+            r.fail("points", "must be x y z numbers, at most " + std::to_string(k_max_model_points) + " points");
+            return;
+        }
+        m.points.resize(points->size() / 3);
+        for (usize i = 0; i < m.points.size(); ++i) {
+            const auto x = number((*points)[3 * i]), y = number((*points)[3 * i + 1]), z = number((*points)[3 * i + 2]);
+            if (!x || !y || !z) {
+                r.fail("points", "must be numbers");
+                return;
+            }
+            m.points[i] = {static_cast<float>(*x), static_cast<float>(*y), static_cast<float>(*z)};
+        }
+        if (!faces->is_array() || faces->size() > k_max_model_faces) {
+            r.fail("faces", "must be an array of at most " + std::to_string(k_max_model_faces));
+            return;
+        }
+        m.faces.resize(faces->size());
+        for (usize f = 0; f < faces->size(); ++f) {
+            const Json& corners = (*faces)[f];
+            if (!corners.is_array() || corners.size() > k_max_face_corners) {
+                r.fail("faces", "each must be an array of points");
+                return;
+            }
+            for (const Json& c : corners) {
+                if (!c.is_number_unsigned() || c.get<u64>() >= m.points.size()) {
+                    r.fail("faces", "face " + std::to_string(f) + " names no point");
+                    return;
+                }
+                m.faces[f].corners.push_back(static_cast<u32>(c.get<u64>()));
+            }
+        }
+        if (colours != nullptr) {
+            if (!colours->is_array() || colours->empty() || colours->size() > k_max_model_colours) {
+                r.fail("colours", "must be 1 to " + std::to_string(k_max_model_colours) + " [r, g, b]");
+                return;
+            }
+            m.colours.clear();
+            for (const Json& c : *colours) {
+                if (!c.is_array() || c.size() != 3 || !c[0].is_number() || !c[1].is_number() || !c[2].is_number()) {
+                    r.fail("colours", "each must be [r, g, b]");
+                    return;
+                }
+                m.colours.push_back({c[0].get<float>(), c[1].get<float>(), c[2].get<float>()});
+            }
+        }
+        if (face_colours != nullptr) {
+            if (!face_colours->is_array() || face_colours->size() != m.faces.size()) {
+                r.fail("face_colours", "must be one colour a face");
+                return;
+            }
+            for (usize f = 0; f < m.faces.size(); ++f) {
+                const Json& c = (*face_colours)[f];
+                if (!c.is_number_unsigned() || c.get<u64>() >= m.colours.size()) {
+                    r.fail("face_colours", "face " + std::to_string(f) + " names no colour");
+                    return;
+                }
+                m.faces[f].colour = static_cast<u8>(c.get<u64>());
+            }
+        }
+        if (const std::string bad = model_problem(m); !bad.empty()) r.fail("", bad);
     });
 }
 
@@ -7330,6 +7430,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     read_reverb_zones(root, scene.reverb_zones, error);
     read_look_zones(root, scene.look_zones, error);
     read_building_sets(root, scene.building_sets, error);
+    read_models(root, scene.models, error);
     read_weather_zones(root, scene.weather_zones, error);
     root.boolean("weather_everywhere", scene.weather_everywhere);
     root.number("weather_on_lens", scene.weather_on_lens, 0, 1);
@@ -7502,6 +7603,7 @@ std::string save_world_index(const WorldIndex& world) {
     if (!world.reverb_zones.empty()) out["reverb_zones"] = reverb_zones_json(world.reverb_zones);
     if (!world.look_zones.empty()) out["look_zones"] = look_zones_json(world.look_zones);
     if (!world.building_sets.empty()) out["building_sets"] = building_sets_json(world.building_sets);
+    if (!world.models.empty()) out["models"] = models_json(world.models);
     if (!world.weather_zones.empty()) out["weather_zones"] = weather_zones_json(world.weather_zones);
     if (world.weather_everywhere) out["weather_everywhere"] = true;
     if (world.weather_on_lens != 0.0f) out["weather_on_lens"] = world.weather_on_lens;
@@ -7603,6 +7705,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
     read_reverb_zones(root, world.reverb_zones, error);
     read_look_zones(root, world.look_zones, error);
     read_building_sets(root, world.building_sets, error);
+    read_models(root, world.models, error);
     read_weather_zones(root, world.weather_zones, error);
     root.boolean("weather_everywhere", world.weather_everywhere);
     root.number("weather_on_lens", world.weather_on_lens, 0, 1);

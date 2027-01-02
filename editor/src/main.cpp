@@ -1179,6 +1179,7 @@ int run(const Options& options) {
         if (mesh == nullptr) return std::nullopt;
         return mesh->chop != nullptr ? mesh->chop->break_at : 0.0f;
     };
+    physics.before_flush = [&state] { editor::follow_made_meshes(state); };
     physics.take_frame_changes = [&scene_frame] { return scene_frame.take_for_followers(); };
     editor::register_animation_cards(commands, state);
     editor::EditorPanels panels(commands, state, log_history);
@@ -1389,6 +1390,7 @@ int run(const Options& options) {
         // should no longer draw.
         if (!play.playing()) meshes.poll(); // (what is read in the background, handed over a little a frame: never in play)
         meshes.follow_animations(state.scene);
+        editor::follow_made_meshes(state); // (before whoever asks how large a changed thing is: who finds the way, the wind)
         animation.follow_now(state.scene, meshes, state.scene.untaken_changes());
         cloth.follow(state.scene, state.scene.untaken_changes());
         ropes.follow(state.scene, state.scene.untaken_changes());

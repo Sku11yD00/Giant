@@ -46,7 +46,7 @@ Json triple(double limit, const char* description) {
 DVec3 dvec3(const Json& j) { return {j[0].get<double>(), j[1].get<double>(), j[2].get<double>()}; }
 Json json(const DVec3& v) { return Json::array({v.x, v.y, v.z}); }
 
-constexpr std::array<const char*, 5> k_tool_names = {"pick", "position", "rotation", "scale", "build"};
+constexpr std::array<const char*, 6> k_tool_names = {"pick", "position", "rotation", "scale", "build", "blockout"};
 
 } // namespace
 
@@ -62,7 +62,8 @@ Json tool_json(const ViewportTool& t) {
             {"build_storeys", t.build_storeys}, {"build_roof", t.build_roof}, {"build_pitch", t.build_pitch}, {"build_overhang", t.build_overhang},
             {"build_roof_edges", t.build_roof_edges},
             {"build_roof_shape", t.build_roof_shape}, {"build_windows", t.build_windows}, {"build_door", t.build_door},
-            {"build_stairs", t.build_stairs}};
+            {"build_stairs", t.build_stairs}, {"blockout_shape", t.blockout_shape}, {"blockout_colour", t.blockout_colour},
+            {"blockout_figure", t.blockout_figure}, {"blockout_height", t.blockout_height}};
 }
 
 Json pause_json(const EditorState& state) {
@@ -413,9 +414,13 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
          "round them (build_building: `build_storeys` storeys, 1 to 50, floors, and a roof at `build_pitch` degrees "
          "unless `build_roof` is false, `build_roof_shape` auto, flat, gable or hip, `build_overhang` metres past the walls, with `build_roof_edges` the set's trim or gutter along its eaves; windows every `build_windows`th wall, "
          "0 to 16, 0 none; `build_door`; `build_stairs`); clicking the first point again builds the room or closes the walls; Shift: sides at "
-         "eighths of a turn, whole modules long; Backspace takes the last point back, Esc all. Any part, all checked first. View state: not undoable. Returns the tool as it is now.",
+         "eighths of a turn, whole modules long; Backspace takes the last point back, Esc all. The blockout tool (key G, blockout.h): a drag on any surface draws a block's footprint on the grid (`snap_position` apart; Ctrl held: off it; Shift: square), the mouse then pulls its height and a click puts it down (add_block) as `blockout_shape` (box, ramp, stairs, cylinder, doorway, window, arch, room; keys 1 to 8) coloured `blockout_colour`, a person's height (1.8 m) drawn beside it while `blockout_figure`; `blockout_height` the height the next starts at. The picked block's faces carry squares: drag one to push or pull that face on the grid (set_block push), Shift-drag to pull a new box out of it; [ and ] halve and double the grid, T turns the picked block a quarter turn. Any part, all checked first. View state: not undoable. Returns the tool as it is now.",
          Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
-             "tool": {"type": "string", "enum": ["pick", "position", "rotation", "scale", "build"]},
+             "tool": {"type": "string", "enum": ["pick", "position", "rotation", "scale", "build", "blockout"]},
+             "blockout_shape": {"type": "string", "enum": ["box", "ramp", "stairs", "cylinder", "doorway", "window", "arch", "room"]},
+             "blockout_colour": {"type": "string", "enum": ["grey", "floor", "wall", "cover", "climb", "hazard", "water", "goal"]},
+             "blockout_figure": {"type": "boolean"},
+             "blockout_height": {"type": "number", "minimum": 0.01, "maximum": 10000},
              "build_set": {"type": "string", "minLength": 1, "maxLength": 128},
              "build_mode": {"type": "string", "enum": ["walls", "building"]},
              "build_pitch": {"type": "number", "minimum": 5, "maximum": 75},
@@ -478,6 +483,10 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
              if (args.contains("build_windows")) t.build_windows = args["build_windows"].get<u32>();
              if (args.contains("build_door")) t.build_door = args["build_door"].get<bool>();
              if (args.contains("build_stairs")) t.build_stairs = args["build_stairs"].get<bool>();
+             if (args.contains("blockout_shape")) t.blockout_shape = args["blockout_shape"].get<std::string>();
+             if (args.contains("blockout_colour")) t.blockout_colour = args["blockout_colour"].get<std::string>();
+             if (args.contains("blockout_figure")) t.blockout_figure = args["blockout_figure"].get<bool>();
+             if (args.contains("blockout_height")) t.blockout_height = args["blockout_height"].get<float>();
              // (Building with no set named: the first there is.)
              const bool gone = std::none_of(state.scene.building_sets.begin(), state.scene.building_sets.end(),
                                             [&](const world::BuildingSet& b) { return b.name == t.build_set; });

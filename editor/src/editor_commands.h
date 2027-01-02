@@ -385,10 +385,10 @@ struct FreeInShares {
     }
 };
 
-// The viewport's tool (the toolbar's Pick, Position, Rotation, Scale and Build; Q, W, E, R, B) and its steps
-// (set_viewport_tool). View state, not undoable.
+// The viewport's tool (the toolbar's Pick, Position, Rotation, Scale, Build and Blockout; Q, W, E, R, B, G) and its
+// steps (set_viewport_tool). View state, not undoable.
 struct ViewportTool {
-    enum class Kind : u8 { pick, position, rotation, scale, build };
+    enum class Kind : u8 { pick, position, rotation, scale, build, blockout };
     Kind kind = Kind::position;  // pick: a click picks, no handles shown; build: clicks draw walls (below)
     bool local = false;      // the handles along the thing's own axes (else the world's)
     bool snap = false;       // moves in steps (Ctrl held while dragging does the other)
@@ -418,6 +418,14 @@ struct ViewportTool {
     u32 build_windows = 2;
     bool build_door = true;
     bool build_stairs = true;
+    // The blockout tool (blockout.h): a drag on any surface draws a block's footprint on the grid (snap_position
+    // apart), the mouse then pulls its height and a click puts it down (add_block); the picked block's faces are
+    // pushed and pulled by the squares on them (set_block push). Its shape (1 to 8), the colour new blocks take,
+    // whether a person's height is drawn beside what is drawn, and the height the last block took (the next starts so).
+    std::string blockout_shape = "box";
+    std::string blockout_colour = "grey";
+    bool blockout_figure = true;
+    float blockout_height = 3.0f;
 };
 const char* tool_name(ViewportTool::Kind kind);
 
@@ -874,6 +882,12 @@ std::optional<std::string> unsavable_while_played(const EditorState& state);
 
 // Registers every editor command. Asserts on a bad registration (a bug).
 void register_editor_commands(ai::CommandRegistry& registry, EditorState& state);
+// Every frame, before anything follows what changed (and before a raycast between frames, PhysicsState::before_flush): the made meshes ("@block/", "@model/") of entities added or changed that
+// the library does not have are made: let go since (MeshLibrary::superseded) and brought back by any command's
+// undo, or come with a part of the world (model_commands.cpp).
+void follow_made_meshes(EditorState& state);
+// A scene just read: what names another version of a model than the scene has draws the one it has.
+void models_as_now(world::Scene& scene);
 // The scene, lighting and camera commands (scene_commands.cpp).
 void register_scene_commands(ai::CommandRegistry& registry, EditorState& state);
 // What breaks, burns and is marked takes the scene's amounts (world::Destruction): each frame, and at once
@@ -1086,6 +1100,9 @@ void register_sound_commands(ai::CommandRegistry& registry, EditorState& state);
 void register_look_zone_commands(ai::CommandRegistry& registry, EditorState& state);
 // Building sets and placing their pieces by role (building_commands.cpp).
 void register_building_commands(ai::CommandRegistry& registry, EditorState& state);
+// Blockout: blocks, their export to Blender and the pieces made there brought back (blockout_commands.cpp).
+void register_blockout_commands(ai::CommandRegistry& registry, EditorState& state);
+void register_model_commands(ai::CommandRegistry& registry, EditorState& state);
 // A building piece's mesh file cut to break as what it is made of (brick in courses, glass in shards...),
 // as a kit's pieces: the file whole first, then its pieces, each solid by its own shape (a window's wall
 // round its hole, not across it), all standing as `fit` puts the file. None with why (a made mesh, a file
