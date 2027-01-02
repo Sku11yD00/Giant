@@ -1900,8 +1900,8 @@ ImportedMaterial read_material(const cgltf_data& data, const cgltf_material& m, 
 }
 
 // A file of animations with no skinned mesh (a skeleton and its clips): its skeleton is its skin's
-// (one no mesh uses; of several, as a body and its clothes each have theirs, the one of the most
-// joints), else every node its animations move and every node above them.
+// (one no mesh uses; of several, as a body and its clothes each have theirs, the one they move
+// most), else every node its animations move and every node above them.
 bool import_animations_alone(const cgltf_data& data, Importer& importer, ImportResult& result) {
     cgltf_skin made{};
     std::vector<cgltf_node*> nodes;
