@@ -16,6 +16,11 @@
 namespace giant::render {
 
 inline constexpr u32 k_water_waves = 8;
+// The sun's shafts under water are looked up on round walls about the line to the sun (water.slang's
+// k_shaft_walls, metres from it), at so many angles round it.
+inline constexpr std::array<float, 8> k_shaft_walls = {0.35f, 0.6f, 1.0f, 1.6f, 2.5f, 3.9f, 6.0f, 9.0f};
+inline constexpr u32 k_shaft_angles = 256;
+inline constexpr usize k_shaft_beams = k_shaft_walls.size() * k_shaft_angles;
 // Running water carries its waves along for this long, from two starts half
 // of it apart, each faded in and out (water.slang: a flow map's two phases).
 inline constexpr float k_water_flow_period = 2.0f;
@@ -88,9 +93,10 @@ struct WaterBatch {
 // bad number, is dropped; a look's numbers are kept in range (a bad one:
 // the default's); a vertex's look past the looks given takes the default.
 // `under_seas`: how many of the caller's indices come before the seas
-// (WaterBatch::under_seas: how many of the kept ones those are).
+// (WaterBatch::under_seas: how many of the kept ones those are). `seconds`: the water's
+// clock, for how far each look's litter has been carried.
 WaterBatch pack_water(std::span<const WaterVertex> vertices, std::span<const u32> indices,
-                      std::span<const WaterLook> looks, const DVec3& camera, usize under_seas = 0);
+                      std::span<const WaterLook> looks, const DVec3& camera, usize under_seas = 0, double seconds = 0.0);
 
 // Running water's clock at `seconds`: seconds into its cycle (0 to
 // k_water_flow_period; worked out in double, so it keeps its precision late on).
@@ -119,7 +125,7 @@ float water_whitecaps(const Vec3& velocity);
 float water_whitecap_z(float share);
 
 // A look as the GPU holds it, its numbers kept in range (a bad one: the default's).
-gpu::WaterLook pack_water_look(const WaterLook& look);
+gpu::WaterLook pack_water_look(const WaterLook& look, double seconds = 0.0);
 
 // Whether any of the near plane lies under the surface `level_relative`
 // metres above (or, negative, below) the camera: the view looking along
@@ -127,6 +133,8 @@ gpu::WaterLook pack_water_look(const WaterLook& look);
 // of view, `aspect` its width over its height, `near_plane` metres out.
 // (Its lowest corner: the plane is flat.)
 bool near_plane_under(const Quat& orientation, float tan_y, float aspect, float near_plane, double level_relative);
+// Whether any of it lies over that surface (its highest corner). Both: the waterline crosses the picture.
+bool near_plane_over(const Quat& orientation, float tan_y, float aspect, float near_plane, double level_relative);
 
 // The waves at `seconds` under wind `velocity` (m/s; the sea's waves grow
 // with it, longest about where a sea under that wind peaks, with a little
@@ -135,6 +143,11 @@ bool near_plane_under(const Quat& orientation, float tan_y, float aspect, float 
 // pattern keeps its millimetres and does not jump as the camera moves.
 // Deep water's waves: a wave k radians a metre long moves at sqrt(g k) / k.
 std::array<gpu::WaterWave, k_water_waves> water_waves(const Vec3& velocity, double seconds, const DVec3& camera);
+// How much the waves bend (their curvature, a metre) where the beam down each wall at each angle came through the
+// surface, `level` metres over the eye: k_shaft_beams of them, a wall after another at each angle. `to_sun`: unit, up.
+void water_shaft_beams(std::span<const gpu::WaterWave> waves, const Vec3& to_sun, float level, std::span<float> out);
+// The wind `velocity` cut to a breath of it, which raises waves of 2 m at most (a bad number: a calm).
+Vec3 still_water_wind(const Vec3& velocity);
 
 // The sea's swell (FrameInput::swell) at `seconds` as the GPU takes it,
 // camera-relative to `camera`: each wave's phase there worked out in double,

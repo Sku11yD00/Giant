@@ -67,6 +67,7 @@ std::optional<std::string> check_water(const Water& w) {
     if (!in_unit(w.absorption, 10.0f)) return "absorption values must be from 0 to 10 a metre";
     if (!std::isfinite(w.turbidity) || w.turbidity < 0.0f || w.turbidity > 1.0f) return "turbidity must be from 0 to 1";
     if (!std::isfinite(w.waves) || w.waves < 0.0f || w.waves > 4.0f) return "waves must be from 0 to 4";
+    if (!std::isfinite(w.litter) || w.litter < 0.0f || w.litter > 1.0f) return "litter must be from 0 to 1";
     if (!std::isfinite(w.bed_depth) || w.bed_depth < 0.0f || w.bed_depth > k_most_water_bed) return "bed_depth must be from 0 to 50 metres";
     if (w.outline.size() > k_max_water_points || w.path.size() > k_max_water_points) {
         return "at most " + std::to_string(k_max_water_points) + " points";
@@ -426,6 +427,13 @@ float swell_most(const Swell& swell) {
 
 float swell_scale(const Water& water) {
     return std::isfinite(water.waves) ? std::clamp(water.waves, 0.0f, 4.0f) : 0.0f;
+}
+
+float shoal_share(float depth, float scale) {
+    const float s = depth / (2.5f * std::max(scale, 0.25f)); // (water.slang's k_shoal_depth, k_shoal_rise)
+    if (!(s > 0.0f)) return 0.0f;
+    if (s >= 1.0f) return 1.0f;
+    return s * s * (3.0f - 2.0f * s) * (1.0f + 0.3f * 4.0f * s * (1.0f - s) * (1.0f - s));
 }
 
 double water_fetch(const Water& water) {
