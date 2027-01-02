@@ -1492,7 +1492,8 @@ int run(const Options& options) {
         // play does not begin with it still filling in.)
         if (loading)
             input.settings.voxel_ms_per_frame = std::max(input.settings.voxel_ms_per_frame, editor::GameMenus::k_loading_voxel_ms);
-        fish.add_to(scene_frame, state.render_settings.water);
+        // (Nothing for a scene without water; once it has some, room for all of them, seen or not.)
+        if (!state.scene.water.empty()) fish.add_to(scene_frame, state.render_settings.water);
         input.instances = scene_frame.instances;
         input.cells = scene_frame.cells;
         input.materials = scene_frame.materials;
