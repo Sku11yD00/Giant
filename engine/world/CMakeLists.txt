@@ -33,6 +33,7 @@ giant_module(world
   src/cutscene.cpp
   src/look_zone.cpp
   src/building_set.cpp
+  src/model.cpp
   src/soundscape.cpp
   src/mods.cpp
   DEPENDS core

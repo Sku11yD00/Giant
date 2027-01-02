@@ -37,18 +37,6 @@ const world::Entity* movable_selection(const EditorState& state) {
 
 bool playing(const EditorState& state) { return state.play != nullptr && state.play->playing(); }
 
-// Whether the pointer is over the viewport itself, not a panel or the strip.
-// (Not io.WantCaptureMouse: the handles set that for the next frame while the
-// pointer is over them. The dock space's central node lets the pointer
-// through, so no window is hovered there.)
-// Never while a menu or popup is open: the click that closes it is not a pick.
-bool any_popup() { return ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel); }
-bool over_viewport() { return !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) && !ImGui::IsAnyItemActive() && !any_popup(); }
-
-// A key for the viewport: wherever the keyboard focus is, unless a focused
-// item (a text field) takes that key itself.
-bool viewport_key(ImGuiKeyChord key) { return ImGui::Shortcut(key, ImGuiInputFlags_RouteGlobal); }
-
 } // namespace
 
 void ViewportTools::run(const char* command, const ai::Json& args, u64 merge_group) {
@@ -68,12 +56,19 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
     keys();
     draw_links();
     const bool building = m_state.tool.kind == ViewportTool::Kind::build;
+    const bool blocking = m_state.tool.kind == ViewportTool::Kind::blockout;
     // (A popup or a field open the last frame takes Esc: by the time it reads as pressed it is closed.)
     m_escape_taken = std::exchange(m_popup_before, any_popup() || ImGui::IsAnyItemActive());
     draw_waiting();
+    if (!blocking) {
+        m_block_do = BlockDo::nothing;
+        if (m_model_mode) enter_model(false);
+    }
     if (!building) {
         m_build_points.clear();
         m_build_refused.clear();
+    }
+    if (!building && !blocking) {
         draw_handles();
         const ImVec2 at = ImGui::GetIO().MousePos;
         m_placed.draw_viewport(ImVec2(view_min_x, view_min_y), ImVec2(view_max_x, view_max_y),
@@ -93,6 +88,10 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
     }
     if (building) {
         draw_build(in_view);
+    } else if (blocking && m_model_mode) {
+        draw_model(in_view);
+    } else if (blocking) {
+        draw_blockout(in_view);
     } else if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && m_pressed_in_view && !m_pressed_on_handles) {
         const float moved = std::abs(mouse.x - m_press_x) + std::abs(mouse.y - m_press_y);
         if (in_view && moved < 4.0f) {
@@ -417,7 +416,7 @@ void ViewportTools::draw_waiting() {
     if (m_state.building_loads == nullptr || m_state.building_loads->asks.empty()) return;
     const ImGuiIO& io = ImGui::GetIO();
     // (With the Build tool in hand Esc takes its points first: draw_build.)
-    if (m_state.tool.kind != ViewportTool::Kind::build && !m_escape_taken && !io.WantTextInput && over_viewport() && !m_state.mouse_tool_active() && ImGui::IsKeyPressed(ImGuiKey_Escape)) (void)drop_waiting_build(m_state);
+    if (m_state.tool.kind != ViewportTool::Kind::build && m_state.tool.kind != ViewportTool::Kind::blockout && !m_escape_taken && !io.WantTextInput && over_viewport() && !m_state.mouse_tool_active() && ImGui::IsKeyPressed(ImGuiKey_Escape)) (void)drop_waiting_build(m_state);
     ImDrawList* const draw = ImGui::GetBackgroundDrawList();
     const float ui = ImGui::GetFontSize() / 13.0f;
     const float width = io.DisplaySize.x;
@@ -448,11 +447,18 @@ void ViewportTools::keys() {
     if (io.WantTextInput || ImGui::IsMouseDown(ImGuiMouseButton_Right) || any_popup()) return;
     // (Not mid-drag: the handles must see the drag end, or they keep the mouse.)
     if (m_dragging || ImGuizmo::IsUsing()) return;
+    if (m_model_mode && m_state.tool.kind == ViewportTool::Kind::blockout) {
+        // (Modeling has keys of its own: W, E, R, 1 to 3 and the edits.)
+        model_keys();
+        return;
+    }
     if (viewport_key(ImGuiKey_Q)) run("set_viewport_tool", {{"tool", "pick"}});
     if (viewport_key(ImGuiKey_W)) run("set_viewport_tool", {{"tool", "position"}});
     if (viewport_key(ImGuiKey_E)) run("set_viewport_tool", {{"tool", "rotation"}});
     if (viewport_key(ImGuiKey_R)) run("set_viewport_tool", {{"tool", "scale"}});
     if (viewport_key(ImGuiKey_B)) run("set_viewport_tool", {{"tool", "build"}});
+    if (viewport_key(ImGuiKey_G)) run("set_viewport_tool", {{"tool", "blockout"}});
+    if (m_state.tool.kind == ViewportTool::Kind::blockout) blockout_keys();
     if (viewport_key(ImGuiKey_F)) do_to_picked(Do::look_at);
     if (viewport_key(ImGuiKey_Delete)) {
         do_to_picked(Do::remove);
