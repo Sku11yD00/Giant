@@ -3640,7 +3640,14 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   (darker by porosity, rougher surfaces most; glossier; puddles from a
   noise that repeats every 4096 m in the hollows of flat ground) and lays
   snow on what faces up, before shading, on meshes and far-field voxels
-  alike (walls judged from the air beside them). The map
+  alike (walls judged from the air beside them). Light bounces off that snow
+  too: `snowed_at` (voxel_gi.slang) whitens what a voxel facing up sends on, by
+  the mean share of it (`Frame::snow`) and where the map, as last drawn, has
+  nothing over it; seen from under a roof, nothing that high or up to 2 m
+  higher counts as snowed (the voxels where a wall meets the roof lit a hall
+  from inside); past the map's 128 m all is open. (By the camera's own
+  weather: a weather zone's edge is not looked for; no map, no snow there;
+  snow on a lake's ice is left out.) The map
   holds a second square under the first, a quarter metre a texel over
   64 m (`k_cover_near`), each on its own grid in the world and drawn
   every other frame in turns (`Renderer::CoverSquare`; both after a
@@ -3766,7 +3773,8 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   sun where rain falls (`Sky::rain`) in the sun's light (the cloud shadow a
   kilometre along the ray: none under a shut deck, one in a shower's gap):
   the bow at 40.6 to 42.4 degrees, red outside, a fainter second at 50.4 to
-  53.6 the other way round, the sky a little lighter inside the first, and what
+  53.6 the other way round, the sky a little lighter inside the first and darker
+  between the two (`k_rainbow_dark`), and what
   is behind a band tinted a little its colour (`k_rainbow_tint`, more behind its yellow to red: `k_rainbow_tint_warm`; added light alone was pastel on a blue sky, and its red rim pink); whole
   past 1.5 km of rain, nothing before things nearer than 150 m, none by the
   moon, with the sun down, from over the clouds or with the rain not drawn;
@@ -15355,8 +15363,9 @@ half a degree and rows' end cuts are exact (the last slab reaching up to a
 sixteenth further rather than leaving a sliver), so hip roofs share cut
 kits by footprint and pitch (300 houses of 12 footprints at 7 pitches: 94
 kits), not by sixteenths as gables do: a town of many odd footprints makes
-about a dozen a footprint and pitch. Cutting in sixteenths bounds the cut kits a whole town
-makes (a few hundred at most a set, whatever its buildings) where exact
+about a dozen a footprint and pitch. A flat roof's cuts are exact too, to end at the
+walls' faces: two or three kits a rectangle off the module's grid. Cutting in sixteenths bounds the cut kits the
+rest of a whole town makes (a few hundred at most a set, whatever its buildings) where exact
 cuts made one or more a building; only walls off the module's grid are cut
 exactly, to close. Cutting a kit to a size (`stretched_kit_for`, inside
 `place_pieces`) scales each piece's place and its own axis lying along each
@@ -15423,11 +15432,18 @@ degree roof would else hang over the windows). Such a roof lies half a
 wall's thickness up its slope higher, so the walls' outer top edges stay in
 its slabs; one with no overhang ends over them. 0 for houses built wall to
 wall, on sides in whole sixteenths of the module: two roofs in one plane
-would show through each other. A flat roof ends at its walls.
+would show through each other. A flat roof ends on its outline whatever that
+is (plan_flat_roof): in rows along its first side, parted at each corner's
+line, the last tiles cut to fit, a slanting side closed by right triangles
+(the set's roof_hip piece laid flat; a set without one has whole tiles there,
+those whose middle lies inside). It ends at the walls' middle, as the walls'
+outline does; with an edge round it at their faces, so their tops are covered,
+and lies three millimetres over those.
 
 *Roof edges.* A set with a trim, fascia or gutter (role roof_edge: files
 named Roof_Edge, Gutter, Roof_Gutter, Fascia, Eaves) gets it along the eaves of every
-gable and hip roof build_building makes, by itself; `roof_edges` false (the
+gable and hip roof build_building makes, up a gable's slanting ends and round
+a flat roof, by itself; `roof_edges` false (the
 Building panel's "Roof edges", the tool's build_roof_edges) leaves one
 building bare. roof_edge_pieces picks those that can run along an eave (a
 strip a quarter of a module to four long, at most a quarter of a storey
@@ -15439,8 +15455,18 @@ They hang on the slabs' low ends, a centimetre in, tops level with them,
 end to end, the last on each side cut to fit. A file's outer side is the
 one its body lies on from its own origin (one made round its origin: +z).
 Round a hip roof the long sides' run past the corners by the edge's depth
-and the ends' butt between them, so no corner piece is needed. A gable's
-slanting ends and flat roofs get none. An edge swapped for another keeps its
+and the ends' butt between them, so no corner piece is needed. Up a gable's
+ends they lie on the slabs' ends, flush with their top, meeting at the ridge
+(over 45 degrees a little short of it, or their square ends would stand up
+through each other), the ridge's own piece running on over them;
+the eaves' run on past them and close the corner. Round a flat roof they hang
+on the walls' faces, a centimetre over the walls' top, whatever the outline: at a
+right angle one runs over the other's end, at any other both run to where
+their fronts meet, a few millimetres apart in height. A piece named a gutter
+runs level only: it comes first at the eaves and never goes up a gable.
+Houses wall to wall (`overhang` 0) get the eaves' alone: the rest would stand
+in the next house's roof. A building that would have too many pieces with its
+edges is built without them, and says so. An edge swapped for another keeps its
 length, its back and its top, turned round if that one's outer side is the
 other.
 
@@ -15461,6 +15487,41 @@ does. Stress (debug, ASan): a street of 197 houses of 2 to 4 storeys, 20,023
 pieces, builds in about 1 s (the slowest house 64 ms), makes 47 kits, draws
 as 37,328 whole-box instances with 3 materials (0.9 ms a frame after the
 first), and undoes in 0.8 s.
+
+*Living buildings* (`world/building.h`, `editor/src/living_building.cpp`,
+`ui/living_tool.cpp`). What procedural building tools do from a rough shape,
+with a building set's modular pieces: `add_building` (what the Build tool runs
+while `build_living`) builds as build_building does and keeps the building in
+the scene (`Scene::buildings`): its place, its outline in its own frame, each
+side with a number that stays its own, storeys, look (set, roof, windows,
+door, stairs...) and seed. `set_building` changes any of it and makes it
+again. The plan is the same plan_building, in the building's own frame, and
+each place in it has a number: a whole wall's from its storey, its side and
+its place along it, anything else's from its role and where it is. A
+piece carries its building's id, that number, the kit it was given and its
+place (`Entity::building`), so a rebuild matches places to pieces: one still
+there keeps its entity (changed only if it differs), missing ones are added,
+the rest go. Moving or turning it plans nothing. Which variant stands in a
+place comes from the seed and the place's number, so a side pulled out leaves
+the others' looks alone, and two buildings of one look differ (roof edges
+except: their variants go by where they lie). Cut kits nothing stands with
+any more leave the scene with the change. A gable or hip asked for on a shape
+it does not fit, as with a wing, is flat until it fits.
+What is changed by hand stays while its place is there: a piece whose kit is not
+the one it was given keeps its role and variant, one off its place stays
+off it, and the numbers of deleted ones are kept (`gone`), until `forget`.
+`copy_building_look` dresses others alike, `duplicate_building` gives the
+copy a seed of its own, `release_building` leaves plain pieces,
+`rebuild_buildings` follows a changed set. In a streamed world a building is
+only changed while all its pieces are loaded.
+In the viewport a piece of one stands for the whole until it is picked alone
+(a double click): the squares on its sides push them by modules (Ctrl: any
+length, made when let go; Shift: the middle pulled out as a wing), the one on
+top drags storeys, the ring at its foot moves it, one undo step a drag
+(ui/viewport_pen.h, shared with the Blockout tool). Every step is made again
+while dragged, unless the last took over 25 ms: then when let go. Delete,
+Ctrl+D and V (another seed) are the whole building's, and the Details card
+"Living building" has its look.
 
 *Frame budget.* `make_building_set` (measuring the walls) and the first
 placement of each mesh file import the file: in the background with
