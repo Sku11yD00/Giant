@@ -1341,10 +1341,10 @@ GIANT_TEST("joined: a house of brick walls cut aslant loses the piece struck out
 }
 
 GIANT_TEST("joined: light blows all along a hall's wall take nothing of the wide floor over it") {
-    // 32 by 16 m, two storeys, walls round the outside only: where a wall is cracked over its hole the floor lies
-    // on it still, and a way out to its middle a metre longer drops no piece there.
+    // 32 by 16 m, two storeys, walls round the outside only: a way out to the floor's middle a metre longer drops no
+    // piece there; and where a wall is cracked all over its hole (the last, struck harder) the floor lies on it still.
     usize walls = 0, floors = 0, rounds = 0;
-    for (u32 seed = 1; seed <= 6; ++seed) {
+    for (const u32 seed : {1u, 2u, 3u, 4u, 5u, 6u, 23u}) {
         Town t;
         t.scene.kits[0].pieces = cut_wall(seed).pieces;
         t.scene.kits[1].pieces = cut_floor(seed + 20).pieces;
@@ -1362,7 +1362,7 @@ GIANT_TEST("joined: light blows all along a hall's wall take nothing of the wide
         t.run(5);
         std::mt19937 rng(seed);
         const auto by = [&](double most) { return (static_cast<double>(rng() % 1001u) * 0.002 - 1.0) * most; };
-        for (int x = 0; x < 8; ++x) (void)t.follow.impact({4.0 * x + 2.0 + by(1.5), 1.6 + by(0.8), 0.0}, 0.7f, 1500.0f);
+        for (int x = 0; x < 8; ++x) (void)t.follow.impact({4.0 * x + 2.0 + by(1.5), 1.6 + by(0.8), 0.0}, 0.7f, seed == 23 ? 2500.0f : 1500.0f);
         t.settle();
         t.run(30);
         ++rounds;
@@ -1371,6 +1371,33 @@ GIANT_TEST("joined: light blows all along a hall's wall take nothing of the wide
     }
     std::printf("  %zu halls: %zu pieces of the walls down, %zu of the floors\n", rounds, walls, floors);
     GIANT_CHECK(walls >= rounds * 4 && walls < rounds * 8 * 3 && floors == 0);
+}
+
+GIANT_TEST("joined: a wall moved away holds up the floor it left no more") {
+    // A hall 24 by 16 m with a row of walls through its middle, one of them broken; the row moved beside the outer wall.
+    Town t;
+    std::vector<EntityId> row, floor;
+    for (int x = 0; x < 6; ++x) {
+        for (const double z : {0.0, 16.0}) (void)t.place("wall", {4.0 * x + 2.0, 0.0, z});
+        row.push_back(t.place("wall", {4.0 * x + 2.0, 0.0, 8.0}));
+        for (int z = 0; z < 4; ++z) floor.push_back(t.place("floor", {4.0 * x + 2.0, 3.0, 4.0 * z + 2.0}));
+    }
+    for (int z = 0; z < 4; ++z) {
+        for (const double x : {0.0, 24.0}) (void)t.place("wall", {x, 0.0, 4.0 * z + 2.0}, 0.5f * k_pi);
+    }
+    t.run(5);
+    t.out({row[2]}, 1);
+    t.settle();
+    GIANT_CHECK(t.down(row) == 1 && t.down(floor) == 0);
+    for (const EntityId id : row) {
+        t.scene.modify(id)->transform.position.z = 0.25;
+    }
+    t.run(5);
+    t.out({row[4]}, 1);
+    t.settle();
+    t.run(60);
+    std::printf("  %zu of the floor's 96 down\n", t.down(floor));
+    GIANT_CHECK(t.down(floor) >= 4);
 }
 
 GIANT_TEST("joined: pieces cut with gaps hang together as before: whole, and with one of them out") {

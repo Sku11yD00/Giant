@@ -75,7 +75,7 @@ struct MaterialStrength {
     float bears = 0.02f;
     // Metres of it that hang out level with nothing under them, whatever the weighing says (a slab's
     // edge past its last column, the masonry over a gap arching to both sides): what hangs further, and
-    // over a quarter further than when the thing was whole, comes down (overhang, may_hang).
+    // over a quarter further than when the thing was whole, comes down (overhang, may_hang, hangs_too_far).
     float hangs = 4.0f;
 };
 MaterialStrength strength_of(world::Surface surface);
@@ -124,9 +124,12 @@ std::vector<float> bond_capacity(std::span<const StressBond> bonds, std::span<co
 // `alive`. The weighing lets a storey hang by its floors from the house beside it where enough
 // joints share the pull; nothing built does, so the storeys over a blown-out corner are let go by this.
 constexpr float k_hangs_free = 1.0e30f;
-// In `cut`: a contact that gave under its load. Nothing hangs by it, but what lies on it lies there still: a
-// wall cracked all over its door stands (any other but 0: the contact is no more).
-constexpr u8 k_cracked = 3;
+// What a contact in `cut` is (0: whole). Nothing hangs by one that gave under its load, but what lies well on it
+// (its middle over it, or k_on_crack beside) lies there still: a wall cracked all over its door stands. One that
+// is no more, or never was, bears nothing either.
+constexpr u8 k_cracked = 1;
+constexpr u8 k_parted = 2;
+constexpr float k_on_crack = 0.5f; // m
 std::vector<float> overhang(std::span<const StressBlock> blocks, std::span<const StressBond> bonds, std::span<const u8> alive = {},
                              std::span<const u8> cut = {}, const Vec3& down = {0.0f, -1.0f, 0.0f});
 // And how far each may: k_hangs_more times what it does in the whole thing (`whole`, from overhang), or
@@ -140,6 +143,7 @@ std::vector<float> may_hang(std::span<const StressBlock> blocks, std::span<const
 // below makes it a little longer: no slab drops one piece of its middle for that.
 constexpr float k_hang_slack = 0.25f;
 constexpr float k_hang_well = 1.5f;
-std::vector<u8> hangs_too_far(std::span<const StressBond> bonds, std::span<const float> hangs, std::span<const float> may);
+std::vector<u8> hangs_too_far(std::span<const StressBond> bonds, std::span<const float> hangs, std::span<const float> may,
+                              std::span<const u8> cut = {});
 
 } // namespace giant::sim

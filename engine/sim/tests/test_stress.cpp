@@ -224,7 +224,13 @@ GIANT_TEST("stress: how far out a block hangs is measured level from what stands
     // One that gave and still bears: what lies on it stands, what hung by it does not.
     for (u8& k : cut) k = k_cracked;
     const std::vector<float> cracked = overhang(c.blocks, c.bonds, {}, cut);
-    GIANT_CHECK(cracked[2] == 0.0f && cracked[3] == 0.0f && cracked[9] == 0.0f && cracked[on] >= 0.0f && cracked[5] >= k_hangs_free);
+    GIANT_CHECK(cracked[2] == 0.0f && cracked[3] == 0.0f && cracked[9] == 0.0f && cracked[5] >= k_hangs_free);
+    std::fill(cut.begin(), cut.end(), k_parted);
+    GIANT_CHECK(overhang(c.blocks, c.bonds, {}, cut)[2] >= k_hangs_free);
+    // And only what lies well on it: a slab with its edge on a wall, its middle 2 m out, hangs by nothing.
+    const std::vector<StressBlock> lap{{{0.0f, 0.5f, 0.0f}, 1000.0f, true, {}}, {{2.2f, 1.1f, 0.0f}, 2000.0f, false, {}}};
+    const std::vector<StressBond> edge{{0, 1, {0.25f, 1.0f, 0.0f}, {0.1f, 0.0f, 1.0f}, 1, Surface::concrete}};
+    GIANT_CHECK(overhang(lap, edge)[1] == 0.0f && overhang(lap, edge, {}, std::vector<u8>{k_cracked})[1] >= k_hangs_free);
     const std::vector<float> side = overhang(b.blocks, b.bonds, {}, {}, {-9.81f, 0.0f, 0.0f});
     GIANT_CHECK(side[0] == 0.0f && std::fabs(side[1] - 1.0f) < 1e-4f && std::fabs(side[3] - 3.0f) < 1e-4f && std::fabs(side[9] - 3.0f) < 1e-4f);
     // Nothing, no weight, bad numbers: an answer, nothing read past its end.
@@ -257,6 +263,7 @@ GIANT_TEST("stress: what is a little past what it may hang stays, unless it hang
     // (Another that is a little past it, parted from those by one that is not; one that nothing holds.)
     GIANT_CHECK(hangs_too_far(row, std::vector<float>{5.0f, 4.0f, 9.0f, k_hangs_free, 5.0f, 5.0f}, may) == (Far{0, 0, 1, 0, 0, 0}));
     GIANT_CHECK(hangs_too_far({}, {}, {}).empty() && hangs_too_far(row, std::vector<float>{9.0f, 9.0f}, {}) == (Far{0, 0}));
+    GIANT_CHECK(hangs_too_far(row, std::vector<float>{0.0f, 5.0f, 9.0f, 5.0f, 5.0f, 0.0f}, may, std::vector<u8>{0, k_cracked, 0, k_parted}) == (Far{0, 0, 1, 1, 0, 0}));
     row.push_back({2, 99, {}, {0.0f, 1.0f, 1.0f}, 0, Surface::concrete});
     GIANT_CHECK(hangs_too_far(row, std::vector<float>{0.0f, 0.0f, 9.0f, 0.0f, 0.0f, 0.0f}, may) == (Far{0, 0, 1, 0, 0, 0}));
 }

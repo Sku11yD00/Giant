@@ -499,7 +499,7 @@ struct Seams {
 
     struct Real {
         std::vector<StressBond> bonds; // by bond, as `bounds`
-        std::vector<u8> apart;         // by bond: 1 where the two do not meet
+        std::vector<u8> apart;         // by bond: k_parted where the two do not meet
         std::vector<float> far;        // and how far from each other (m; 0 where they do)
     };
     const Real& real() const {
@@ -574,7 +574,7 @@ void Seams::measure() const {
         if (!known) continue; // (a flat hull: by its bounds)
         const float all = area[0] + area[1] + area[2];
         if (!(all > least_area)) {
-            m_real.apart[k] = 1;
+            m_real.apart[k] = k_parted;
             float nearest = std::numeric_limits<float>::max();
             for (u32 i = first[bond.a]; i < first[bond.a + 1]; ++i) {
                 for (u32 j = first[bond.b]; j < first[bond.b + 1]; ++j) nearest = std::min(nearest, hull_contact(faces[i], faces[j], nearest).apart);
@@ -798,7 +798,7 @@ struct ScenePhysics::Broken {
     float bend_of(const world::Kit& kit, u32 piece) const { return piece < bends.size() ? bends[piece] : kit.bend; }
     std::shared_ptr<const Frame> frame;
     std::vector<u8> cut; // bonds given way, by bond (empty: none); k_let_go: and nothing hangs by it
-    static constexpr u8 k_let_go = 2;
+    static constexpr u8 k_let_go = k_parted;
     std::vector<u32> standing_parts; // the standing body's parts: which piece each is
     BodyId lies = k_no_body;         // the kept and resting pieces', till something touches them (ScenePhysics::lay_kept)
     std::vector<u32> lying_parts;    // its parts, likewise
@@ -4598,7 +4598,7 @@ void ScenePhysics::append(world::EntityId in, std::vector<Joining>& parts) {
             // (What held it where it was holds it no more.)
             for (const auto& [other, bond] : b.pieces[i].touching) {
                 if (b.cut.empty()) b.cut.assign(frame->bonds.size(), 0);
-                b.cut[bond] = 1;
+                b.cut[bond] = Broken::k_let_go;
                 if (is_new[other] == 0) std::erase_if(b.pieces[other].touching, [bond](const auto& k) { return k.second == bond; });
             }
             b.pieces[i] = std::move(fresh->pieces[i]);
@@ -4692,7 +4692,7 @@ void ScenePhysics::append(world::EntityId in, std::vector<Joining>& parts) {
                     if (!was.gave(bond)) continue;
                     if (b.cut.empty()) b.cut.assign(frame->bonds.size(), 0);
                     for (const auto& [there, k] : to.touching) {
-                        if (there == from + other) b.cut[k] = 1;
+                        if (there == from + other) b.cut[k] = was.cut[bond];
                     }
                 }
             }
@@ -5302,11 +5302,11 @@ usize ScenePhysics::settle_strains() {
                     // (What gave under its load still bears what lies on it: k_cracked.)
                     std::vector<u8> gone = apart;
                     for (usize k = 0; k < cuts.size() && k < gone.size(); ++k) {
-                        if (gone[k] == 0 && cuts[k] != 0) gone[k] = cuts[k] == Broken::k_let_go ? u8{1} : k_cracked;
+                        gone[k] = std::max(gone[k], cuts[k]);
                     }
                     const std::vector<float> hangs = overhang(frame->blocks, bonds, alive, gone, upright ? Vec3{0.0f, -1.0f, 0.0f} : down);
                     job->let_go = job->gives.size();
-                    const std::vector<u8> far = hangs_too_far(bonds, hangs, may);
+                    const std::vector<u8> far = hangs_too_far(bonds, hangs, may, gone);
                     for (usize k = 0; k < frame->bonds.size(); ++k) {
                         const StressBond& b = frame->bonds[k];
                         if (alive[b.a] == 0 || alive[b.b] == 0 || far[b.a] == far[b.b]) continue;
@@ -5320,7 +5320,7 @@ usize ScenePhysics::settle_strains() {
                     }
                 }
                 // What is held by nothing that truly meets it, only by bounds that do: those give too, and it falls.
-                if (std::find(apart.begin(), apart.end(), u8{1}) != apart.end()) {
+                if (std::find(apart.begin(), apart.end(), k_parted) != apart.end()) {
                     const std::vector<u8> gone = parted();
                     std::vector<std::vector<u32>> next(alive.size());
                     std::vector<u32> walk;

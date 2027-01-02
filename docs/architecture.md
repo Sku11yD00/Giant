@@ -5342,7 +5342,8 @@ plaster and glass 2, wood 5, steel 8; the most among its joints, each the weaker
 material of its two pieces; times the kit's `hold`), or a quarter more than it
 does in the whole building where that is more (`sim::may_hang`: a bridge's
 deck, a balcony, a wide hall's floor stay as built). A contact that gave under
-its load is no way out, but what lies on it stands there still (`k_cracked`): a
+its load is no way out, but what lies well on it stands there still (`k_cracked`,
+its middle over the contact or `k_on_crack`, 50 cm, beside it): a
 wall cracked all over the hole in it goes on bearing its floor. What hangs further by
 `k_hang_slack` (25 cm), and together with something `k_hang_well` (1.5 m) past it
 (`sim::hangs_too_far`: the way goes from middle to middle through pieces of all
