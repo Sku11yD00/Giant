@@ -13125,6 +13125,117 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
     device->destroy(target);
 }
 
+// Past the cover map's near square (28 m): the line snow ends in at a turned house's eaves, on the ground, is as
+// straight as its rag (metre squares asked at one place gave it a tooth of bare ground a texel, nearly a metre deep).
+GIANT_TEST("render: d3d12 snow ends in an even line at a turned roof 42 m off, no teeth") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    RendererDesc rd; // (the finest voxels to 32 m, half metre ones to 64, as an editor's)
+    rd.voxel_clipmap.levels = 5;
+    rd.voxel_clipmap.bricks_per_axis = 32;
+    rd.voxel_bricks = 16384;
+    auto renderer = Renderer::create(*device, rd);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 96, k_h = 48;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    const DVec3 origin{12'000.3, 40.0, -9'000.6};
+    constexpr float k_turn = 20.0f * k_pi / 180.0f;
+    const DVec3 out{std::sin(double{k_turn}), 0.0, std::cos(double{k_turn})}; // the way the roof's edge faces
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = origin;
+    instances[0].scale = {160.0f, 1.0f, 160.0f};
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].scale = {30.0f, 0.3f, 8.0f};
+    instances[1].rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, k_turn);
+    instances[1].position = origin + DVec3{-4.0 * out.x, 3.0, -4.0 * out.z}; // (its edge over the origin)
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.35f, 0.35f, 0.35f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame = measured_frame();
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.physical_sky = false;
+    frame.settings.antialiasing = false;
+    frame.settings.gi = false;
+    frame.settings.shadows = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.air_light = false;
+    frame.settings.voxel_ms_per_frame = 1000.0f;
+    // From 45 m up and 42 aside, in under the eaves: some 12 m of the edge, 0.13 m a pixel.
+    const double tilt = std::atan(45.0 / 42.0);
+    const double fov = 7.0;
+    frame.view.position = origin + DVec3{0.0, 45.0, 42.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, static_cast<float>(-tilt));
+    frame.view.vertical_fov_degrees = static_cast<float>(fov);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.9f, 0.2f});
+    frame.lighting.sun_light = {2.5f, 2.5f, 2.5f};
+    frame.lighting.sky_light = {0.4f, 0.4f, 0.45f};
+    frame.lighting.ground_light = {0.2f, 0.2f, 0.2f};
+    frame.sky.on = true;
+    frame.sky.snow_cover = 1.0f;
+    for (int i = 0; i < 20; ++i) {
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd != nullptr) {
+            renderer->render(*cmd, target, frame);
+            device->end_frame();
+        }
+    }
+    device->wait_idle();
+    GIANT_CHECK(renderer->last_stats().weather_cover && renderer->last_stats().voxel_pending == 0);
+    const std::vector<u8> p = device->read_texture(target);
+    GIANT_CHECK(p.size() == usize{k_w} * k_h * 4);
+    if (p.size() != usize{k_w} * k_h * 4) return;
+    const auto at = [&](u32 x, u32 y) { return int{p[(usize{y} * k_w + x) * 4 + 1]}; };
+    // Up each column from the snow at its foot to the first bare pixel; and where on the ground that is: metres
+    // out from the roof's edge (`d`) and along it (`a`).
+    const int snow = at(k_w / 2, k_h - 1);
+    std::vector<std::array<double, 2>> ends;
+    for (u32 x = 0; x < k_w; ++x) {
+        for (u32 y = k_h; y-- > 0;) {
+            if (at(x, y) > snow * 3 / 4) continue;
+            const double up = std::tan(fov * 0.5 * 3.14159265358979 / 180.0) * (1.0 - 2.0 * (y + 1.0) / k_h);
+            const double aside = std::tan(fov * 0.5 * 3.14159265358979 / 180.0) * (2.0 * (x + 0.5) / k_w - 1.0) * k_w / k_h;
+            const double fall = std::sin(tilt) - up * std::cos(tilt), ahead = std::cos(tilt) + up * std::sin(tilt);
+            const double t = 45.0 / fall;
+            const double gx = aside * t, gz = 42.0 - ahead * t;
+            ends.push_back({gx * out.z - gz * out.x, gx * out.x + gz * out.z});
+            break;
+        }
+    }
+    const double n = std::max<double>(static_cast<double>(ends.size()), 1.0);
+    double sa = 0.0, sd = 0.0, saa = 0.0, sad = 0.0;
+    for (const auto& [a, d] : ends) sa += a, sd += d, saa += a * a, sad += a * d;
+    const double lean = (n * sad - sa * sd) / std::max(n * saa - sa * sa, 1e-6);
+    double off2 = 0.0, furthest = 0.0;
+    for (const auto& [a, d] : ends) {
+        const double off = d - sd / n - lean * (a - sa / n);
+        off2 += off * off;
+        furthest = std::max(furthest, std::abs(off));
+    }
+    const double spread = std::sqrt(off2 / n);
+    std::printf("    snow at a turned roof 42 m off: ends in %zu of %u columns, %.2f m out from the edge, leaning %.3f, %.3f m from a line (at most %.2f)\n",
+                ends.size(), k_w, sd / n, lean, spread, furthest);
+    GIANT_CHECK(ends.size() > k_w * 9 / 10);
+    GIANT_CHECK(std::abs(lean) < 0.05 && std::abs(sd / n) < 1.0);
+    GIANT_CHECK(spread < 0.15); // (a model of both: 0.07 to 0.10 so, 0.21 to 0.25 with the teeth)
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: exposure, bloom and tone mapping after shading; auto exposure waits for a measurement (null device)") {
     NullScene s;
     GIANT_CHECK(s.renderer != nullptr);
