@@ -2148,7 +2148,7 @@ float3 fog_horizon(Sky s, float3 level) {
 }
 
 // A storm's sky through its rain: not one even grey. The deck's base shows through in darker and
-// paler patches a kilometre or two across (standing in the world, laid out along the wind), and the rain's haze is palest low
+// paler patches a kilometre or two across (carried by the wind as the clouds' billows are), and the rain's haze is palest low
 // down, where the light comes in under the deck from beyond the storm. 1 where there is no such
 // deck over the camera (shut, dense, raining) or `dir` is far from it.
 float storm_sky(Sky s, float3 dir) {
@@ -2160,17 +2160,12 @@ float storm_sky(Sky s, float3 dir) {
     }
     float patches = 1.0;
     [branch] if (dir.y > 0.02) {
-        const float wind = length(s.wind);
-        const float2 along = wind > 0.1 ? s.wind / wind : float2(1.0, 0.0);
         const float2 p = dir.xz * (max(s.cloud_base - s.cam_alt, 100.0) / dir.y);
-        // (Cells of 1280 and 640 m, the noise repeating after 32 and 64 of them: the 40960 m the
-        // drifting place wraps at, so nothing jumps there. Repeating only after its own 4096 cells,
-        // the whole sky's patches changed in a frame as the camera crossed the wrap.)
-        const float2 q = (s.drift_place + float2(dot(p, along), dot(p, float2(-along.y, along.x)))) * 0.1;
+        // (Cells of 1280 and 640 m; the noise starts again after 4096 units, and eight rounds of it
+        // are the 327600 m the billows' place wraps at, so nothing jumps there.)
+        const float2 q = (s.billow_xz + p) * (8.0 * k_weather_wrap / 327600.0);
         const float n = weather_noise(q, 128.0, 307u) * 0.6 + weather_noise(q + float2(1856.0, 704.0), 64.0, 311u) * 0.4;
-        const float far = dot(p, p);
-        // (None in still air: the place they are laid out in lies along the wind, and turns as it drops.)
-        const float even = max(max(smoothstep(6.0e3 * 6.0e3, 25.0e3 * 25.0e3, far), 1.0 - smoothstep(0.02, 0.1, dir.y)), 1.0 - smoothstep(0.2, 3.0, wind));
+        const float even = max(smoothstep(6.0e3 * 6.0e3, 25.0e3 * 25.0e3, dot(p, p)), 1.0 - smoothstep(0.02, 0.1, dir.y));
         patches = lerp(lerp(0.7, 1.2, smoothstep(0.25, 0.75, n)), 1.0, even);
     }
     const float low = 1.0 + 0.35 * exp(-abs(dir.y) * 9.0);

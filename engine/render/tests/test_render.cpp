@@ -7863,32 +7863,38 @@ GIANT_TEST("render: d3d12 a storm's sky through its rain is no even grey: the de
     const std::vector<u8> dull_even = draw();
     frame.sky.rain = 1.0f;
     frame.sky.cloud_density = 1.0f;
-    // The patches stand in the world: no other picture a step across where the camera's place wraps
-    // (the world's origin along the wind), and another one 600 m on.
+    // No other picture a step across where the camera's place among the patches wraps (the world's
+    // origin), and another one 600 m on.
     frame.view.position = {-0.05, 2.0, 0.0};
     const std::vector<u8> before = draw();
     frame.view.position = {0.05, 2.0, 0.0};
     const std::vector<u8> after = draw();
     frame.view.position = {600.0, 2.0, 0.0};
     const std::vector<u8> moved = draw();
-    // And none in still air.
+    // The wind carries them, as it does the clouds: 600 m against the camera's way, they are the
+    // ones it met 600 m on.
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.sky.cloud_offset = {-600.0, 0.0, 0.0};
+    frame.sky.billow_offset = {-600.0, 0.0, 0.0};
+    const std::vector<u8> carried = draw();
+    frame.sky.cloud_offset = {};
+    frame.sky.billow_offset = {};
+    // And the wind turning or dropping changes none of them where they are.
+    frame.sky.wind = {0.0f, 0.0f, 21.0f};
+    const std::vector<u8> turned = draw();
     frame.sky.wind = {};
-    long calm_darker = 0;
-    {
-        const std::vector<u8> calm = draw();
-        for (u32 y = 0; y < k_h / 2; ++y)
-            for (u32 x = 0; x < k_w; ++x) calm_darker += (calm[(y * k_w + x) * 4 + 1] + 1.0) / (even[(y * k_w + x) * 4 + 1] + 1.0) < 0.94 ? 1 : 0;
-    }
+    const std::vector<u8> calm = draw();
     std::printf("storm sky: %ld darker, %ld paler of %ld high pixels; low rows %.2f, high %.2f of the even sky; %ld other under a dull deck, %ld across the wrap, "
-                "%ld 600 m on, %ld drawn again, %ld darker in still air\n",
-                darker, paler, pixels / 2, low, high, apart(dull, dull_even), apart(before, after), apart(moved, after), apart(storm, again), calm_darker);
+                "%ld 600 m on, %ld carried there, %ld drawn again, %ld as the wind turns, %ld as it drops\n",
+                darker, paler, pixels / 2, low, high, apart(dull, dull_even), apart(before, after), apart(moved, after), apart(carried, moved), apart(storm, again), apart(turned, storm), apart(calm, storm));
     GIANT_CHECK(darker * 20 > pixels / 2 && paler * 20 > pixels / 2);
     GIANT_CHECK(low > high * 1.06);
     GIANT_CHECK(apart(dull, dull_even) == 0);
     GIANT_CHECK(apart(before, after) * 50 < pixels);
     GIANT_CHECK(apart(moved, after) * 20 > pixels);
     GIANT_CHECK(apart(storm, again) == 0);
-    GIANT_CHECK(calm_darker == 0);
+    GIANT_CHECK(apart(carried, moved) * 50 < pixels);
+    GIANT_CHECK(apart(turned, storm) * 50 < pixels && apart(calm, storm) * 50 < pixels);
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);

@@ -496,7 +496,8 @@ static_assert(k_cloud_noise_slices_across * k_cloud_noise_slices_across == k_clo
 constexpr u32 k_cloud_shadow_size = 256;
 constexpr double k_cloud_shadow_metres = 32000.0; // the square the cloud shadow map covers
 // Metres the clouds' billows wrap at: a whole number of each of their repeats (sky_common.slang
-// k_billow_metres 2600, k_billow_detail_metres 420; sky.slang's storms 1800, 900, 720).
+// k_billow_metres 2600, k_billow_detail_metres 420; sky.slang's storms 1800, 900, 720), and of
+// storm_sky's patches (sky_common.slang has the same number).
 constexpr double k_billow_period = 327600.0;
 // Metres blown snow's streaks wrap at along and across the wind: their noises (sky_common.slang
 // weather_surface: their scales are whole tenths of a cell a metre) repeat a whole number of times.
