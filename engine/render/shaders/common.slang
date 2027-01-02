@@ -64,6 +64,10 @@ struct Frame {
     float4 season;
     // x: how many of the leaves that turn have fallen, 0 to 1 (fallen_leaf); y to w unused.
     float4 bare;
+    // Snow on what light bounces off (voxel_gi.slang's snowed_at): x its share of open ground (0: none), y the bits
+    // of the cover map's descriptor, z metres to add to its heights; then its wide square's corner (x, z).
+    float4 snow;
+    float4 snow_corner;
 };
 static const float k_no_sea = -1.0e30;
 
@@ -86,7 +90,7 @@ float3 night_seen_by(float amount, float3 c) {
 }
 
 float3 night_seen(Frame f, float3 c, float share = 1.0) { return night_seen_by(f.sky_light.w * share, c); }
-static const uint k_frame_bytes = 592;
+static const uint k_frame_bytes = 624;
 
 float4 load4(ByteAddressBuffer b, uint at) { return asfloat(b.Load4(at)); }
 
@@ -161,7 +165,9 @@ Frame load_frame(uint descriptor, uint offset) {
     f.tone = load4(b, at); at += 16;
     f.display = load4(b, at); at += 16;
     f.season = load4(b, at); at += 16;
-    f.bare = load4(b, at);
+    f.bare = load4(b, at); at += 16;
+    f.snow = load4(b, at); at += 16;
+    f.snow_corner = load4(b, at);
     f.wind_table = w.x;
     f.wind_table_offset = w.y;
     f.wind_table_count = w.z;

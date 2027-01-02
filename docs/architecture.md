@@ -3640,7 +3640,14 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   (darker by porosity, rougher surfaces most; glossier; puddles from a
   noise that repeats every 4096 m in the hollows of flat ground) and lays
   snow on what faces up, before shading, on meshes and far-field voxels
-  alike (walls judged from the air beside them). The map
+  alike (walls judged from the air beside them). Light bounces off that snow
+  too: `snowed_at` (voxel_gi.slang) whitens what a voxel facing up sends on, by
+  the mean share of it (`Frame::snow`) and where the map, as last drawn, has
+  nothing over it; seen from under a roof, nothing that high or up to 2 m
+  higher counts as snowed (the voxels where a wall meets the roof lit a hall
+  from inside); past the map's 128 m all is open. (By the camera's own
+  weather: a weather zone's edge is not looked for; no map, no snow there;
+  snow on a lake's ice is left out.) The map
   holds a second square under the first, a quarter metre a texel over
   64 m (`k_cover_near`), each on its own grid in the world and drawn
   every other frame in turns (`Renderer::CoverSquare`; both after a
@@ -3766,7 +3773,8 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   sun where rain falls (`Sky::rain`) in the sun's light (the cloud shadow a
   kilometre along the ray: none under a shut deck, one in a shower's gap):
   the bow at 40.6 to 42.4 degrees, red outside, a fainter second at 50.4 to
-  53.6 the other way round, the sky a little lighter inside the first, and what
+  53.6 the other way round, the sky a little lighter inside the first and darker
+  between the two (`k_rainbow_dark`), and what
   is behind a band tinted a little its colour (`k_rainbow_tint`, more behind its yellow to red: `k_rainbow_tint_warm`; added light alone was pastel on a blue sky, and its red rim pink); whole
   past 1.5 km of rain, nothing before things nearer than 150 m, none by the
   moon, with the sun down, from over the clouds or with the rain not drawn;

@@ -3589,6 +3589,7 @@ static const float k_rainbow_from = 150.0;  // metres: nearer than this no bow i
 static const float k_rainbow_whole = 1500.0; // and from here it is whole (rain enough before it)
 static const float k_rainbow_tint = 0.45;    // how far what is behind a band is tinted its colour
 static const float k_rainbow_tint_warm = 0.85; // and behind its yellow to red
+static const float k_rainbow_dark = 0.12;    // how much darker the sky is between the two bows
 
 // The colour across a bow: `u` 0 at its violet edge to 1 at its red.
 float3 rainbow_colors(float u) {
@@ -3605,7 +3606,8 @@ float3 rainbow_colors(float u) {
 // The rainbow's light along a view ray (`distance`: to what the pixel shows): where rain
 // falls in the sun's light, round the point opposite the sun: the bow at 40.6 (violet) to
 // 42.4 degrees (red), the second, fainter and the other way round, at 50.4 to 53.6, and the
-// sky a little lighter inside the first. Added over the scene: the drops that make it are
+// sky a little lighter inside the first and darker between the two (no drop there sends the sun's
+// light to the eye: Alexander's dark band). Added over the scene: the drops that make it are
 // (and what is behind tinted a little by its bands) between the eye and what lies far off, so near things stand before it (`distance` no
 // further than the first cloud on the ray: a cloud hides what is behind it). By the sun alone
 // (the moon's is too faint to be seen in colour), and only in the sun: under a shut deck
@@ -3663,6 +3665,7 @@ float3 rainbow(Sky s, float3 color, float3 dir, float distance) {
         color *= lerp(float3(1.0, 1.0, 1.0), lerp(float3(1.0, 1.0, 1.0), min(bands / most, 1.0), tint), saturate(w * most));
         color *= min(before / max(dot(color, weights), 1e-6), 2.0);
     }
+    color *= 1.0 - k_rainbow_dark * w * smoothstep(42.2, 43.6, a) * smoothstep(50.6, 49.2, a);
     return color + s.sun_light * bow * (k_rainbow_light * w);
 }
 
