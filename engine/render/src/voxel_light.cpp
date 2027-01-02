@@ -209,6 +209,7 @@ void VoxelLight::jumped(const DVec3& eye) {
     m_jump.voxel = k_voxel_light_touched_voxel;
     m_jump.first = k_voxel_light_touched_voxel * 0.5;
     m_jump.until = m_frame + k_voxel_light_jump_frames;
+    m_behind = m_capacity;
 }
 
 void VoxelLight::off() {
@@ -219,6 +220,7 @@ void VoxelLight::off() {
     drop(m_world, 3);
     m_catch_up = true;
     m_clears.clear();
+    m_unseen.clear();
     m_jobs.clear();
     m_stats = {};
 }
@@ -233,6 +235,7 @@ void VoxelLight::lost() {
 
 void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const VoxelBodyChange> body_changes) {
     m_clears.clear();
+    m_unseen.clear();
     m_jobs.clear();
     m_stats = {};
     ++m_frame;
@@ -259,6 +262,7 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
         // Whatever was put in the pool since last time (everything, the
         // first time): this frame's placed() among them.
         m_catch_up = false;
+        m_behind = m_capacity; // (and what was built again in place, or lit by another hour, is not known)
         for (u32 i = 0; i < capacity; ++i) {
             if (scene.placed_at(i) > m_seen && scene.pool_brick(i, level, brick)) {
                 clear(i);
@@ -274,6 +278,7 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
     m_seen = scene.placements();
     for (const u32 i : scene.rebuilt()) {
         queue(i);
+        if (i < capacity) m_unseen.push_back(i | 0x80000000u); // (voxel_gi.slang's k_clear_seen)
     }
     touched(scene);
     // Where bodies changed, then where the world or the light did (from `world` on).
@@ -399,6 +404,7 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
     for (u32 looked = 0; looked < capacity && found < bricks && m_jobs.size() < limit; ++looked) {
         const u32 i = m_cursor;
         m_cursor = m_cursor + 1 < capacity ? m_cursor + 1 : 0;
+        if (m_behind > 0) --m_behind;
         if (!scene.pool_brick(i, level, brick)) {
             continue;
         }
@@ -407,6 +413,7 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
             add(i);
         }
     }
+    if (found == bricks) m_behind = 0; // (all there are, in one frame)
     urgent(limit); // the round had no use for the rest
     // Freed ones still queued are dropped when reached; not counted.
     u32 waiting = 0;

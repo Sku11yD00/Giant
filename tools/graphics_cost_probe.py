@@ -35,6 +35,7 @@ KNOBS = {
     "gi off": {"gi": False},
     "reflections nearest": {"smooth_reflections": False},
     "reflections to the end": {"quick_reflections": False},
+    "reflections worked out anew": {"stored_reflections": False},
     "no blurry reflections": {"glossy_reflections": False},
     "no screen reflections": {"screen_space_reflections": False},
     "no reflections": {"reflections": False},
@@ -54,6 +55,7 @@ KNOBS = {
     "no cloud shadows": {"cloud_shadows": False},
     "no bloom": {"bloom": False},
     "no grime": {"grime": False},
+    "local exposure on": {"local_exposure": True},  # (off by default: its cost shows as a negative saving)
     "far field 1500 m": {"far_field_distance": 1500.0},
 }
 # (As lay_graphics_quality lays them over a world's own settings as they come: kept in step by hand;

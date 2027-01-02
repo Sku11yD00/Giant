@@ -656,7 +656,7 @@ Renderer::~Renderer() {
           m_smaa_blend, m_shrink, m_voxel_view, m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr, m_reflect, m_resolve_direct, m_shadow_mesh, m_shadow_vertex,
           m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_cover_guide_pass, m_shelter_pass, m_sky_multi_pass, m_sky_aerial_pass,
-          m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
+          m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_local_grid_pass, m_local_blur_pass, m_bloom_up, m_post,
           m_ao_gtao, m_ao_denoise, m_near_gather, m_near_denoise, m_near_add, m_bounce_pass, m_bounce_glass_pass, m_sun_view_pass, m_far_pass, m_sun_pass, m_sun_open_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_water_over, m_water_line, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_people, m_people_direct, m_people_spread, m_people_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
@@ -709,6 +709,8 @@ Renderer::~Renderer() {
         m_device.destroy(t);
     }
     m_device.destroy(m_dof);
+    m_device.destroy(m_local_grid);
+    m_device.destroy(m_local_blur);
     m_device.destroy(m_scene);
     for (const rhi::BufferHandle b : {m_histogram_bins, m_histogram_readback[0], m_histogram_readback[1],
                                       m_histogram_readback[2]}) {
@@ -914,6 +916,8 @@ bool Renderer::init() {
     pipelines.compute(m_histogram, shaders::histogram_cs(), "exposure: histogram");
     pipelines.compute(m_bloom_down, shaders::bloom_down_cs(), "bloom: down");
     pipelines.compute(m_dof_pass, shaders::dof_cs(), "depth of field");
+    pipelines.compute(m_local_grid_pass, shaders::local_grid_cs(), "local exposure: the grid");
+    pipelines.compute(m_local_blur_pass, shaders::local_blur_cs(), "local exposure: spread");
     pipelines.compute(m_ao_gtao, shaders::ao_gtao_cs(), "ambient occlusion");
     pipelines.compute(m_bounce_pass, shaders::resolve_bounce_cs(), "bounce light at half size");
     pipelines.compute(m_bounce_glass_pass, shaders::resolve_bounce_glass_cs(), "bounce light on frosted glass");
@@ -1354,7 +1358,7 @@ bool Renderer::init() {
           m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear,
           m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_cover_guide_pass, m_shelter_pass,
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
-          m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_near_gather, m_near_denoise, m_near_add, m_bounce_pass, m_bounce_glass_pass, m_sun_pass, m_sun_open_pass, m_sun_view_pass, m_far_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
+          m_bloom_down, m_dof_pass, m_local_grid_pass, m_local_blur_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_near_gather, m_near_denoise, m_near_add, m_bounce_pass, m_bounce_glass_pass, m_sun_pass, m_sun_open_pass, m_sun_view_pass, m_far_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
           m_water, m_water_sea, m_water_lip, m_water_over, m_water_line, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
           m_resolve_direct_spread, m_people, m_people_direct, m_people_spread, m_people_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
@@ -2586,7 +2590,7 @@ u64 Renderer::target_bytes() const {
     };
     const rhi::TextureHandle own[] = {
         m_depth, m_vis, m_color, m_edges, m_weights, m_radiance, m_gloss, m_fallback, m_scene, m_super, m_vis_samples, m_depth_samples,
-        m_sample_groups, m_dof, m_ao_raw, m_ao, m_near_albedo, m_near_raw, m_near, m_bounce_light, m_sun_shadow, m_far_light, m_contact, m_occlusion, m_terrain_surface, m_terrain_normal,
+        m_sample_groups, m_dof, m_local_grid, m_local_blur, m_ao_raw, m_ao, m_near_albedo, m_near_raw, m_near, m_bounce_light, m_sun_shadow, m_far_light, m_contact, m_occlusion, m_terrain_surface, m_terrain_normal,
         m_particle_accum, m_particle_reveal, m_particle_light, m_water_light, m_water_depth, m_glass_vis, m_glass_depth, m_glass_light, m_glass_far_vis, m_glass_far_depth,
         m_hair_depth, m_hair_accum, m_hair_reveal, m_hair_light, m_clouds_a, m_clouds_b, m_clouds_raw, m_clouds_raw_b};
     add(own);
@@ -2672,6 +2676,10 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
     }
     m_device.destroy(m_dof);
     m_dof = {};
+    for (rhi::TextureHandle* t : {&m_local_grid, &m_local_blur}) { // by the frame's size: made again below
+        m_device.destroy(*t);
+        *t = {};
+    }
     for (rhi::TextureHandle& t : m_bloom_ups) {
         m_device.destroy(t);
         t = {};
@@ -2882,6 +2890,20 @@ bool Renderer::ensure_post_targets() {
         desc.name = "depth of field";
         m_dof = m_device.create_texture(desc);
         ok = ok && m_dof.valid();
+    }
+    // Local exposure's grid: a cell of 32 x 32 pixels, 16 bins of brightness in each, a stop apart (post.slang).
+    m_local_cells_x = std::max((m_width + 31) / 32, 1u);
+    for (rhi::TextureHandle* t : {&m_local_grid, &m_local_blur}) {
+        if (!t->valid()) {
+            rhi::TextureDesc desc;
+            desc.width = m_local_cells_x * 16;
+            desc.height = std::max((m_height + 31) / 32, 1u);
+            desc.format = rhi::Format::rgba16_float;
+            desc.usage = rhi::TextureUsage::sampled | rhi::TextureUsage::shader_write;
+            desc.name = t == &m_local_grid ? "local exposure: grid" : "local exposure: grid spread";
+            *t = m_device.create_texture(desc);
+            ok = ok && t->valid();
+        }
     }
     // Ambient occlusion: half the frame's size.
     m_ao_width = std::max((m_width + 1) / 2, 1u);
@@ -7780,6 +7802,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // Reflections (lit views): voxel cones need the lit voxel world.
     const bool reflections = settings.reflections && lit_view;
     const bool voxel_reflections = reflections && gi;
+    // (While bricks are lit by another hour than this, as the clock was set: worked out with the sun as it is.)
+    const bool stored_reflections = voxel_reflections && settings.stored_reflections && m_light_plan->seen_as_now();
+    m_stats.stored_reflections = stored_reflections;
     // (Not in the shadow views, which show the sun lookup's own working and no light.)
     const bool shadow_view = settings.debug_view == DebugView::shadow_search || settings.debug_view == DebugView::shadow_filter;
     const bool screen_reflections = reflections && settings.screen_space_reflections && !shadow_view;
@@ -8180,7 +8205,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     extras.reflect_on = (voxel_reflections ? 1u : 0u) | (screen_reflections ? 2u : 0u) | (glossy_reflections ? 4u : 0u) |
                         (settings.smooth_reflections ? 8u : 0u) | (settings.planar_water_cone ? 16u : 0u) | // (16: water.slang's alone)
-                        (settings.quick_reflections ? 32u : 0u) | (settings.stored_reflections ? 64u : 0u);
+                        (settings.quick_reflections ? 32u : 0u) | (stored_reflections ? 64u : 0u);
     extras.sky_params = sky || cover_alone ? sky_params.descriptor : data.frame.descriptor;
     extras.sky_params_offset = sky || cover_alone ? sky_params.offset : 0u;
     if (cover_alone) extras.grime_on |= 2u; // (sky_on 0, but its params hold the cover map)
@@ -10262,6 +10287,15 @@ u32 colour_filter_bits(const RenderSettings& settings) {
     return amount == 0 ? 0u : (kind << 6) | (amount << 8);
 }
 
+LocalExposure local_exposure(const RenderSettings& settings) {
+    const auto amount = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f; };
+    LocalExposure l;
+    l.highlights = amount(settings.local_exposure_highlights);
+    l.shadows = amount(settings.local_exposure_shadows);
+    l.on = settings.local_exposure && settings.debug_view == DebugView::lit && (l.highlights > 0.0f || l.shadows > 0.0f);
+    return l;
+}
+
 u32 ui_colour_filter(const RenderSettings& settings) {
     const u32 bits = colour_filter_bits(settings);
     return ((bits >> 6) & 3u) | (bits & 0xff00u);
@@ -10377,6 +10411,35 @@ void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInp
         cmd.barrier(m_dof, rhi::ResourceState::shader_read);
         ++m_stats.post_draws;
     }
+    // Local exposure: the grid of how bright the places in the view are, then spread (read in the image's pass).
+    const LocalExposure local = local_exposure(settings);
+    const bool local_on = local.on && lit_view && m_local_grid.valid() && m_local_blur.valid();
+    if (local_on) {
+        cmd.begin_timing("local exposure");
+        gpu::PostPush grid{};
+        grid.frame = data.frame.descriptor;
+        grid.frame_offset = data.frame.offset;
+        cmd.barrier(m_local_grid, rhi::ResourceState::shader_write);
+        cmd.set_pipeline(m_local_grid_pass);
+        grid.source = light_read;
+        grid.target = m_device.write_descriptor(m_local_grid);
+        grid.width = m_width;
+        grid.height = m_height;
+        cmd.push(grid);
+        cmd.dispatch(m_local_cells_x, (m_height + 31) / 32);
+        cmd.barrier(m_local_grid, rhi::ResourceState::shader_read);
+        cmd.barrier(m_local_blur, rhi::ResourceState::shader_write);
+        cmd.set_pipeline(m_local_blur_pass);
+        grid.source = m_device.read_descriptor(m_local_grid);
+        grid.target = m_device.write_descriptor(m_local_blur);
+        grid.width = m_local_cells_x * 16;
+        grid.height = (m_height + 31) / 32;
+        cmd.push(grid);
+        cmd.dispatch(groups(grid.width), groups(grid.height));
+        cmd.barrier(m_local_blur, rhi::ResourceState::shader_read);
+        cmd.end_timing();
+    }
+    m_stats.local_exposure = local_on;
     // Exposure and tone mapping into the image.
     const Vec3 bg = on_screen(frame.lighting.background);
     rhi::RenderPassDesc pass;
@@ -10406,20 +10469,29 @@ void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInp
         push.grain = picture.grain;
         push.grain_seed = static_cast<u32>(m_device.frames_completed() & 0xffffffu);
         push.grain_cell = std::max(m_shown_scale, 1.0f);
-        push.aspect = static_cast<float>(m_width) / static_cast<float>(std::max(m_height, 1u));
     }
     // What the weather has left on the lens: the same pass, a bit and four numbers.
     const float lens_wet = finite_in(frame.lens_wet, 0.0f, 1.0f, 0.0f), lens_frost = finite_in(frame.lens_frost, 0.0f, 1.0f, 0.0f);
     m_stats.lens = lit_view && (lens_wet > 0.0f || lens_frost > 0.0f);
     if (m_stats.lens) {
         push.flags |= 0x10000u;
-        push.lens_wet = lens_wet;
-        push.lens_frost = lens_frost;
+        const auto fraction = [](float v) { return static_cast<u32>(std::lround(std::clamp(v, 0.0f, 1.0f) * 65535.0f)); };
+        push.lens_wet_frost = fraction(lens_wet) | (fraction(lens_frost) << 16);
         const auto round = [](double s) { return std::isfinite(s) ? static_cast<float>(std::fmod(std::max(s, 0.0), 3600.0)) : 0.0f; };
         push.lens_clock = round(frame.lens_seconds);
         push.lens_run = round(frame.lens_run_seconds);
     }
     if (lit_view) push.flags |= colour_filter_bits(settings); // (a colour-blind filter: bits alone)
+    if (local_on) {
+        push.flags |= 0x20000u;
+        push.local_grid = m_device.read_descriptor(m_local_blur);
+        // (Around where global exposure put the view's mean: a night it holds dark stays dark.)
+        const float grey = settings.auto_exposure && m_scene_measured && m_frame_exposure > 0.0f
+                               ? std::clamp(m_scene_stops + std::log2(m_frame_exposure), -12.0f, 4.0f)
+                               : std::log2(k_middle_grey);
+        const auto bits = [](float v, float most) { return static_cast<u32>(std::lround(std::clamp(v, 0.0f, 1.0f) * most)); };
+        push.local_look = bits(local.highlights, 255.0f) | (bits(local.shadows, 255.0f) << 8) | (bits((grey + 12.0f) / 16.0f, 65535.0f) << 16);
+    }
     cmd.push(push);
     cmd.draw(3);
     ++m_stats.post_draws;
@@ -10687,9 +10759,7 @@ bool Renderer::ensure_voxel_light() {
         rhi::BufferDesc desc;
         // Two slots a voxel (voxel_gi.slang's light_slot): a thin voxel's light for each face. A word each, and at
         // the end a byte each: how bright the face was by its brick alone (voxel_light.slang's own_light).
-        // Between them a word a voxel: what it sends back, worked out (voxel_gi.slang's seen_word; 96 MiB
-        // of a 12 GB card).
-        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * (2 * (4 + 1) + 4);
+        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * 2 * (4 + 1);
         desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
         desc.name = "voxel light";
         m_voxel_light = m_device.create_buffer(desc);
@@ -10879,6 +10949,7 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
     // ("gi" times the lighting alone, as the bricks a frame are held to it: not the new bricks'
     // clears, as many as the voxel world placed, a plain fill before it.)
     const std::span<const u32> clears = m_light_plan->clears();
+    const std::span<const u32> unseen = m_light_plan->unseen();
     bool timed = false;
     // The jobs with the lamps reaching each brick (lamps off: none, their
     // words lit to nothing).
@@ -10904,7 +10975,7 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
     }
     if (data.voxel_levels.data == nullptr) {
         m_light_plan->lost(); // out of memory: nothing lit, the clears again next time
-    } else if (!clears.empty() || !jobs.empty()) {
+    } else if (!clears.empty() || !unseen.empty() || !jobs.empty()) {
         gpu::LightPush push{};
         push.frame = data.frame.descriptor;
         push.frame_offset = data.frame.offset;
@@ -10968,24 +11039,23 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
                 push.lamp_entries_offset = up.offset + static_cast<u32>(light_bytes);
             }
         }
-        if (!clears.empty()) {
-            const rhi::TransientMemory list = cmd.upload_array(clears);
+        for (const std::span<const u32> cleared : {clears, unseen}) {
+            if (cleared.empty()) continue;
+            const rhi::TransientMemory list = cmd.upload_array(cleared);
             if (list.data == nullptr) {
                 m_light_plan->lost();
                 return false; // bricks not cleared would read another brick's light
             }
-            {
-                cmd.set_pipeline(m_light_clear);
-                push.jobs = list.descriptor;
-                for (usize first = 0; first < clears.size(); first += 65535) { // groups per dimension
-                    push.jobs_offset = list.offset + static_cast<u32>(first * 4);
-                    push.count = static_cast<u32>(std::min<usize>(clears.size() - first, 65535));
-                    cmd.push(push);
-                    cmd.dispatch(voxel::k_brick_voxels / 4 / 64, push.count);
-                }
-                cmd.barrier(m_voxel_light, rhi::ResourceState::shader_write); // cleared before lit
-                if (lamps) cmd.barrier(m_voxel_lamps, rhi::ResourceState::shader_write);
+            cmd.set_pipeline(m_light_clear);
+            push.jobs = list.descriptor;
+            for (usize first = 0; first < cleared.size(); first += 65535) { // groups per dimension
+                push.jobs_offset = list.offset + static_cast<u32>(first * 4);
+                push.count = static_cast<u32>(std::min<usize>(cleared.size() - first, 65535));
+                cmd.push(push);
+                cmd.dispatch(voxel::k_brick_voxels / 4 / 64, push.count);
             }
+            cmd.barrier(m_voxel_light, rhi::ResourceState::shader_write); // cleared before lit
+            if (lamps) cmd.barrier(m_voxel_lamps, rhi::ResourceState::shader_write);
         }
         cmd.begin_timing("gi");
         timed = true;

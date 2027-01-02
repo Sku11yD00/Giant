@@ -185,6 +185,9 @@ GIANT_TEST("gi light: changed bricks go before the round; after a pause what was
     GIANT_CHECK(!placed.empty() || !rebuilt.empty());
     light.plan(*b.voxels, 64);
     GIANT_CHECK(std::vector<u32>(light.clears().begin(), light.clears().end()) == placed);
+    // (Those built again in place keep their light, but not what they were seen as.)
+    GIANT_CHECK(!rebuilt.empty() && light.unseen().size() == rebuilt.size());
+    for (usize k = 0; k < std::min(rebuilt.size(), light.unseen().size()); ++k) GIANT_CHECK(light.unseen()[k] == (rebuilt[k] | 0x80000000u));
     const std::vector<u32> jobs = indices_of(light.jobs());
     std::set<u32> first;
     u32 level = 0;
@@ -449,7 +452,32 @@ GIANT_TEST("gi light: when the light outside jumps, the bricks round the eye com
         b.step();
     }
     GIANT_CHECK(light.stats().waiting == 0 && light.stats().again == 0);
+    for (int frame = 0; frame < 4000 && !light.seen_as_now(); ++frame) { // (since the first frame: every brick once)
+        b.step();
+        light.plan(*b.voxels, k_budget);
+    }
+    GIANT_CHECK(light.seen_as_now());
     light.jumped({30.0, 1.0, 0.0}); // (the eye to one side, so its box leaves some out)
+    {
+        // What voxels send back as stored is not to be used till each brick was lit by the new light.
+        VoxelLight other(b.voxels->capacity());
+        other.plan(*b.voxels, 4096); // (all at once)
+        GIANT_CHECK(other.seen_as_now() && other.stats().lit == b.owned().size());
+        other.jumped({0.0, 1.0, 0.0});
+        std::set<u32> lit;
+        int frames = 0;
+        for (; frames < 4000 && !(frames > 0 && other.seen_as_now()); ++frames) {
+            b.step();
+            other.plan(*b.voxels, k_budget);
+            GIANT_CHECK(other.unseen().empty());
+            for (const gpu::LightJob& job : other.jobs()) lit.insert(job.index);
+        }
+        GIANT_CHECK(frames > 1 && frames < 4000);
+        GIANT_CHECK(lit == b.owned());
+        other.off();
+        other.plan(*b.voxels, k_budget); // (what was built again meanwhile is not known)
+        GIANT_CHECK(!other.seen_as_now());
+    }
     u32 most = 0, again = 0;
     u32 round = 0;
     for (u32 frame = 0; frame < k_voxel_light_jump_frames; ++frame) {
