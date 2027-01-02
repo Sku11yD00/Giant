@@ -44,14 +44,15 @@ def stand(tool, whole, at_x, feet, skin=(0.78, 0.57, 0.46)):
                            **own, "parts": looks})
 
 
-def broken_wall(editor, tool, feet, view):
-    """A brick wall behind the balls of the polished floor is blown out while few bricks are lit a frame: what is gone
-    of it must be gone from the floor in the same picture. Both ways one frame after the other, at four moments."""
+def broken_wall(editor, tool, feet):
+    """A brick wall at the end of a bare shiny floor is blown out while few bricks are lit a frame: what is gone of it
+    must be gone from the floor in the same picture. Both ways of the same moment (the game paused), at five moments."""
     tool("set_weather", {"preset": "clear", "changes": 0, "wetness": 0, "snow_cover": 0})
     tool("set_time", {"on": True, "hours": 10.0, "day": 172, "latitude": 40})
-    wall = tool("create_entity", cube("wall", (40.0, feet + 1.25, -2.5), (4.0, 2.5, 0.3), [0.75, 0.2, 0.1], 0.9, "brick", body="fixed"))["id"]
+    tool("create_entity", cube("floor", (100.0, feet - 0.05, 0.0), (14.0, 0.1, 14.0), [0.7, 0.7, 0.72], 0.3, "stone", metallic=1.0))
+    wall = tool("create_entity", cube("wall", (100.0, feet + 1.25, -2.5), (5.0, 2.5, 0.3), [0.75, 0.2, 0.1], 0.9, "brick", body="fixed"))["id"]
     tool("make_breakable", {"ids": [wall], "surface": "brick"})
-    tool("set_camera", {"position": view[0], "look_at": view[1]})
+    tool("set_camera", {"position": [100.0, feet + 1.6, 4.5], "look_at": [100.0, feet + 0.1, -0.8]})
     editor.hover(120)
     settle(editor, 2000)
     tool("set_render_settings", {"auto_exposure": False, "gi_bricks_per_frame": 32})
@@ -62,11 +63,14 @@ def broken_wall(editor, tool, feet, view):
             tool("capture_screenshot", {"max_width": 3840, "file_name": f"reflect_broken_{moment}_{'quick' if quick else 'whole'}"})
     both("0_before")
     tool("simulate", {"on": True})
-    hit = tool("impact", {"point": [40.0, feet + 1.2, -2.3], "radius": 1.4, "impulse": 6.0e4})
+    hit = tool("impact", {"point": [100.0, feet + 1.2, -2.3], "radius": 1.4, "impulse": 6.0e4})
     print(f"reflection_probe: broken: {str(hit)[:200]}", flush=True)
-    for moment, frames in (("1_at_once", 3), ("2_soon", 20), ("3_falling", 40), ("4_lying", 300)):
+    for moment, frames in (("1_at_once", 3), ("2_soon", 8), ("3_later", 12), ("4_falling", 40), ("5_lying", 300)):
         editor.hover(frames)
+        tool("pause_game", {"on": True})
+        editor.hover(1)
         both(moment)
+        tool("pause_game", {"on": False})
         last = editor.last_frame()
         print(f"reflection_probe: broken {moment}: {last['gi']['waiting']} bricks wait for their light, "
               f"{last['voxels']['pending']} to build", flush=True)
@@ -186,7 +190,7 @@ def main() -> int:
                         editor.hover(30)
                         tool("capture_screenshot", {"max_width": 3840, "file_name": f"reflect_{name}_turn{step}"})
             if not only or "broken" in only:
-                broken_wall(editor, tool, feet, eye(40.0))
+                broken_wall(editor, tool, feet)
             for line in tool("get_log", {"min_level": "warning", "count": 500}).get("lines", [])[-20:]:
                 print(f"reflection_probe: log {line}")
             faults += len(tool("get_log", {"min_level": "error", "count": 500}).get("lines", []))
