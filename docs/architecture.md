@@ -3688,7 +3688,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   places let through is taken as cloud light (no sun's disc through them). High clouds
   (`Weather::high_clouds`, 0.3 by default) are one flat
   layer at `k_high_cloud_height` (9 km) behind everything else in the sky
-  (`high_clouds` in sky_common.slang, sky pixels only) of three kinds, as
+  (`high_clouds` in sky_common.slang, sky pixels and water's mirror only) of three kinds, as
   cirrus is: feathers (mares' tails), long narrow streaks, and fields of small
   round clouds. Each kind is a texture made from a picture of the real thing
   seen from below (`engine/render/assets/cirrus_*.bc4`, 2048 a side, BC4 with

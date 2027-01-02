@@ -1206,7 +1206,7 @@ float4 cloud_pattern(Sky s, float2 xz, float scale) {
 // cloud lit after sunset; by the moon's light at night, as faint as that
 // is), brightest round the sun (ice scatters forward), plus a little of the
 // sky's light; seen through the air between, so it pales into the horizon's
-// haze. Sky pixels only: the sky's light tables and the far reflections go
+// haze. Sky pixels and water's mirror only: the sky's light tables and the other far reflections go
 // without (it is thin), a planar mirror and the screen's reflections show it.
 static const float k_high_cloud_height = 9000.0;   // metres above y = 0
 static const float k_high_cloud_most = 0.8;        // of what is behind, hidden where it is thickest

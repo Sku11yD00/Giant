@@ -465,22 +465,28 @@ GIANT_TEST("water render: d3d12 a still lake mirrors the high clouds over it, ea
         return static_cast<double>(clouded[i] + clouded[i + 1] + clouded[i + 2] - bare[i] - bare[i + 1] - bare[i + 2]);
     };
     // From 4 to 20 degrees off the horizon, place by place against the sky as far over it, and against
-    // that same sky turned left to right.
+    // that same sky turned left to right: each row less its own mean (up the sky the clouds come out of
+    // the haze as the mirror gets fainter, and those two drowned the places: 0.39 alike in a model, 0.81 so).
     double n = 0.0, sky = 0.0, lake = 0.0, sky2 = 0.0, lake2 = 0.0, both = 0.0, other = 0.0;
     for (u32 up = 6; up < 30; ++up) {
+        double sky_row = 0.0, lake_row = 0.0;
         for (u32 x = 0; x < k_w; ++x) {
-            const double a = added(x, k_h / 2 - 1 - up), b = added(x, k_h / 2 + up);
-            n += 1.0;
-            sky += a;
-            lake += b;
+            sky_row += added(x, k_h / 2 - 1 - up) / k_w;
+            lake_row += added(x, k_h / 2 + up) / k_w;
+        }
+        sky += sky_row * k_w;
+        lake += lake_row * k_w;
+        n += k_w;
+        for (u32 x = 0; x < k_w; ++x) {
+            const double a = added(x, k_h / 2 - 1 - up) - sky_row, b = added(x, k_h / 2 + up) - lake_row;
             sky2 += a * a;
             lake2 += b * b;
             both += a * b;
-            other += added(k_w - 1 - x, k_h / 2 - 1 - up) * b;
+            other += (added(k_w - 1 - x, k_h / 2 - 1 - up) - sky_row) * b;
         }
     }
-    const double spread = std::sqrt(std::max((sky2 / n - sky * sky / (n * n)) * (lake2 / n - lake * lake / (n * n)), 1e-9));
-    const double alike = (both / n - sky * lake / (n * n)) / spread, turned = (other / n - sky * lake / (n * n)) / spread;
+    const double spread = std::sqrt(std::max(sky2 * lake2, 1e-9));
+    const double alike = both / spread, turned = other / spread;
     std::printf("    a still lake: the high clouds add %.1f levels to the sky, %.1f to the lake; alike place by place %.2f, turned left to right %.2f\n",
                 sky / n, lake / n, alike, turned);
     GIANT_CHECK(sky / n > 6.0);
