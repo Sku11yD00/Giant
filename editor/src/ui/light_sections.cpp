@@ -40,6 +40,13 @@ void bounce_light(const render::RenderSettings& r, DetailsEdit& edit) {
     if (!r.ambient_occlusion) hint("Near bounce needs ambient occlusion (Shadows).");
 }
 
+void glowing(const render::RenderSettings& r, DetailsEdit& edit) {
+    ImGui::BeginDisabled(!r.voxel_world || !r.gi);
+    check(edit, "Glowing things light up", "glow_light", r.glow_light);
+    ImGui::EndDisabled();
+    if (!r.voxel_world || !r.gi) hint("Needs the bounce light (above).");
+}
+
 void shadows(const render::RenderSettings& r, DetailsEdit& edit) {
     ImGui::BeginDisabled(!r.gpu_culling);
     check(edit, "Sun shadows", "shadows", r.shadows);
@@ -72,6 +79,9 @@ void add_light_sections(EditorState& state) {
     add({.title = "Bounce light", .icon = icons::sparkles, .about = "Light that comes back off walls, ground and characters and lights what is round them.",
          .settings = {"Global illumination", "Characters in the bounce light", "Near bounce", "Near bounce strength"}, .order = 200},
         bounce_light);
+    add({.title = "Glowing things", .icon = icons::lightbulb, .about = "Screens, signs, lava: what glows lights what is round it, with no lamp to place. Each thing's own word is on its Glow.",
+         .settings = {"Glowing things light up"}, .order = 205},
+        glowing);
     add({.title = "Shadows", .icon = icons::sun, .about = "The sun's shadows and how soft they are, and the darker creases where things meet.",
          .settings = {"Sun shadows", "Shadow softness", "Contact shadows", "Ambient occlusion"}, .order = 210},
         shadows);

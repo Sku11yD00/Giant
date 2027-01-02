@@ -67,6 +67,7 @@ inline constexpr u32 k_voxel_light_rest = 8;    // frames a brick lit for them i
 inline constexpr double k_voxel_light_touched_voxel = 1.0; // metres: a change is followed on bricks of voxels up to this
 inline constexpr double k_voxel_light_touched_reach = 8.0; // metres round a changed brick lit again soon (a room across)
 inline constexpr double k_voxel_light_touched_box = 64.0;  // metres a box of changes is across at most
+inline constexpr u32 k_voxel_light_glowed_boxes = 4;       // boxes of glows' changes kept at most
 inline constexpr u32 k_voxel_light_touched_boxes = 8;      // boxes of changes kept at most (the oldest gives way)
 inline constexpr u32 k_voxel_light_touched_frames = 90;    // frames a box lasts after its last change
 inline constexpr u32 k_voxel_light_touched_most = 256;     // bricks built again over some 20 frames past which it is no change of a place, but the round's
@@ -133,6 +134,8 @@ public:
     // bricks lit (at least one when any are in the pool). `changes`:
     // where bodies changed (VoxelBodies::changes()).
     void plan(const VoxelScene& scene, u32 budget, std::span<const VoxelBodyChange> changes = {});
+    // Light came, went or changed in a box (glow_lights.h), before this frame's plan: lit again soon.
+    void changed(const DVec3& lo, const DVec3& hi);
     // The light outside jumped (light_jumped), before this frame's plan: round `eye` first.
     void jumped(const DVec3& eye);
     // A frame without global illumination: what the voxel world places
@@ -151,6 +154,9 @@ public:
 private:
     void queue(u32 index);
     void drop(std::deque<u32>& soon, u8 as); // a queue emptied, those in it (m_queued `as`) the round's
+    void touch(const VoxelBodyChange& here); // into m_touched
+    static bool joined(std::vector<VoxelBodyChange>& boxes, const VoxelBodyChange& here); // into one of them it meets
+    std::vector<VoxelBodyChange> m_glowed; // where what glows changed (changed())
     void touched(const VoxelScene& scene); // the boxes round this frame's bricks built again
 
     u32 m_capacity = 0;

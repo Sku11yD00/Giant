@@ -233,6 +233,9 @@ public:
     u32 most_blocks_in_a_brick() const { return m_most_blocks_in_a_brick; } // far tiles' columns
     u64 handed_to_more_workers() const { return m_more_handed; } // builds given to the loading screen's workers, ever (tests)
 
+    // The instances it holds whose boxes meet one, by index (as of the last update), into `out`.
+    void over(const DVec3& lo, const DVec3& hi, std::vector<u32>& out);
+
     // Whether the voxel world shows instance `index` (of the last update's
     // instances) as it is now: a stand-in, inside the coarsest window, with every brick
     // under it on every level built from it, none waiting to be found,
