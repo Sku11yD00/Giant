@@ -220,6 +220,9 @@ std::optional<std::string> WorldStreaming::open(const std::filesystem::path& fol
     for (std::string& m : index.meshes) {
         m = MeshLibrary::normalize(m);
     }
+    for (std::string& m : index.meshes_later) {
+        m = MeshLibrary::normalize(m);
+    }
     for (world::Kit& kit : index.kits) {
         world::each_piece(kit, [](world::KitPiece& p) {
             if (!p.mesh.empty()) p.mesh = MeshLibrary::normalize(p.mesh);
@@ -529,6 +532,7 @@ void WorldStreaming::take_reads() {
             continue;
         }
         set_state(r.cell, cell, State::ready);
+        if (arriving) arriving(r.entities);
         m_ready.push_back(std::move(r));
     }
 }
@@ -1310,6 +1314,16 @@ WorldStreaming::Saved WorldStreaming::write(const world::Scene& scene, std::vect
     }
     std::sort(m_index.meshes.begin(), m_index.meshes.end());
     m_index.meshes.erase(std::unique(m_index.meshes.begin(), m_index.meshes.end()), m_index.meshes.end());
+    // Which may be read as their cells come: plain ones by the library's word; one it has not read
+    // (never come near since the world opened) as it was.
+    {
+        const std::unordered_set<std::string> was(m_index.meshes_later.begin(), m_index.meshes_later.end());
+        m_index.meshes_later.clear();
+        for (const std::string& m : m_index.meshes) {
+            const MeshLibrary::Mesh* known = library != nullptr ? library->find_normalized(m) : nullptr;
+            if (known != nullptr ? library->plain(*known) : was.contains(m)) m_index.meshes_later.push_back(m);
+        }
+    }
     m_index.cells.clear();
     for (const auto& [coord, cell] : m_cells) {
         m_index.cells.push_back(coord);

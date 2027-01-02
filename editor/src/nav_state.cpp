@@ -285,6 +285,11 @@ void NavState::follow(const world::Scene& scene, const world::SceneChanges& chan
         m_solids->tidy(); // (a long drag's shapes)
         m_made_version = m_meshes->made_version();
     }
+    // (Meshes put to rest move no version: what nobody holds of them goes all the same.)
+    if (m_meshes != nullptr && m_meshes->rests_and_wakes() != m_meshes_kept) {
+        m_meshes_kept = m_meshes->rests_and_wakes();
+        if (m_solids) m_solids->tidy();
+    }
     if (changed.all) {
         follow_all(scene);
         return;

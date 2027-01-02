@@ -310,6 +310,9 @@ public:
         // The file's hair curves (its line primitives; geometry::ImportResult::curves:
         // the file's space, at rest), shared with what grows hair from them. Null: none.
         std::shared_ptr<const std::vector<std::vector<Vec3>>> curves;
+        // Put to rest (rest): out of the renderer (`id` and the parts' ids k_no_mesh), its geometry
+        // let go, the rest of what is known of it kept; drawn again once woken (wake, load).
+        bool resting = false;
     };
     struct Loaded {
         const Mesh* mesh = nullptr; // null on failure
@@ -489,6 +492,35 @@ public:
     Cutting cut_later(const CutAsk& ask, bool ahead = false);
     // What was asked for ahead and has not started is not made.
     void forget_ahead();
+    // Meshes nothing near uses (mesh_keeper.h): a plain mesh read from a file (can_rest) taken out
+    // of the renderer, so its geometry goes from memory and the GPU; its entry stays (what is
+    // known of it, with `resting`: every pointer to it stays good), and it is read again in the
+    // background when woken (wake), or at once by load. version() moves on. False: not one that
+    // rests (skinned, an assembly, a tree that chops, a cut or a made shape, a mesh with
+    // animations, on its way, resting already, or no renderer).
+    bool can_rest(const Mesh& mesh) const;
+    bool rest(const Mesh& mesh);
+    // A resting mesh read again in the background (as load_later, handed over by poll); not one:
+    // nothing. Whether it is on its way now.
+    bool wake(const Mesh& mesh);
+    // A mesh of a world read in the background as wake does, whether resting or never read yet
+    // (mesh_keeper.h: what a cell coming in uses); its return moves no version if it is a plain
+    // mesh (can_rest's kinds). Whether it is on its way (false: its last read failed and the file
+    // is the same; a stat, so the caller keeps what failed rather than asking every frame).
+    bool fetch(std::string_view path);
+    // Of the kinds that may rest (can_rest, whatever it is doing now).
+    bool plain(const Mesh& mesh) const;
+    // How many rest now.
+    u32 resting() const { return m_resting; }
+    // Those woken and drawn again since last asked. Their return leaves version() as it was (the
+    // scene's draw lists are not made anew for them): who keeps them marks what uses them changed.
+    std::vector<const Mesh*> take_woken();
+    // Those put to rest since `seen` (0 at first), added to `out`; `seen` moves on. False: more
+    // rested than are remembered (k_rested_kept), so look at all that may have.
+    bool rested_since(u64& seen, std::vector<const Mesh*>& out) const;
+    static constexpr usize k_rested_kept = 4096;
+    // Goes up whenever a mesh rests or is back from rest (neither moves version()).
+    u64 rests_and_wakes() const { return m_rests_and_wakes; }
     // Files read and made by whoever asked, not in the background (made shapes, "@...", not counted).
     u64 read_here() const { return m_read_here; }
     // That kept cut, if there is one (cut_later has made it and it still is the file's).
@@ -497,11 +529,14 @@ public:
     // starts the next that waits, in the order asked for: small files up to k_poll_files at once, a tree or
     // a big file (k_big_file) alone, on up to six threads below the frame's. Several done close together go
     // into the library together (k_hand_over_seconds): each time, the scene's draw lists are made anew.
-    void poll(double ms = k_poll_ms);
+    // `woken_only`: only meshes woken from rest (MeshLibrary::wake) are started and handed over (in play).
+    void poll(double ms = k_poll_ms, bool woken_only = false);
     // What is on its way, in the order asked for: path and how far.
     std::vector<std::pair<std::string, Loading>> loading() const;
     // Whether a file (by its normalized path) is; and a count that goes up whenever that may have changed for any.
     bool is_loading(std::string_view path) const;
+    // Whether the last read of it (load_later, fetch) is done and failed (and not forgotten yet).
+    bool failed(std::string_view path) const;
     u64 loading_serial() const { return m_loading_serial; }
     static constexpr double k_poll_ms = 2.0;
     // No more than so many meshes handed over a frame: each is four small copies on the GPU, and
@@ -618,6 +653,8 @@ private:
     ClusterCache m_clusters;
     u64 m_loading_serial = 0;
     std::vector<std::unique_ptr<Job>> m_jobs;   // after m_clusters: their threads end before it does
+    std::unordered_map<std::string, Job*> m_job_index; // the first job of each path (index_jobs after an erase)
+    void index_jobs();
     std::vector<std::unique_ptr<Job>> m_ending; // given up, their threads not ended yet
     // Cuts made in the background, without their triangles, and what their files were then.
     struct ReadyCut {
@@ -638,6 +675,11 @@ private:
     u64 m_made_version = 0;
     bool m_making_quietly = false; // in load_made
     u64 m_serial = 0; // the last Mesh::serial given
+    u32 m_resting = 0;
+    std::vector<const Mesh*> m_woken;
+    std::vector<const Mesh*> m_rested; // rested in order, the first at m_rested_base
+    u64 m_rested_base = 0;
+    u64 m_rests_and_wakes = 0;
     // The stamp of the scene's lists as last followed, and the lists by normalised character path.
     u64 m_followed = 0;
     std::map<std::string, std::vector<std::string>> m_animations;

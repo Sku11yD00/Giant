@@ -7486,6 +7486,12 @@ std::string save_world_index(const WorldIndex& world) {
     std::sort(meshes.begin(), meshes.end());
     meshes.erase(std::unique(meshes.begin(), meshes.end()), meshes.end());
     out["meshes"] = meshes;
+    if (!world.meshes_later.empty()) {
+        std::vector<std::string> later = world.meshes_later;
+        std::sort(later.begin(), later.end());
+        later.erase(std::unique(later.begin(), later.end()), later.end());
+        out["meshes_later"] = later;
+    }
     std::vector<CellCoord> cells = world.cells;
     const auto by_zx = [](CellCoord a, CellCoord b) { return a.z != b.z ? a.z < b.z : a.x < b.x; };
     std::sort(cells.begin(), cells.end(), by_zx);
@@ -7596,6 +7602,19 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
                                                                   std::to_string(k_max_mesh_path_bytes) + " bytes");
             } else {
                 world.meshes.push_back(m.get<std::string>());
+            }
+        }
+    }
+    if (const Json* later = root.get("meshes_later", false); later != nullptr && root.ok()) {
+        if (!later->is_array()) root.fail("meshes_later", "must be an array of paths");
+        for (usize i = 0; root.ok() && i < later->size(); ++i) {
+            const Json& m = (*later)[i];
+            if (!m.is_string() || m.get_ref<const std::string&>().empty() ||
+                m.get_ref<const std::string&>().size() > k_max_mesh_path_bytes) {
+                root.fail("meshes_later[" + std::to_string(i) + "]", "must be a path of 1 to " +
+                                                                        std::to_string(k_max_mesh_path_bytes) + " bytes");
+            } else {
+                world.meshes_later.push_back(m.get<std::string>());
             }
         }
     }

@@ -206,6 +206,7 @@ public:
         u32 scatter = 0;     // cells whose scatter (grass, trees, rocks) is waiting to be placed, or being placed
         u32 far_ground = 0;  // far ground chunks being read or built
         u32 poses = 0;       // poses being baked (those far-off people are drawn in)
+        u32 meshes = 0;      // the world's meshes things placed wait for (MeshKeeper::awaited)
         bool bodies = false; // what the player would stand on or in is still being made (entities' bodies, ground, trunks)
         // The last frame's, of the renderer: voxel bricks to build (the far world) and not lit yet
         // (`light`; neither while the voxel world is off), sun shadow pages never drawn or long behind,

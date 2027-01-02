@@ -2047,6 +2047,46 @@ cell's work, not the world's:
   be deleted while some cells are not loaded. Decals overlapping across a cell border draw in cell
   order, not the outliner's.
 
+
+### Meshes that rest
+
+Each imported mesh keeps its cluster copy, its laid-out copy for the streamer, and (once something
+stands on it) its collision shape: about 120 bytes a triangle (`tools/mesh_memory_probe.py`: 1,600
+unique rocks of 7,800 triangles were +1.4 GB at open when open_world imported the whole list).
+`editor/src/mesh_keeper.h` keeps only the part something is near:
+
+- **Opening** (with a keeper, as the editor and game run) leaves out the meshes the world saved as
+  plain (`WorldIndex::meshes_later`, written by save_world from `MeshLibrary::plain`; a mesh not
+  read this session keeps its old mark), unless kits, prefabs, scatter or person looks use them.
+  Those are fetched in the background (`MeshLibrary::fetch`) when a cell using one is read or the
+  walk finds an entity with it, and handed over without moving the library's version, like a woken
+  one (below), so play never lays the whole scene out again for them. Skinned, chopped and
+  assembled meshes, and every mesh of a world saved before this, are imported at open as before.
+  The game's loading screen counts what is awaited (`meshes`). A fetch that fails is not asked for
+  again until a world opens (import_mesh reads it by hand); no disk is looked at on the frame.
+
+- **What is used** is found by walking the scene a slice a frame (4,096 entities), so a frame pays
+  the same whatever the world's size. Kits' pieces, prefabs' parts, scatter items and person looks
+  are held while the scene names them. Only meshes of the open world's list rest, and only plain
+  ones read from a file (`MeshLibrary::can_rest`: not skinned, assemblies, trees that chop, cuts,
+  stretches or made shapes).
+- **Resting** (`MeshLibrary::rest`): a mesh unseen for `mesh_rest_seconds` (30) and two whole walks
+  leaves the renderer (its geometry goes from RAM and the GPU), at most 4 a frame. Its library entry
+  stays with `resting` set (every pointer to it stays good; bounds, parts and looks are kept, pick
+  triangles go). The library's version does not move, so no draw list is made anew: nothing draws
+  it. Collision hears of it by `MeshLibrary::rested_since` and lets its shapes go.
+- **Waking**: a cell's file just read (`WorldStreaming::arriving`), the walk finding an entity that
+  uses it, `load_later` or `place_asset` read it again on a worker (`MeshLibrary::wake`; in play,
+  `poll(…, true)` hands over woken meshes only). Its return leaves the version as it is too: the
+  keeper marks the entities it saw waiting changed (`Scene::modify`), so only their cells are laid
+  out again and only their bodies made. `load` (import_mesh, open_world) reads a resting mesh at once,
+  as it reads one never imported.
+- **Known limits.** A fetched or woken mesh is read from its source file (imported): a world's cluster
+  cache for every mesh is the next step, then keeping one CPU copy. An entity that comes back before
+  its mesh (an undo) draws nothing for up to a walk and a read. glibc keeps freed memory unless its
+  mmap threshold is fixed (`MALLOC_MMAP_THRESHOLD_`); measured with it, the 400-rock world at 256 m
+  falls from 2.2 to 1.76 GB as cells go.
+
 ## Terrain (N3 part 4)
 
 The ground is a height field (`world::Terrain`, `engine/world/include/giant/world/terrain.h`),

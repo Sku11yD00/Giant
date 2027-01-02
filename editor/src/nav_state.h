@@ -218,6 +218,7 @@ private:
     u64 m_large_stamp = 0;
     u64 m_next_stamp = 1;
     u64 m_meshes_version = 0;
+    u64 m_meshes_kept = 0; // MeshLibrary::rests_and_wakes when last tidied
     u64 m_made_version = 0; // the library's, when m_solids was last tidied for it
     std::vector<world::Kit> m_kits; // as last followed (the scene does not track them)
     // The scene's water as last looked at (not tracked: compared each update), and each

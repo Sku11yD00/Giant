@@ -2286,6 +2286,9 @@ struct WorldIndex {
     float weather_on_lens = 0.0f;    // as Scene::weather_on_lens
     float icicles = 1.0f;            // as Scene::icicles
     std::vector<std::string> meshes; // imported when the world opens
+    // Of `meshes`, plain ones (not skinned, chopped, assembled, made) read in the background as the
+    // cells using them come in, instead of at open (editor/src/mesh_keeper.h); none in older worlds.
+    std::vector<std::string> meshes_later;
     std::vector<CellCoord> cells;    // cells that have a file
     // The ground: one sample spacing and material for every tile, and the
     // cells whose file holds a tile (all listed in `cells`).

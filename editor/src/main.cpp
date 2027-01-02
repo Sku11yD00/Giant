@@ -47,6 +47,7 @@
 #include "live_snapshot.h"
 #include "mcp_pump.h"
 #include "mesh_collision.h"
+#include "mesh_keeper.h"
 #include "mesh_library.h"
 #include "asset_index.h"
 #include "asset_thumbnails.h"
@@ -750,6 +751,14 @@ int run(const Options& options) {
     // A giant's cell loads, and stays, as far as she is seen from.
     world_streaming.seen_from = [&meshes](const world::Entity& e) { return editor::character_seen_from(meshes, e); };
     state.world = &world_streaming;
+    // The world's meshes nothing near uses rest, and wake as soon as a cell or an edit needs them.
+    editor::MeshKeeper mesh_keeper;
+    state.keeper = &mesh_keeper;
+    const auto keeper_clock = [start = std::chrono::steady_clock::now()] {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    };
+    world_streaming.arriving = [&](const std::vector<world::Entity>& entities) { mesh_keeper.coming(entities, meshes, keeper_clock()); };
+    world_streaming.library = &meshes;
     editor::TerrainMeshes terrain_meshes(renderer.get()); // after the renderer: released first
     editor::RoadMeshes road_meshes(renderer.get());
     editor::RoadScars road_scars; // what stomps leave on roads and trails
@@ -1338,7 +1347,16 @@ int run(const Options& options) {
         // stamp compared, nothing more, when nothing changed), then edits since the animation last
         // looked (commands, panels): followed first, so no cell is built with a copy its entity
         // should no longer draw.
-        if (!play.playing()) meshes.poll(); // (what is read in the background, handed over a little a frame: never in play)
+        {
+            const bool open = world_streaming.active(state.scene_generation);
+            mesh_keeper.update(state.scene, open ? &world_streaming.index().meshes : nullptr, meshes, keeper_clock(),
+                               open ? &world_streaming.index().meshes_later : nullptr);
+        }
+        // (What is read in the background, handed over a little a frame: in play only meshes woken
+        // for cells coming in, which would draw nothing until then; their return makes nothing anew
+        // but the entities that use them.)
+        if (!play.playing()) meshes.poll();
+        else if (mesh_keeper.waking()) meshes.poll(editor::MeshLibrary::k_poll_ms, true);
         meshes.follow_animations(state.scene);
         editor::follow_made_meshes(state); // (before whoever asks how large a changed thing is: who finds the way, the wind)
         animation.follow_now(state.scene, meshes, state.scene.untaken_changes());

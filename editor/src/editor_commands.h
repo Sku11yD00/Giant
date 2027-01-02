@@ -135,6 +135,7 @@ struct TimelineView {
 };
 
 class MeshLibrary;
+class MeshKeeper;
 class UnrealImport;
 struct UnrealReport;
 class Thumbnails;
@@ -598,6 +599,9 @@ struct EditorState {
     // The world streamed by cell (open_world, save_world); set by main (and
     // tests). Null: worlds are not available.
     WorldStreaming* world = nullptr;
+    // Puts the open world's meshes nothing uses to rest, and wakes them (mesh_keeper.h); set by
+    // main. Null: meshes stay as imported.
+    MeshKeeper* keeper = nullptr;
     // The terrain's tile meshes (get_terrain reports them); set by main.
     TerrainMeshes* terrain_meshes = nullptr;
     // The workers big ground edits are spread over (terrain_commands.cpp: made at the first one).

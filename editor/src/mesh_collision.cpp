@@ -264,9 +264,12 @@ usize MeshSolids::Solid::triangles(const Vec3& from, const Vec3& to, float error
 }
 
 void MeshSolids::look(const std::string& mesh, Entry& e) const {
-    if (const u64 now_seen = m_library.version() + m_library.made_version(); e.seen != now_seen) { // (both only grow)
+    if (const u64 now_seen = m_library.version() + m_library.made_version();
+        e.seen != now_seen || e.seen_kept != m_library.rests_and_wakes()) { // (all only grow)
         e.seen = now_seen;
-        const MeshLibrary::Mesh* m = m_library.find_normalized(mesh);
+        e.seen_kept = m_library.rests_and_wakes();
+        const MeshLibrary::Mesh* found = m_library.find_normalized(mesh);
+        const MeshLibrary::Mesh* m = found != nullptr && !found->resting ? found : nullptr; // (resting: as if not imported)
         if (m != nullptr && e.there && e.serial == m->serial) return;
         e.there = m != nullptr;
         e.serial = m != nullptr ? m->serial : 0;
@@ -346,7 +349,9 @@ MeshCollision::~MeshCollision() {
 }
 
 bool MeshCollision::look(const std::string& mesh, Entry& e, bool being_read) const {
-    const MeshLibrary::Mesh* m = m_library.find_normalized(mesh);
+    const MeshLibrary::Mesh* found = m_library.find_normalized(mesh);
+    // (Put to rest: as if not imported, its shapes and its geometry let go; being woken, coming.)
+    const MeshLibrary::Mesh* m = found != nullptr && !found->resting ? found : nullptr;
     if (m != nullptr && e.there && e.serial == m->serial) return false;
     Entry now;
     if (m != nullptr) {
@@ -425,8 +430,10 @@ void MeshCollision::make(Made& made, const sim::PhysicsWorld& physics) {
 sim::MeshShapes::Found MeshCollision::find(const std::string& mesh, world::Collision collision, bool moves) {
     const auto [it, first] = m_entries.try_emplace(mesh);
     Entry& e = it->second;
-    if (first) {
-        look(mesh, e, m_library.is_loading(mesh));
+    if (first || (!e.there && !e.coming)) {
+        // (Not there when last looked at: perhaps back from rest since, which moves no version.)
+        if (!first) m_missing -= 1u;
+        (void)look(mesh, e, m_library.is_loading(mesh));
         count(e);
     }
     if (e.coming) return {Found::Is::waiting, {}, k_guess, true};
@@ -494,6 +501,24 @@ void MeshCollision::take_changed(std::vector<std::string>& out, bool wait) {
             }
             count(e);
             ++it;
+        }
+    }
+    // Put to rest (nothing uses them): their shapes and geometry let go. (No version bump tells of it.)
+    std::vector<const MeshLibrary::Mesh*> rested;
+    const bool known = m_library.rested_since(m_seen_rested, rested);
+    for (const MeshLibrary::Mesh* m : rested) {
+        const auto it = known ? m_entries.find(m->path) : m_entries.end();
+        if (it == m_entries.end()) continue;
+        m_coming -= it->second.coming ? 1u : 0u;
+        m_missing -= !it->second.there && !it->second.coming ? 1u : 0u;
+        if (look(it->first, it->second, false)) out.push_back(it->first);
+        count(it->second);
+    }
+    if (!known) { // (more than are remembered: all looked at)
+        m_coming = m_missing = 0;
+        for (auto& [mesh, e] : m_entries) {
+            if (look(mesh, e, m_library.is_loading(mesh))) out.push_back(mesh);
+            count(e);
         }
     }
     std::erase_if(m_making, [&](const auto& m) {

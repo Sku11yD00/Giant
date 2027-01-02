@@ -1007,12 +1007,15 @@ GIANT_TEST("world: a world's index and cells save and load as text") {
     wall.shape = Shape::cube;
     world.kits.push_back({"house", {wall}});
     world.meshes = {"b.glb", "a.glb", "b.glb"};
+    GIANT_CHECK(save_world_index(world).find("meshes_later") == std::string::npos); // (none: not written, an older world's)
+    world.meshes_later = {"b.glb", "b.glb"};
     world.cells = {{3, 1}, {-2, 0}, {0, 1}};
     WorldIndex back;
     const std::string text = save_world_index(world);
     GIANT_CHECK(!load_world_index(text, back).has_value());
     GIANT_CHECK(back.next_id == 42 && back.lighting.exposure == 2.0f && back.kits.size() == 1);
     GIANT_CHECK(back.meshes.size() == 2 && back.meshes[0] == "a.glb");
+    GIANT_CHECK(back.meshes_later == std::vector<std::string>{"b.glb"});
     GIANT_CHECK(back.cells.size() == 3 && back.cells[0] == (CellCoord{-2, 0}) && back.cells[2] == (CellCoord{3, 1}));
     GIANT_CHECK(save_world_index(back) == text);
     GIANT_CHECK(cell_file_name({-3, 12}) == "-3_12.cell.json");

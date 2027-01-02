@@ -6,6 +6,7 @@
 #include "editor_commands.h"
 #include "grime_card.h"
 #include "material_maps.h"
+#include "mesh_keeper.h"
 #include "mesh_library.h"
 #include "model_mesh.h"
 #include "scatter_by_kind.h"
@@ -1871,7 +1872,7 @@ Json import_meshes(EditorState& state, const std::vector<std::string>& paths) {
         return errors;
     }
     for (const std::string& path : paths) {
-        if (state.meshes->find(path) != nullptr) continue;
+        if (const MeshLibrary::Mesh* there = state.meshes->find(path); there != nullptr && !there->resting) continue; // (resting: woken now)
         const MeshLibrary::Loaded m = state.meshes->load(path);
         if (m.mesh == nullptr && errors.size() < 100) {
             errors.push_back({{"path", path}, {"error", m.error}});
@@ -1880,12 +1881,13 @@ Json import_meshes(EditorState& state, const std::vector<std::string>& paths) {
     return errors;
 }
 
-Json streaming_json(const WorldStreaming& w, const FarGround* far, const ScatterPlacer* scatter) {
+Json streaming_json(const WorldStreaming& w, const FarGround* far, const ScatterPlacer* scatter, const MeshKeeper* keeper) {
     const StreamingSettings& k = w.settings;
     Json out = {{"load_radius", k.load_radius},           {"unload_margin", k.unload_margin},
                 {"entities_per_frame", k.entities_per_frame}, {"reads_in_flight", k.reads_in_flight},
                 {"unload_every", k.unload_every},
                 {"unloads_per_frame", k.unloads_per_frame}};
+    if (keeper != nullptr) out["mesh_rest_seconds"] = keeper->settings.on ? keeper->settings.rest_seconds : 0.0;
     if (far != nullptr) {
         out["far_radius_1"] = far->settings.radius[0];
         out["far_radius_2"] = far->settings.radius[1];
@@ -1896,6 +1898,14 @@ Json streaming_json(const WorldStreaming& w, const FarGround* far, const Scatter
         out["scatter_radius"] = scatter->radius;
     }
     return out;
+}
+
+// The world's meshes at rest and woken (mesh_keeper.h): null without a keeper.
+Json meshes_kept_json(const EditorState& state) {
+    if (state.keeper == nullptr || state.meshes == nullptr) return nullptr;
+    const MeshKeeper::Stats k = state.keeper->stats(*state.meshes);
+    return {{"imported", state.meshes->meshes().size()}, {"resting", k.resting}, {"waking", k.waking}, {"waiting", state.keeper->awaited()},
+            {"rested", k.rested}, {"woken", k.woken}};
 }
 
 Json far_ground_json(const FarGround& far) {
@@ -3678,7 +3688,8 @@ CommandResult place_file(const Json& args, bool scatter, EditorState& state, Com
     }
     // (An .assembly is read to know its materials: not on this thread, unless asked to wait.)
     const bool wait = args.value("wait", false);
-    bool now = wait || (!assembly && state.meshes->find(p.file) != nullptr);
+    const MeshLibrary::Mesh* there = assembly ? nullptr : state.meshes->find(p.file);
+    bool now = wait || (there != nullptr && !there->resting); // (resting: woken in the background, as one not read yet)
     if (!now || wait) {
         if (state.play != nullptr && state.play->playing()) {
             return CommandResult::failure("playing: a file is imported while editing (play off first)");
@@ -4245,7 +4256,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "The scene becomes the world: cells near the camera load in the background and far "
          "ones unload (get_world shows progress; set_world_streaming sets the radius). Undoable "
          "(undo brings the old scene back, unstreamed). Refused while the open world has unsaved "
-         "edits, unless discard_unsaved is true. Imports the meshes the world lists, and those of the person looks and kits its mods bring.",
+         "edits, unless discard_unsaved is true. Imports the meshes its kits, prefabs, scatter and person looks use, and those of the person looks and kits its mods bring; "
+         "the other meshes the world lists are read in the background as the cells that use them come in (get_world's `meshes`: `waiting`), and rest again "
+         "once nothing uses them (set_world_streaming's mesh_rest_seconds).",
          Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["folder"],
              "properties": {"folder": {"type": "string", "minLength": 1, "maxLength": 1024},
                             "discard_unsaved": {"type": "boolean"}}})"),
@@ -4292,7 +4305,17 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              auto memo = w.memo(next);
              swap_scene(state, std::move(next), context, std::move(memo));
              // The world's meshes, and those of the looks and kits its mods brought (not in its list: they are not its own).
+             // With a keeper (mesh_keeper.h), only what the scene holds whatever is near (kits, prefabs, scatter,
+             // looks): the rest is read in the background as the cells that use it come in.
              std::vector<std::string> meshes = state.world->index().meshes;
+             if (state.keeper != nullptr) {
+                 // (Those saved as plain wait for their cells; whatever the scene holds whatever is near does not.)
+                 const std::vector<std::string>& later = state.world->index().meshes_later;
+                 const std::unordered_set<std::string> waits(later.begin(), later.end());
+                 std::erase_if(meshes, [&](const std::string& m) { return waits.contains(m); });
+                 for (std::string& m : meshes_used(state.scene)) meshes.push_back(std::move(m));
+                 state.keeper->world_opened();
+             }
              for (const world::PersonLook& look : state.world->mods_laid().person_looks) {
                  meshes.push_back(look.mesh);
              }
@@ -4460,7 +4483,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                   {"seen_far", s.seen_far},
                   {"held", s.held},
                   {"far_ground", state.far_ground != nullptr ? far_ground_json(*state.far_ground) : Json(nullptr)},
-                  {"streaming", streaming_json(*state.world, state.far_ground, state.scatter)}});
+                  {"meshes", meshes_kept_json(state)},
+                  {"streaming", streaming_json(*state.world, state.far_ground, state.scatter, state.keeper)}});
          }});
 
     add(registry,
@@ -4474,7 +4498,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "(4096 m) chunks load (far_radius_1, far_radius_2; level 1 should reach past load_radius by "
          "about 5800 m), and how far the scatter layers' plants are placed as instances (scatter_radius, "
          "metres, 2048 as it comes; past it their far tiles stand for them: less for trees of many "
-         "triangles, a few hundred metres). For this session only, each till the world's own is changed or a world with another is opened: set_run_settings keeps the distances with the world. Not undoable: a view setting.",
+         "triangles, a few hundred metres), and how long a mesh of the world's list that nothing in the scene uses waits before it rests: out of the renderer and memory, read again in the background as soon as a cell or an edit uses it (mesh_rest_seconds, 30 as it comes; 0: meshes stay as imported). For this session only, each till the world's own is changed or a world with another is opened: set_run_settings keeps the distances with the world. Not undoable: a view setting.",
          Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
              "load_radius": {"type": "number", "minimum": 64, "maximum": 8192},
              "unload_margin": {"type": "number", "minimum": 0, "maximum": 10000},
@@ -4484,7 +4508,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              "unloads_per_frame": {"type": "integer", "minimum": 1, "maximum": 1000000},
              "scatter_radius": {"type": "number", "minimum": 128, "maximum": 16384},
              "far_radius_1": {"type": "number", "minimum": 0, "maximum": 65536},
-             "far_radius_2": {"type": "number", "minimum": 0, "maximum": 131072}}})"),
+             "far_radius_2": {"type": "number", "minimum": 0, "maximum": 131072},
+             "mesh_rest_seconds": {"type": "number", "minimum": 0, "maximum": 86400}}})"),
          false,
          [&state](const Json& args, CommandContext&) {
              if (state.world == nullptr) {
@@ -4505,7 +4530,12 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (state.scatter != nullptr) {
                  state.scatter->radius = args.value("scatter_radius", state.scatter->radius);
              }
-             return CommandResult::success(streaming_json(*state.world, state.far_ground, state.scatter));
+             if (state.keeper != nullptr && args.contains("mesh_rest_seconds")) {
+                 const double rest = args["mesh_rest_seconds"].get<double>();
+                 state.keeper->settings.on = rest > 0.0;
+                 if (rest > 0.0) state.keeper->settings.rest_seconds = rest;
+             }
+             return CommandResult::success(streaming_json(*state.world, state.far_ground, state.scatter, state.keeper));
          }});
 
     add(registry,

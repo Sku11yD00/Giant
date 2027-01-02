@@ -75,6 +75,7 @@ public:
 private:
     struct Entry {
         u64 seen = ~u64{0}; // the library's version when looked at
+        u64 seen_kept = 0;  // and its rests_and_wakes
         u64 serial = 0;     // and the mesh's (MeshLibrary::Mesh::serial)
         bool there = false;
         SolidParts parts;
@@ -152,6 +153,7 @@ private:
         m_missing += !e.there && !e.coming ? 1u : 0u;
     }
     u32 m_coming = 0, m_missing = 0; // entries being read; neither there nor being read
+    u64 m_seen_rested = 0; // MeshLibrary::rested_since
     std::vector<std::pair<std::string, std::shared_ptr<Made>>> m_making;
     float m_seconds = 0.0f, m_longest = 0.0f;
     WaitGroup m_jobs_done, m_moving_done; // (one each: who waits is woken by the jobs of the system waited on)
