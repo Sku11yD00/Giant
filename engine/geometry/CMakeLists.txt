@@ -24,6 +24,12 @@ if(NOT MSVC)
   set_source_files_properties(src/fracture.cpp src/chop.cpp src/roughen.cpp PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
 endif()
 
+# Optimized where every access is checked, as the sim module: the checks stay, and cutting walls into pieces
+# takes a fraction of the time.
+if((GIANT_SANITIZE OR GIANT_SANITIZE_THREAD) AND NOT MSVC)
+  target_compile_options(giant_geometry PRIVATE -O2)
+endif()
+
 giant_module_tests(geometry
   SHARDS 3
   SOURCES
