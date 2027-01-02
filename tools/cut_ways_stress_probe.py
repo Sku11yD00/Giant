@@ -32,6 +32,7 @@ from precut_stress_probe import grid_box, plain_glb
 ROUNDS = int(os.environ.get("CUT_WAYS_ROUNDS", "8"))
 SEED = int(os.environ.get("CUT_WAYS_SEED", "1"))
 GRID = int(os.environ.get("CUT_WAYS_GRID", "20"))  # quads along each side of a face of D's walls
+BLOW = float(os.environ.get("CUT_WAYS_BLOW", "3000"))  # at D's lone walls of a dozen pieces, in N s (30,000, a car at 70 km/h, fells them whole)
 STOREY = 3.2
 FRAME = 1 / 60
 
@@ -342,7 +343,8 @@ def main() -> int:
             kits = [k for k in json.load(f)["kits"] if k["pieces"][0].get("whole") and not k["pieces"][0].get("mesh", "@").startswith("@")]
         ways = collections.Counter(len(k.get("other_cuts", [])) + 1 for k in kits)
         report({"step": "D_set", "pieces": len(house["ids"]), "kits": len(kits), "ways": dict(ways), "file_mb": round(os.path.getsize(path) / 1e6, 2)})
-        check(max(ways) == 4 and (count > 30 or min(ways) >= 2), f"D: ways {dict(ways)}")
+        # (Heavy files take the room for more ways before all have two: WaysPlan.)
+        check(max(ways) == 4 and (count > 30 or GRID > 20 or min(ways) >= 2), f"D: ways {dict(ways)}")
         tool("simulate", {"on": True})
         settle()
         tool("set_camera", {"position": [-38.0, 4.0, 26.0], "look_at": [-38.0, 1.5, 0.0]})
@@ -366,7 +368,7 @@ def main() -> int:
 
         live("D_still", lambda n: None, 6, 20)
         picture("row_whole")
-        live("D_striking", lambda n: tool("impact", {"point": [-9.0 * (n + 1) + 2.4, 1.6, 0], "radius": 0.7, "impulse": 30000}), 20, 8)
+        live("D_striking", lambda n: tool("impact", {"point": [-9.0 * (n + 1) + 2.4, 1.6, 0], "radius": 0.7, "impulse": BLOW}), 20, 8)
         tool("step_physics", {"seconds": 1.5})
         editor.hover(10)
         picture("row_struck")
@@ -376,7 +378,9 @@ def main() -> int:
         down = [kept.get(i, frozenset()) for i in row]
         report({"step": "D_struck", "different_holes": len(set(down)), "pieces_down": [len(d) for d in down]})
         check(all(down), f"D: {sum(not d for d in down)} walls lost nothing")
-        check(len(set(down)) >= 3, f"D: only {len(set(down))} kinds of hole in the row")
+        check(sum(len(d) < 12 for d in down) > len(down) / 2, f"D: most walls fell whole: {[len(d) for d in down]}")
+        # (The row is of one file, which gets two ways in a large set: at least a hole for each.)
+        check(len(set(down)) >= 2, f"D: only {len(set(down))} kinds of hole in the row")
         check(not any(down[i] == down[i - 1] == down[i - 2] for i in range(2, len(down))), "D: three walls in a row broke alike")
         tool("set_camera", {"position": [18.0, 12.0, -26.0], "look_at": [52.0, 5.0, 6.0]})
         editor.hover(60)

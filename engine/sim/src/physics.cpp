@@ -1,6 +1,8 @@
 // PhysicsWorld on Jolt: layers, the job system bridge and the conversions.
 #include "giant/sim/physics.h"
 
+#include "hull_distance.h"
+
 #include "giant/core/assert.h"
 #include "giant/core/log.h"
 #include "giant/world/water.h"
@@ -12,6 +14,8 @@
 #include <Jolt/Core/IssueReporting.h>
 #include <Jolt/Core/JobSystemWithBarrier.h>
 #include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Geometry/ConvexSupport.h>
+#include <Jolt/Geometry/GJKClosestPoint.h>
 #include <Jolt/Physics/Body/BodyActivationListener.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyFilter.h>
@@ -3243,7 +3247,8 @@ struct PhysicsWorld::Impl {
             if (!(large > most * 0.5f) || !std::isfinite(large)) return std::isfinite(large) ? v : Vec3{};
             const Vec3 unit = v * (1.0f / large);
             const float l = length(unit) * large;
-            return l > most ? unit * (0.999f * most / length(unit)) : v;
+            // (As fast as it may by this sum is over it by Jolt's own, one time in many: what flew apart at full spin.)
+            return l > 0.999f * most ? unit * (0.999f * most / length(unit)) : v;
         };
         s.mLinearVelocity = to_jolt(within(d.linear_velocity, s.mMaxLinearVelocity));
         s.mAngularVelocity = to_jolt(within(d.angular_velocity, s.mMaxAngularVelocity));
@@ -5350,6 +5355,34 @@ void PhysicsWorld::set_part_of(BodyId body, u64 user) {
     } else {
         m_impl->part_of_user[body] = user;
     }
+}
+
+float distance_to_hull(std::span<const Vec3> corners, const Vec3& scale, const Vec3& from) {
+    if (corners.empty()) return std::numeric_limits<float>::max();
+    // (From the point itself: near it the numbers are small, and exact.)
+    struct Corners {
+        std::span<const Vec3> all;
+        Vec3 scale, from;
+        Vec3 at(usize i) const { return Vec3{all[i].x * scale.x, all[i].y * scale.y, all[i].z * scale.z} - from; }
+        JPH::Vec3 GetSupport(JPH::Vec3Arg way) const {
+            const Vec3 d{way.GetX(), way.GetY(), way.GetZ()};
+            usize best = 0;
+            float most = -std::numeric_limits<float>::max();
+            for (usize i = 0; i < all.size(); ++i) {
+                if (const float along = dot(at(i), d); along > most) {
+                    most = along;
+                    best = i;
+                }
+            }
+            return to_jolt(at(best));
+        }
+    };
+    const Corners hull{corners, scale, from};
+    JPH::GJKClosestPoint gjk;
+    JPH::Vec3 apart = to_jolt(hull.at(0)), on_hull, on_point;
+    if (apart.IsNearZero()) return 0.0f;
+    const float squared = gjk.GetClosestPoints(hull, JPH::PointConvexSupport{JPH::Vec3::sZero()}, 1e-4f, FLT_MAX, apart, on_hull, on_point);
+    return squared < FLT_MAX ? std::sqrt(squared) : std::numeric_limits<float>::max();
 }
 
 float PhysicsWorld::mass(BodyId body) const {
