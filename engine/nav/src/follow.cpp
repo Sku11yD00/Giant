@@ -11,7 +11,7 @@ static constexpr float k_least_on = 0.3f; // of the pace it wants, kept along it
 
 namespace {
 
-double flat_distance(const DVec3& a, const DVec3& b) { return std::hypot(b.x - a.x, b.z - a.z); }
+double flat_distance(const DVec3& a, const DVec3& b) { return flat_length(b.x - a.x, b.z - a.z); }
 
 float clean(float v, float lo, float hi, float otherwise) { return std::isfinite(v) ? std::clamp(v, lo, hi) : otherwise; }
 
@@ -47,7 +47,7 @@ double gather_radius(double room, float radius, float speed, double waited) {
 
 bool drops_away(const NavMap& map, const DVec3& from, const DVec3& to, bool* into_water) {
     if (into_water != nullptr) *into_water = false;
-    const double dx = to.x - from.x, dz = to.z - from.z, way = std::hypot(dx, dz);
+    const double dx = to.x - from.x, dz = to.z - from.z, way = flat_length(dx, dz);
     // (Half a sample at a time; a way longer than that many is too far to judge.)
     const double steps = std::ceil(way / (0.5 * k_nav_spacing));
     if (!(steps <= 4096.0)) return true;
@@ -91,7 +91,7 @@ constexpr double k_corner_look = 2.0; // metres of the way on from it looked at 
 } // namespace
 
 bool walled(const NavMap& map, const DVec3& from, const DVec3& to) {
-    const double dx = to.x - from.x, dz = to.z - from.z, way = std::hypot(dx, dz);
+    const double dx = to.x - from.x, dz = to.z - from.z, way = flat_length(dx, dz);
     const double steps = std::ceil(way / (0.25 * k_nav_spacing));
     if (!(steps <= 4096.0)) return false;
     const i64 ei = NavMap::sample_of(to.x), ej = NavMap::sample_of(to.z);
@@ -129,7 +129,7 @@ bool walled(const NavMap& map, const DVec3& from, const DVec3& to) {
 
 bool MapGround::falls_away(const DVec3& from, const DVec3& to, double round) const {
     const double past = static_cast<double>(map.settings().agent_radius) + 0.5 * k_nav_spacing;
-    const double dx = to.x - from.x, dz = to.z - from.z, way = std::hypot(dx, dz);
+    const double dx = to.x - from.x, dz = to.z - from.z, way = flat_length(dx, dz);
     const DVec3 on = way > 1e-6 ? to + DVec3{dx, 0.0, dz} * (past / way) : to;
     if (drops_away(map, from, on)) return true;
     if (!(round > 0.0)) return false;
@@ -221,7 +221,7 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
     }
     const DVec3& corner_target = m_path[m_corner];
     if (m_off && ground != nullptr) { // (free with a hand's width to spare on both sides: no more to go back to its line for)
-        const double wx = corner_target.x - at.x, wz = corner_target.z - at.z, l = std::hypot(wx, wz);
+        const double wx = corner_target.x - at.x, wz = corner_target.z - at.z, l = flat_length(wx, wz);
         bool held = false;
         for (const double aside : {0.0, 0.2, -0.2}) {
             const DVec3 by = l > 1e-6 ? DVec3{-wz / l * aside, 0.0, wx / l * aside} : DVec3{};
@@ -417,7 +417,7 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
     }
     const double left = beside || rounding ? flat_distance(at, goal) : left_along;
     const double tx = target.x - at.x, tz = target.z - at.z;
-    const double tl = std::hypot(tx, tz);
+    const double tl = flat_length(tx, tz);
     Vec3 dir = tl > 1e-6 ? Vec3{static_cast<float>(tx / tl), 0.0f, static_cast<float>(tz / tl)} : Vec3{};
     float want = speed;
     if (slow > 0.0f && left < slow && !rounding) want = speed * std::max(0.25f, static_cast<float>(left / slow));
