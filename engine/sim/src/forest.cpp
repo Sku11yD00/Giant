@@ -19,6 +19,12 @@ constexpr float k_log_spin_damping = 0.6f;
 // Of a falling tree's spin about its own length, what a step takes off (above a slow turn, left be).
 constexpr float k_trunk_spin_drag = 0.5f;
 constexpr float k_trunk_spin_left = 0.2f; // radians a second
+// Shown as lying still: for k_shown_still fixed steps no end of it got k_unseen metres from where it was. In a heap some
+// tremble by less for a long while, and what is shown moving has its shadows drawn anew each frame.
+constexpr double k_unseen = 0.005;
+constexpr u64 k_shown_still = 30;
+constexpr float k_lying = 0.7f;           // (its way up, along its trunk, under this: none is left it)
+constexpr float k_log_roll_drag = 1.0f;  // m/s a second: what bark on the ground takes off a rolling log (it stops on slopes under about 9 degrees)
 constexpr float k_gravity = 9.81f;
 constexpr float k_break_swing = 0.5f;   // radians a second: a broken trunk's two parts, each its way
 constexpr u64 k_dust_wait = 180;       // fixed steps (3 s) between two puffs of one falling tree
@@ -90,6 +96,7 @@ Forest::Forest(PhysicsWorld& physics, const ForestSettings& settings) : m_physic
     m_physics.after_fixed_step = [this] {
         ++m_fixed_steps;
         for (auto& [body, f] : m_falling) feel(body, f);
+        hold_rolls();
         for (Tip& t : m_tips) advance(t);
     };
 }
@@ -1020,6 +1027,57 @@ Forest::Log* Forest::log_of(BodyId body, const LogAt& at) {
     return nullptr;
 }
 
+void Forest::hold_rolls() {
+    // (Every fixed step, not every frame: a log lay still on a slope at 144 frames a second and rolled off it at 20.)
+    // `taken`: how much of the spin goes.
+    const auto hold = [this](BodyId body, const auto& taken) {
+        const std::optional<BodyState> s = m_physics.state(body);
+        if (!s || !s->active) return;
+        const Vec3 along = rotate(s->rotation, Vec3{0.0f, 1.0f, 0.0f});
+        const float spin = dot(s->angular_velocity, along);
+        const float less = taken(along, std::abs(spin));
+        if (!(less > 0.0f)) return;
+        m_physics.set_velocity(body, s->linear_velocity, s->angular_velocity - along * std::copysign(less, spin));
+    };
+    // A trunk is a thin capsule: about its own length it weighs next to nothing, and a glancing touch of its stump or a
+    // neighbour set it spinning like a top (the owner, 2026-12-21). A tree's crown does not let it: wide, heavy and
+    // dragging through the air. So that spin is taken off; tipping and tumbling are left alone. Lying, its branches
+    // hold it whole: smooth trunks rolled on for minutes at a few centimetres a second, and kept their heap awake.
+    for (const auto& [body, f] : m_falling) {
+        hold(body, [](const Vec3& along, float spin) {
+            return spin > (std::abs(along.y) < k_lying ? 0.0f : k_trunk_spin_left) ? spin * k_trunk_spin_drag : 0.0f;
+        });
+    }
+    for (const auto& entry : m_by_log) {
+        hold(entry.first, [&](const Vec3&, float spin) {
+            const world::CellCoord cell = entry.second.cell;
+            const Log* const log = spin > 0.0f ? log_of(entry.first, entry.second) : nullptr;
+            if (log == nullptr) return 0.0f;
+            const float radius = std::max(m_cells.at(cell).trees[log->tree].spot.trunk_radius, 0.01f);
+            return std::min(spin, k_log_roll_drag * static_cast<float>(PhysicsWorld::k_step_seconds) / radius);
+        });
+    }
+}
+
+bool Forest::shown_anew(Shown& shown, const world::Transform& drawn, const world::Transform& now, float height, float round_by, bool& moving) const {
+    // (Both ends near: its foot, and as far up.)
+    const auto near = [&](const DVec3& position, const Quat& rotation) {
+        const DVec3 off = now.position - position;
+        const Vec3 up = (rotate(now.rotation, Vec3{0.0f, 1.0f, 0.0f}) - rotate(rotation, Vec3{0.0f, 1.0f, 0.0f})) * height;
+        // (And about its own length: how far its branches swing, or a log's bark goes round.)
+        const Vec3 round = (rotate(now.rotation, Vec3{1.0f, 0.0f, 0.0f}) - rotate(rotation, Vec3{1.0f, 0.0f, 0.0f})) * round_by;
+        return std::sqrt(dot(off, off)) + static_cast<double>(length(up) + length(round)) < k_unseen;
+    };
+    if (!moving && near(drawn.position, drawn.rotation)) return false;
+    if (!moving || !near(shown.position, shown.rotation)) {
+        shown = {now.position, now.rotation, m_fixed_steps};
+        moving = true;
+        return true;
+    }
+    if (m_fixed_steps - shown.since >= k_shown_still) moving = false;
+    return true;
+}
+
 void Forest::settle() {
     // Falling trees come to rest: asleep, they cost the steps nothing (and
     // wake, falling again, when what they rest on goes).
@@ -1032,16 +1090,9 @@ void Forest::settle() {
             still.push_back(body);
             continue;
         }
-        // A trunk is a thin capsule: about its own length it weighs next to nothing, and a
-        // glancing touch of its stump or a neighbour set it spinning like a top (the owner,
-        // 2026-12-21). A tree's crown does not let it: wide, heavy and dragging through the
-        // air. So that spin is taken off each step; tipping and tumbling are left alone.
         const Vec3 along = rotate(s->rotation, Vec3{0.0f, 1.0f, 0.0f});
         const float spin = dot(s->angular_velocity, along);
         if (std::isfinite(spin)) m_spin = std::max(m_spin, std::abs(spin));
-        if (std::abs(spin) > k_trunk_spin_left) {
-            m_physics.set_velocity(body, s->linear_velocity, s->angular_velocity - along * (spin * k_trunk_spin_drag));
-        }
         // (Woken since the last fixed step, or none ran: what it took meanwhile.)
         feel(body, f);
         if (!(f.blow > 0.0f)) continue;
@@ -1319,8 +1370,12 @@ usize Forest::after_step() {
                 // (Woken where it lies and not moved: not shown as moving for that.)
                 const bool same = l.at.position == position && l.at.rotation == rotation;
                 if (l.moving || !same) m_now_moving.push_back(body);
-                if (same) continue;
-                l.moving = true;
+                if (same && !l.moving) continue;
+                bool moving = l.moving;
+                const world::Transform now{position, rotation, l.at.scale};
+                const TreeSpot& of = m_cells.at(log->second.cell).trees[l.tree].spot;
+                if (!shown_anew(l.shown, l.at, now, of.height, of.trunk_radius, moving) || (same && moving)) continue;
+                l.moving = moving;
                 l.at.position = position;
                 l.at.rotation = rotation;
                 if (std::find(logs_moved.begin(), logs_moved.end(), log->second.cell) == logs_moved.end()) logs_moved.push_back(log->second.cell);
@@ -1333,7 +1388,7 @@ usize Forest::after_step() {
         if (!t.fallen) continue;
         if (std::binary_search(stepped.begin(), stepped.end(), body)) {
             // (Woken where it lay: it was still.)
-            m_falling.try_emplace(body, Falling{{}, {}, true});
+            if (const auto [woken, fresh] = m_falling.try_emplace(body); fresh) woken->second.seen = true;
         }
         DVec3 position;
         Quat rotation;
@@ -1354,9 +1409,21 @@ usize Forest::after_step() {
                                          [](const FallenTree& a, u32 p) { return a.point < p; });
         if (at == fc.trees.end() || at->point != t.spot.point) continue;
         const world::Transform now{position, rotation, t.spot.at.scale};
-        if (at->moving || !(now == at->at)) m_now_moving.push_back(body);
-        if (now == at->at) continue;
-        at->moving = true;
+        // (Asleep since the last step, no longer among the falling, it still blends to where it lies: a hair off
+        // where it is shown, or none, and shown there.)
+        const auto falling = m_falling.find(body);
+        Shown asleep;
+        bool moving = at->moving;
+        m_now_moving.push_back(body); // (until it sleeps)
+        if (now == at->at && !moving) continue;
+        if (!shown_anew(falling != m_falling.end() ? falling->second.shown : asleep, at->at, now, t.spot.height, 0.125f * t.spot.height, moving)) continue;
+        // (Fallen asleep further off than that: put where it lies, not shown moving again for it.)
+        if (moving && !at->moving) {
+            const std::optional<BodyState> state = m_physics.state(body);
+            moving = state && state->active;
+        }
+        if (now == at->at && moving == at->moving) continue;
+        at->moving = moving;
         at->at = now;
         redraw(owner->second.cell);
     }
@@ -1372,7 +1439,7 @@ usize Forest::after_step() {
             continue;
         }
         if (const auto log = m_by_log.find(body); log != m_by_log.end()) {
-            if (Log* const l = log_of(body, log->second)) {
+            if (Log* const l = log_of(body, log->second); l != nullptr && l->moving) {
                 l->moving = false;
                 if (std::find(logs_moved.begin(), logs_moved.end(), log->second.cell) == logs_moved.end()) logs_moved.push_back(log->second.cell);
             }

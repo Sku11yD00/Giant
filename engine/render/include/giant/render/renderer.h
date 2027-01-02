@@ -2460,6 +2460,8 @@ struct RenderStats {
     u32 resident_groups = 0; // cluster groups loaded, of every mesh
     u32 total_groups = 0;
     u32 streamed_in = 0;     // groups loaded this frame
+    u64 streamed_bytes = 0;  // their geometry
+    u64 stream_budget_bytes = 0; // what this frame could load (RendererDesc::stream_ms_per_frame)
     u32 evicted = 0;         // groups dropped this frame to make room
     u32 waiting = 0;         // groups asked for but not loaded yet
     // Material textures (this frame, on the CPU).
@@ -2674,8 +2676,14 @@ struct RendererDesc {
     // GPU memory for streamed cluster geometry. Every mesh's coarsest level
     // must fit; more keeps more detail around.
     u64 geometry_pool_bytes = 256ull << 20;
-    // At most this much is loaded per frame (the rest waits a frame).
+    // At most this much is loaded per frame (the rest waits a frame), and
+    // at most what copying it into staging memory was last seen to do in
+    // stream_ms_per_frame (on the frame's thread), but never less than
+    // stream_least_bytes_per_frame: a slower PC streams detail in more
+    // slowly instead of hitching. 0 ms: the bytes alone.
     u64 stream_bytes_per_frame = 32ull << 20;
+    double stream_ms_per_frame = 1.0;
+    u64 stream_least_bytes_per_frame = 4ull << 20;
     // Finer texture levels uploaded per frame (Renderer::stream_texture;
     // at least a row of blocks while any wait), and textures made per frame
     // for level changes (each a new GPU resource, into which the levels it

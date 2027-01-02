@@ -186,10 +186,12 @@ static_assert(sizeof(TerrainLayer) == 144);
 struct MaterialGrime {
     float copy_tone; // 0 to 1
     float noise;     // 0 to 1
-    // The blotches' cells a metre (1 / grime_noise_size, rounded so a whole number of cells spans
-    // k_grime_wrap metres: the world's wrapped place, ResolveExtras::grime_place, shows no seam).
+    // The blotches' cells a metre (1 / grime_noise_size, rounded so a whole number of cells, a
+    // multiple of three, spans k_grime_wrap metres). Their lattice is turned (resolve.slang): a
+    // wrap of the world's place (ResolveExtras::grime_place) moves it by one or two thirds of
+    // those cells along each axis, so it repeats at a third of them and shows no seam.
     float noise_frequency;
-    u32 noise_period; // cells across k_grime_wrap (the larger layer's; the finer one has twice)
+    u32 noise_period; // a third of those cells (the larger layer's; the finer one has twice)
     float ground;            // 0 to 1: dirt splashed up from the ground
     float ground_height;     // metres up it reaches
     // Glass's own wear (render::Material::glass_smudges and on), 8 bits each from the lowest:

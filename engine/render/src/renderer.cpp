@@ -390,10 +390,10 @@ gpu::MaterialGrime grime_of(const Material& m, u32 flags) {
     if ((flags & k_grime_own_look) != 0u) return g;
     g.copy_tone = std::isfinite(m.copy_tone) ? std::clamp(m.copy_tone, 0.0f, 1.0f) : 0.0f;
     g.noise = std::isfinite(m.grime_noise) ? std::clamp(m.grime_noise, 0.0f, 1.0f) : 0.0f;
-    // A whole number of cells across the wrap, so the world's wrapped place shows no seam.
+    // A whole number of cells across the wrap, three times the period: the world's wrapped place shows no seam.
     const float size = std::isfinite(m.grime_noise_size) ? std::clamp(m.grime_noise_size, 0.25f, 64.0f) : 3.0f;
-    g.noise_period = std::max(1u, static_cast<u32>(std::lround(gpu::k_grime_wrap / size)));
-    g.noise_frequency = static_cast<float>(g.noise_period / gpu::k_grime_wrap);
+    g.noise_period = static_cast<u32>(std::lround(gpu::k_grime_wrap / (3.0 * size)));
+    g.noise_frequency = static_cast<float>(3.0 * g.noise_period / gpu::k_grime_wrap);
     g.ground = std::isfinite(m.grime_ground) ? std::clamp(m.grime_ground, 0.0f, 1.0f) : 0.0f;
     g.ground_height = std::isfinite(m.grime_ground_height) ? std::clamp(m.grime_ground_height, 0.05f, 10.0f) : 0.6f;
     const auto byte = [](float v) { return static_cast<u32>(std::lround((std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f) * 255.0f)); };
@@ -884,6 +884,8 @@ bool Renderer::init() {
     }
     GeometryStreamer::Budget budget;
     budget.bytes_per_frame = std::max<u64>(m_desc.stream_bytes_per_frame, 1);
+    budget.ms_per_frame = m_desc.stream_ms_per_frame;
+    budget.least_bytes_per_frame = m_desc.stream_least_bytes_per_frame;
     m_streamer->set_budget(budget);
     pipelines.compute(m_cull_reset, shaders::cull_reset_cs(), "cull: reset");
     pipelines.compute(m_cull_prepare, shaders::cull_prepare_cs(), "cull: prepare arguments");
@@ -10708,6 +10710,8 @@ void Renderer::copy_streaming_stats() {
     m_stats.resident_groups = s.resident_groups;
     m_stats.total_groups = s.total_groups;
     m_stats.streamed_in = s.loaded;
+    m_stats.streamed_bytes = s.loaded_bytes;
+    m_stats.stream_budget_bytes = s.budget_bytes;
     m_stats.evicted = s.evicted;
     m_stats.waiting = s.waiting;
     const VoxelStats& v = m_voxels->stats();

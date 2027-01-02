@@ -373,6 +373,118 @@ GIANT_TEST("physics: height fields hold the ground; bad descriptions are refused
     GIANT_CHECK(physics.size() == 4);
 }
 
+// Bumpy ground, a square a metre, and where its surface is.
+static double bumpy(double x, double z) {
+    return 0.9 * std::sin(0.31 * x) * std::cos(0.27 * z) + 0.35 * std::sin(0.9 * x + 0.5 * z);
+}
+static BodyDesc bumpy_ground() {
+    HeightShape bumps{257, 1.0f, {}};
+    for (u32 j = 0; j < 257; ++j) {
+        for (u32 i = 0; i < 257; ++i) bumps.heights.push_back(static_cast<float>(bumpy(i, j)));
+    }
+    BodyDesc ground;
+    ground.parts.push_back({bumps});
+    return ground;
+}
+
+GIANT_TEST("physics: trunks driven into bumpy ground come out on top of it, and no more than a few hop") {
+    // Thinner than a square of the ground, as a hard fall leaves them: the middle line just over the
+    // surface at the middle and under it wherever a bump rises, or thrown down at 15 m/s from under it.
+    constexpr u32 k_trunks = k_whole ? 144 : 36;
+    for (const bool thrown : {false, true}) {
+        JobSystem jobs(4);
+        PhysicsWorld physics(jobs);
+        GIANT_CHECK(physics.add(bumpy_ground()) != k_no_body);
+        std::vector<BodyId> trunks;
+        for (u32 k = 0; k < k_trunks; ++k) {
+            BodyDesc d;
+            d.parts.push_back({CapsuleShape{7.0f, 0.25f}, {}, {}});
+            d.motion = Motion::dynamic;
+            d.mass = 1500.0f;
+            d.friction = 0.9f;
+            d.restitution = 0.05f;
+            d.angular_damping = 0.8f;
+            d.extra_inertia = {0.0f, 3000.0f, 0.0f};
+            d.rotation = quat_from_axis_angle(Vec3{0.0f, 1.0f, 0.0f}, 2.399963f * static_cast<float>(k)) *
+                         quat_from_axis_angle(Vec3{0.0f, 0.0f, 1.0f}, 0.5f * 3.14159265f);
+            const double x = 20.0 + 19.0 * (k % 12) + 0.07 * k;
+            const double z = 20.0 + 19.0 * (k / 12) + 0.11 * k;
+            d.position = {x, bumpy(x, z) + (thrown ? -0.1 : 0.1), z};
+            d.linear_velocity = {0.0f, thrown ? -15.0f : 0.0f, 0.0f};
+            trunks.push_back(physics.add(d));
+        }
+        // After 10 seconds: how far each goes up and down in the next second, past where that brings it.
+        for (u32 f = 0; f < 600; ++f) physics.step(1.0 / 60.0);
+        const auto height = [&](usize i) { return physics.state(trunks[i])->position.y; };
+        std::vector<double> first(trunks.size());
+        for (usize i = 0; i < trunks.size(); ++i) first[i] = height(i);
+        std::vector<double> last = first;
+        std::vector<double> path(trunks.size(), 0.0);
+        for (u32 f = 0; f < 60; ++f) {
+            physics.step(1.0 / 60.0);
+            for (usize i = 0; i < trunks.size(); ++i) {
+                const double now = height(i);
+                path[i] += std::fabs(now - last[i]);
+                last[i] = now;
+            }
+        }
+        usize hopping = 0;
+        usize moving = 0;
+        usize lost = 0;
+        for (usize i = 0; i < trunks.size(); ++i) {
+            const BodyState s = *physics.state(trunks[i]);
+            hopping += path[i] - std::fabs(last[i] - first[i]) > 0.1 ? 1u : 0u;
+            moving += s.active ? 1u : 0u;
+            lost += s.position.y < bumpy(s.position.x, s.position.z) - 1.0 ? 1u : 0u;
+        }
+        std::printf("    of %u: %zu hopping, %zu moving, %zu gone through\n", k_trunks, hopping, moving, lost);
+        // (Before the ground only pushed up: 85 and 20 of 144 hopping, 0 and 89 gone through. What still
+        // hops starts with an end a metre deep in a slope, as no fall leaves it.)
+        GIANT_CHECK(hopping <= k_trunks / 18);
+        GIANT_CHECK(lost <= k_trunks / 36);
+    }
+}
+
+GIANT_TEST("physics: the ground pulls nothing into it or up through it: logs in a cellar, and at the rim of a hole") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    // Level ground with a hole 4 m wide from x = 20 to 24 and a cellar's floor 2.5 m under it all.
+    HeightShape flat{33, 1.0f, std::vector<float>(33u * 33u, 0.0f)};
+    for (u32 j = 0; j < 33; ++j) {
+        for (u32 i = 21; i < 24; ++i) flat.heights[j * 33 + i] = std::nanf("");
+    }
+    BodyDesc ground;
+    ground.parts.push_back({flat});
+    GIANT_CHECK(physics.add(ground) != k_no_body);
+    BodyDesc floor;
+    floor.parts.push_back({BoxShape{{16.0f, 0.5f, 16.0f}}});
+    floor.position = {16.0, -3.0, 16.0};
+    GIANT_CHECK(physics.add(floor) != k_no_body);
+    const auto log = [&](double x, double y, double z, float half, float lean) {
+        BodyDesc d;
+        d.parts.push_back({CapsuleShape{half, 0.25f}, {}, {}});
+        d.motion = Motion::dynamic;
+        d.angular_damping = 0.8f;
+        d.position = {x, y, z};
+        d.rotation = quat_from_axis_angle(Vec3{0.0f, 0.0f, 1.0f}, lean);
+        return physics.add(d);
+    };
+    const BodyId level = log(8.0, -0.18, 8.0, 2.0f, 1.5708f);  // brushes it from below, all along
+    const BodyId tip = log(8.0, -1.05, 16.0, 1.05f, 0.25f);    // its tip's middle line just under it
+    const BodyId rim = log(20.27, 0.6, 24.0, 2.0f, -0.0873f);  // down the hole, leaning off its rim
+    double rim_least = 1e9;
+    double highest = -1e9; // of the two in the cellar
+    for (u32 f = 0; f < 300; ++f) {
+        physics.step(1.0 / 60.0);
+        rim_least = std::min(rim_least, physics.state(rim)->position.x);
+        highest = std::max({highest, physics.state(level)->position.y + 0.18, physics.state(tip)->position.y + 1.05});
+    }
+    std::printf("    the log at the rim went back %.3f m, those in the cellar up %.3f m\n", 20.27 - rim_least, highest);
+    GIANT_CHECK(highest < 0.02);
+    GIANT_CHECK(physics.state(level)->position.y < -2.0 && physics.state(tip)->position.y < -1.05);
+    GIANT_CHECK(rim_least > 20.0);
+}
+
 GIANT_TEST("physics: a convex hull made once is scaled and mirrored without being made again; bad scales refused") {
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);

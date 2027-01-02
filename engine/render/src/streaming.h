@@ -92,6 +92,8 @@ struct StreamingStats {
     u32 resident_groups = 0; // loaded, of every mesh
     u32 total_groups = 0;
     u32 loaded = 0;  // this frame
+    u64 loaded_bytes = 0; // this frame
+    u64 budget_bytes = 0; // what this frame could load (bytes_this_frame)
     u32 evicted = 0; // this frame
     u32 waiting = 0; // asked for, or a new mesh's terminal groups, not loaded this frame (budget, or the pool is full)
 };
@@ -105,10 +107,26 @@ public:
 
     // What one update may load (terminal groups and detail together). The
     // first group of an update always loads, so nothing waits forever.
+    // Loading copies every byte into the frame's staging memory on the
+    // calling thread: with ms_per_frame set, the bytes are also held to what
+    // that copying took of late in so many milliseconds (copy_rate), but
+    // never under least_bytes_per_frame, so a slow PC streams more slowly
+    // instead of hitching. 0: bytes_per_frame alone.
     struct Budget {
         u64 bytes_per_frame = 32ull << 20;
         u32 groups_per_frame = 4096;
+        double ms_per_frame = 0.0;
+        u64 least_bytes_per_frame = 4ull << 20;
     };
+    // What copying into staging memory is taken to cost, bytes per
+    // millisecond, before any was timed (8 GB/s), and the measured rate.
+    static constexpr double k_first_copy_rate = 8.0e6;
+    double copy_rate() const { return m_copy_rate; }
+    // A copy of `bytes` took `ms` (update times its own; tests feed it).
+    void note_copy(u64 bytes, double ms);
+    // The bytes this frame's update may load: bytes_per_frame, or less
+    // under ms_per_frame at the copy rate.
+    u64 bytes_this_frame() const;
 
     GeometryStreamer(rhi::Device& device, u64 pool_bytes);
     ~GeometryStreamer();
@@ -203,6 +221,7 @@ public:
     void mark_used(u32 mesh, u32 group, u32 mark);
     // Requests GPU culling recorded in a frame whose counters were read back
     // in `slot` (read when the GPU is done with it), `count` as counted.
+    // Those for a mesh id removed and handed to another mesh since are dropped.
     void take_gpu_requests(u32 slot, u32 count);
 
     // At the start of a frame, before culling: loads, evicts, and updates
@@ -222,6 +241,9 @@ public:
 private:
     struct MeshState {
         bool live = false;
+        bool listed_dirty = false;  // in m_dirty
+        u32 added = 0;              // m_added after it was added: requests asked before are not its
+        u32 detail_resident = 0;    // loaded groups that are not terminal
         bool roots_loaded = false;
         u32 group_base = 0;
         std::shared_ptr<const Layout> lay; // shared by copies
@@ -245,6 +267,7 @@ private:
     struct Request {
         u32 mesh;
         u32 group;
+        u32 asked = 0; // m_added when asked: a mesh added since is not the one asked for
     };
     struct Candidate {
         u32 age; // frames since last used
@@ -261,6 +284,8 @@ private:
         return m.resident[group] != 0 && (m.lay->root[group] != 0 || m.lay->depth[group] >= m.floor);
     }
     void came_to_show(MeshState& m, u32 group); // (m in m_meshes)
+    void forget(u32 mesh);                       // out of the lists below (before it goes or is replaced)
+    void mark_dirty(MeshState& m);               // its table is uploaded at the update (m in m_meshes)
     void set_floor(MeshState& m, u32 floor);
     void move_floors(u32 frame_number);
     bool make_room(u64 units, u32 frame_number);
@@ -280,6 +305,8 @@ private:
     rhi::BufferHandle m_pool;
     rhi::BufferHandle m_requests;
     rhi::BufferHandle m_request_readback[3];
+    u32 m_request_asked[3] = {}; // per read-back slot: m_added when its culling was recorded
+    u32 m_added = 0;             // meshes added so far (wrapping): each mesh's number in MeshState::added
     rhi::BufferHandle m_usage;          // u32 per global group
     u32 m_usage_capacity = 0;           // groups
     rhi::BufferHandle m_usage_readback;
@@ -291,6 +318,14 @@ private:
     // usage buffer.
     std::map<u32, u32> m_free_groups;
     std::vector<MeshState> m_meshes;
+    // Meshes an update must look at, so that it costs nothing per mesh
+    // that is settled (a streamed world holds tens of thousands):
+    std::vector<u32> m_pending_roots; // terminal groups not all loaded, by id (the order they load in)
+    std::vector<u32> m_dirty;         // residency tables to upload
+    std::vector<u32> m_posed;         // posed meshes (their floors move)
+    double m_copy_rate = k_first_copy_rate;
+    u64 m_copy_bytes = 0; // copied into staging and timed, not yet noted
+    double m_copy_ms = 0.0;
     std::vector<u32> m_came; // meshes with MeshState::came set, for take_shown
     std::vector<Shown> m_shown_out;
     std::vector<Request> m_wanted;

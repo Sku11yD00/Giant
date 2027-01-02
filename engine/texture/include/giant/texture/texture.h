@@ -38,6 +38,7 @@
 #include <iosfwd>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace giant {
@@ -122,7 +123,22 @@ struct CookOptions {
     u32 max_size = 16384;
     // Spreads block encoding over these workers; null encodes on the caller.
     JobSystem* jobs = nullptr;
+    // Streamed textures start at their tail, the first level whose larger
+    // side is within this; non-zero, the top level's sides are rounded
+    // (streamable_sides) so that every level down to it halves into
+    // multiples of 4, which a block-compressed texture must to start there.
+    // 0: sides only rounded to multiples of 4.
+    u32 tail_side = 0;
 };
+
+// The sides a width x height top level is drawn to so that its levels
+// halve into multiples of 4 down to a larger side within `tail_side`: each
+// rounded up to a multiple of 4 << k (down where that passes `limit`), k the
+// halvings that take the larger side within tail_side. As they are when
+// that would change a side by more than an eighth (a thin strip: a 4 x
+// 4096 would grow 16 times), or tail_side is 0. A 4092 map becomes 4096, a
+// 2000 x 3000 one 2048 x 3008; sides already so are unchanged.
+std::pair<u32, u32> streamable_sides(u32 width, u32 height, u32 tail_side, u32 limit = 16384);
 
 // A texture ready for rhi::Device::create_texture: its description and its
 // contents (every mip, largest first, as rhi lays them out).
