@@ -10,9 +10,11 @@
 //   times white once exposed, so a lone blazing pixel cannot flicker the
 //   whole bloom), six times; alpha carries the share of it lit.
 // - cs_bloom_up: back up, each level plus the one below spread by a tent.
+// - cs_local_grid, cs_local_blur: local exposure's grid of how bright the
+//   places in the picture are (see local_change).
 // - ps_main: bloom_strength of each pixel's light given over to the bloom
 //   (the lit light round it, averaged over the levels), exposure, the tone
-//   mapper.
+//   mapper; local exposure, when on, after the exposure.
 //
 // Nothing from earlier frames. Layout: PostPush in src/gpu_layout.h.
 #include "common.slang"
@@ -27,7 +29,7 @@ struct PostPush {
     uint target; // write: the level made, or the histogram's bins
     uint width;  // of what is made (the histogram: the image)
     uint height;
-    uint flags;  // (cs_dof: a read descriptor, the light its taps gather: `source`, or it halved) bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read); bits 6-7: a colour-blind filter's kind, bits 8-15: how much of it in 255ths; bit 16: weather on the lens
+    uint flags;  // (cs_dof: a read descriptor, the light its taps gather: `source`, or it halved) bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read); bits 6-7: a colour-blind filter's kind, bits 8-15: how much of it in 255ths; bit 16: weather on the lens; bit 17: local exposure
     float strength; // bloom
     float levels;   // bloom: how many levels make its top
     // ps_main, with flags bit 4 (RenderSettings' grade_*, vignette, film_grain; all neutral: the bit is clear).
@@ -40,14 +42,21 @@ struct PostPush {
     float3 inverse_gamma;
     float grain_cell;
     float3 gain;
-    float aspect;
-    // ps_main, with flags bit 16 (FrameInput's lens_*; lens.slang).
-    float lens_wet;
-    float lens_frost;
+    uint local_grid; // read: local exposure's blurred grid (ps_main, flags bit 17)
+    // ps_main, with flags bit 16 (FrameInput's lens_*; lens.slang): wet and frost as 16-bit fractions, wet low.
+    uint lens_wet_frost;
+    // Local exposure (ps_main with flags bit 17; local_look_*): of each stop a place's light is over the view's
+    // mean how much is taken back (bits 0-7, 255ths), of each stop under it how much is given (8-15), and
+    // where global exposure put the view's mean (16-31: stops, exposed, -12 to +4 in 65535ths).
+    uint local_look;
     float lens_clock;
     float lens_run;
 };
 ConstantBuffer<PostPush> push : register(b0);
+
+float local_look_bright() { return float(push.local_look & 0xffu) / 255.0; }
+float local_look_dark() { return float((push.local_look >> 8u) & 0xffu) / 255.0; }
+float local_look_grey() { return float(push.local_look >> 16u) / 65535.0 * 16.0 - 12.0; }
 
 static const uint k_bins = 64;          // src/exposure.h's k_exposure_bins
 static const float k_bins_low = -16.0;  // k_exposure_low
@@ -272,6 +281,179 @@ void cs_dof(uint3 id : SV_DispatchThreadID) {
     target[id.xy] = float4(sum / float(k_dof_taps + 1) * share, share);
 }
 
+// Local exposure: a bilateral grid of the exposed light's brightness in
+// stops (Chen, Paris and Durand 2007, as Unreal's local exposure), made
+// anew each frame from this frame's light: cells of k_local_cell pixels
+// across, k_local_bins bins of brightness in each. A pixel reads the mean of
+// the places round it about as bright as itself (so a window and the dark
+// wall beside it keep their own means: no halo), and how far that mean is
+// from middle grey sets how much is taken from a bright place or given to a
+// dark one; the pixel's own detail against it stays. Middle grey here is
+// where global exposure put the view's mean (local_look_grey()), so a night
+// it leaves dark stays dark. Where few pixels round it are as bright as
+// the pixel (a lamp, a thin window), the cells' mean over all brightnesses
+// is taken in its place, eased by how many there are, so nothing jumps.
+// Nothing kept between frames.
+static const uint k_local_cell = 32;
+static const uint k_local_bins = 16; // a stop each
+static const float k_local_low = -12.0;  // stops, exposed (middle grey: -2.47)
+static const float k_local_high = 4.0;
+static const float k_local_sure = 0.05; // a bin's spread share from which its own mean is trusted fully
+static const float k_local_most_down = 3.0; // stops at most taken from a bright place
+static const float k_local_most_up = 2.0;   // and given to a dark one
+
+float local_stops(float3 light, float exposure) {
+    return clamp(log2(max(dot(light, k_luminance) * exposure, 1e-6)), k_local_low, k_local_high);
+}
+
+// Where between the bins' middles (0 to k_local_bins - 1).
+float local_bin(float stops) {
+    return clamp((stops - k_local_low) / (k_local_high - k_local_low) * float(k_local_bins) - 0.5, 0.0,
+                 float(k_local_bins - 1u));
+}
+
+groupshared uint g_local_sum[k_local_bins];
+groupshared uint g_local_count[k_local_bins]; // in 256ths of a pixel (each pixel shared between its two nearest bins)
+
+// One group a cell (16 x 16 threads, 2 x 2 pixels each): its lit pixels'
+// stops summed into their two nearest bins, shared by nearness (so a pixel
+// crossing between bins moves nothing at once); written as (mean stops,
+// share of the cell's pixels in it, the cell's mean stops over all bins,
+// its share lit) at (cell.x * k_local_bins + bin, cell.y).
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void cs_local_grid(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint index : SV_GroupIndex) {
+    if (index < k_local_bins) {
+        g_local_sum[index] = 0u;
+        g_local_count[index] = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const float exposure = max(load_frame(push.frame, push.frame_offset).exposure, 0.0);
+    Texture2D<float4> light = read_texture(push.source);
+    for (uint i = 0u; i < 4u; ++i) {
+        const uint2 p = group.xy * k_local_cell + thread.xy * 2u + uint2(i & 1u, i >> 1u);
+        if (p.x < push.width && p.y < push.height) {
+            const float4 c = light.Load(int3(p, 0));
+            if (c.a > 0.0) {
+                const float stops = local_stops(max(c.rgb, float3(0.0, 0.0, 0.0)), exposure);
+                const float b = local_bin(stops);
+                const uint low = min(uint(b), k_local_bins - 2u);
+                const uint high_part = uint(saturate(b - float(low)) * 256.0 + 0.5);
+                const uint fixed_stops = uint((stops - k_local_low) * 16.0 + 0.5); // 16ths of a stop
+                uint ignored;
+                InterlockedAdd(g_local_sum[low], fixed_stops * (256u - high_part), ignored);
+                InterlockedAdd(g_local_count[low], 256u - high_part, ignored);
+                InterlockedAdd(g_local_sum[low + 1u], fixed_stops * high_part, ignored);
+                InterlockedAdd(g_local_count[low + 1u], high_part, ignored);
+            }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (index < k_local_bins) {
+        // (At most 1024 pixels x 256 x 256 sixteenths: within a uint.)
+        uint all_sum = 0u;
+        uint all_count = 0u;
+        for (uint k = 0u; k < k_local_bins; ++k) {
+            all_sum += g_local_sum[k] >> 8u;
+            all_count += g_local_count[k];
+        }
+        const uint n = g_local_count[index];
+        const float mean = n > 0u ? k_local_low + float(g_local_sum[index]) / (16.0 * float(n)) : 0.0;
+        const float all_mean = all_count > 0u ? k_local_low + float(all_sum) * 256.0 / (16.0 * float(all_count)) : 0.0;
+        const float pixels = 256.0 * float(k_local_cell * k_local_cell);
+        write_texture(push.target)[uint2(group.x * k_local_bins + index, group.y)] =
+            float4(mean, float(n) / pixels, all_mean, float(all_count) / pixels);
+    }
+}
+
+// The grid spread: a 5 x 5 tent over cells by a 3 tent over bins, each
+// weighed by its share of pixels (so empty bins count nothing).
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_local_blur(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= push.width || id.y >= push.height) {
+        return;
+    }
+    Texture2D<float4> grid = read_texture(push.source);
+    const int cells_x = int(push.width / k_local_bins);
+    const int cell = int(id.x / k_local_bins);
+    const int bin = int(id.x % k_local_bins);
+    float sum = 0.0;
+    float weight = 0.0;
+    float tents = 0.0;
+    float all_sum = 0.0;
+    float all_weight = 0.0;
+    float spatials = 0.0;
+    for (int dy = -2; dy <= 2; ++dy) {
+        for (int dx = -2; dx <= 2; ++dx) {
+            const int x = cell + dx;
+            const int y = int(id.y) + dy;
+            const float spatial = float(3 - abs(dx)) * float(3 - abs(dy));
+            spatials += spatial;
+            if (x >= 0 && y >= 0 && x < cells_x && y < int(push.height)) {
+                const float2 a = grid.Load(int3(x * int(k_local_bins), y, 0)).zw;
+                all_sum += a.x * a.y * spatial;
+                all_weight += a.y * spatial;
+            }
+            for (int db = -1; db <= 1; ++db) {
+                const int b = bin + db;
+                const float tent = spatial * (db == 0 ? 2.0 : 1.0);
+                tents += tent;
+                if (x < 0 || y < 0 || x >= cells_x || y >= int(push.height) || b < 0 || b >= int(k_local_bins)) {
+                    continue;
+                }
+                const float2 g = grid.Load(int3(x * int(k_local_bins) + b, y, 0)).xy;
+                sum += g.x * g.y * tent;
+                weight += g.y * tent;
+            }
+        }
+    }
+    write_texture(push.target)[id.xy] = float4(weight > 0.0 ? sum / weight : 0.0, weight / max(tents, 1.0),
+                                               all_weight > 0.0 ? all_sum / all_weight : 0.0, all_weight / max(spatials, 1.0));
+}
+
+// The stops a pixel's exposed light is moved by: the grid's mean round it
+// at its own brightness, read between the 8 nearest cells and bins.
+float local_change(float2 position, float3 exposed) {
+    Texture2D<float4> grid = read_texture(push.local_grid);
+    uint w;
+    uint h;
+    grid.GetDimensions(w, h);
+    const int cells_x = int(w / k_local_bins);
+    const float stops = local_stops(exposed, 1.0);
+    const float b = local_bin(stops);
+    const float2 c = position / float(k_local_cell) - 0.5;
+    const int2 c0 = int2(floor(c));
+    const float2 fc = c - float2(c0);
+    const int b0 = min(int(b), int(k_local_bins) - 2);
+    const float fb = b - float(b0);
+    float sum = 0.0;
+    float weight = 0.0;
+    float all_sum = 0.0;
+    float all_weight = 0.0;
+    for (uint i = 0u; i < 8u; ++i) {
+        const int2 o = int2(i & 1u, (i >> 1u) & 1u);
+        const int ob = int(i >> 2u);
+        const int2 at = clamp(c0 + o, int2(0, 0), int2(cells_x - 1, int(h) - 1));
+        const float4 g = grid.Load(int3(at.x * int(k_local_bins) + b0 + ob, at.y, 0));
+        const float2 wc = lerp(1.0 - fc, fc, float2(o));
+        const float place = wc.x * wc.y;
+        const float t = place * (ob == 1 ? fb : 1.0 - fb) * g.y;
+        sum += g.x * t;
+        weight += t;
+        all_sum += g.z * g.w * place * 0.5; // (each cell read twice, once a bin)
+        all_weight += g.w * place * 0.5;
+    }
+    if (!(all_weight > 1e-6)) {
+        return 0.0;
+    }
+    const float around = all_sum / all_weight;
+    const float mean = weight > 0.0 ? lerp(around, sum / weight, saturate(weight / k_local_sure)) : around;
+    const float over = mean - local_look_grey();
+    const float change = over > 0.0 ? -over * local_look_bright() : -over * local_look_dark();
+    return clamp(change, -k_local_most_down, k_local_most_up);
+}
+
 [shader("vertex")]
 float4 vs_main(uint vertex_id : SV_VertexID) : SV_Position {
     const float2 p = float2(vertex_id == 1 ? 3.0 : -1.0, vertex_id == 2 ? 3.0 : -1.0);
@@ -313,8 +495,8 @@ float3 look_of(float3 shown, float2 position) {
     if (push.vignette > 0.0) {
         // (From the middle to a corner: 1; round on a wide screen up to the frame's own shape.)
         float2 d = position / float2(max(float(push.width), 1.0), max(float(push.height), 1.0)) * 2.0 - 1.0;
-        d.x *= lerp(1.0, push.aspect, 0.5);
-        const float corner = length(float2(lerp(1.0, push.aspect, 0.5), 1.0));
+        d.x *= lerp(1.0, (float(push.width) / max(float(push.height), 1.0)), 0.5);
+        const float corner = length(float2(lerp(1.0, (float(push.width) / max(float(push.height), 1.0)), 0.5), 1.0));
         const float r = length(d) / corner;
         const float t = smoothstep(push.vignette_start, 1.0, r);
         c *= 1.0 - push.vignette * t * t;
@@ -339,7 +521,7 @@ float3 lens_light(Frame f, float2 position, float3 light) {
     const float2 size = float2(max(f.width, 1.0), max(f.height, 1.0));
     const float2 uv = position / size;
     const float aspect = size.x / size.y;
-    const LensHere here = lens_at(uv, aspect, 1.0 / size.y, push.lens_wet, push.lens_frost, push.lens_clock, push.lens_run);
+    const LensHere here = lens_at(uv, aspect, 1.0 / size.y, float(push.lens_wet_frost & 0xffffu) / 65535.0, float(push.lens_wet_frost >> 16u) / 65535.0, push.lens_clock, push.lens_run);
     const SamplerState clamped = get_sampler(k_sampler_linear_clamp);
     const bool bloomed = (push.flags & 4u) != 0u;
     const float most = min(k_bloom_cap / max(f.exposure, 1e-6), k_bloom_most);
@@ -397,6 +579,8 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
     }
     const Frame f = load_frame(push.frame, push.frame_offset);
     float3 light = max(c.rgb, float3(0.0, 0.0, 0.0));
+    // (Read with the light the grid was made from: before depth of field and bloom mix theirs in.)
+    const float local = (push.flags & 0x20000u) != 0u ? local_change(position.xy, light * f.exposure) : 0.0;
     if ((push.flags & 32u) != 0u) {
         // Depth of field: the blurred light where the pixel is out of focus (all of it from two pixels of blur).
         const float2 uv = position.xy / float2(max(f.width, 1.0), max(f.height, 1.0));
@@ -416,6 +600,7 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
         light = lens_light(f, position.xy, light);
     }
     light *= f.exposure;
+    light *= exp2(local);
     if (look) {
         light *= push.balance;
     }

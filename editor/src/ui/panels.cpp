@@ -3272,6 +3272,20 @@ void EditorPanels::draw_look() {
         run("set_render_settings", {{"bloom_strength", std::clamp(bloom_strength, 0.0f, 1.0f)}});
     }
     ImGui::EndDisabled();
+    bool local = r.local_exposure;
+    if (ImGui::Checkbox("Local exposure", &local)) {
+        run("set_render_settings", {{"local_exposure", local}});
+    }
+    ImGui::BeginDisabled(!r.local_exposure);
+    float highlights = r.local_exposure_highlights;
+    if (ImGui::SliderFloat("Bright places down", &highlights, 0.0f, 1.0f, "%.2f")) {
+        run("set_render_settings", {{"local_exposure_highlights", std::clamp(highlights, 0.0f, 1.0f)}});
+    }
+    float shadows = r.local_exposure_shadows;
+    if (ImGui::SliderFloat("Dark places up", &shadows, 0.0f, 1.0f, "%.2f")) {
+        run("set_render_settings", {{"local_exposure_shadows", std::clamp(shadows, 0.0f, 1.0f)}});
+    }
+    ImGui::EndDisabled();
     ImGui::SeparatorText("HDR screen");
     bool hdr = r.hdr_output;
     if (ImGui::Checkbox("HDR output", &hdr)) {
@@ -3400,6 +3414,9 @@ void EditorPanels::draw_look() {
                                     {"exposure_compensation", 0.0},
                                     {"bloom", true},
                                     {"bloom_strength", 0.04},
+                                    {"local_exposure", render::RenderSettings{}.local_exposure},
+                                    {"local_exposure_highlights", render::RenderSettings{}.local_exposure_highlights},
+                                    {"local_exposure_shadows", render::RenderSettings{}.local_exposure_shadows},
                                     {"grade_temperature", 0.0},
                                     {"grade_tint", 0.0},
                                     {"grade_lift", ai::Json::array({0.0, 0.0, 0.0})},
