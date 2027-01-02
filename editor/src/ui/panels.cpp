@@ -4249,14 +4249,6 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
                 ImGui::SetTooltip("Lakes and seas show what stands over them, sharp, off screen too.\n"
                                   "The world is drawn a second time for it, at the size below.");
             }
-            bool water_high = r.water_high_clouds;
-            if (ImGui::Checkbox("Water mirrors high clouds", &water_high)) {
-                run("set_render_settings", {{"water_high_clouds", water_high}});
-            }
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("The thin clouds high up (the sky's High clouds) show in lakes and seas.\n"
-                                  "Medium and Low graphics leave them out.");
-            }
             if (r.planar_water) {
                 static float water_scale_drag = -1.0f;
                 float water_scale = water_scale_drag > 0.0f ? water_scale_drag : r.planar_water_scale;

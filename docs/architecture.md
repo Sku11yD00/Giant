@@ -3688,7 +3688,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   places let through is taken as cloud light (no sun's disc through them). High clouds
   (`Weather::high_clouds`, 0.3 by default) are one flat
   layer at `k_high_cloud_height` (9 km) behind everything else in the sky
-  (`high_clouds` in sky_common.slang, sky pixels and water's mirror only) of three kinds, as
+  (`high_clouds` in sky_common.slang, sky pixels only; water's mirror has its own short form) of three kinds, as
   cirrus is: feathers (mares' tails), long narrow streaks, and fields of small
   round clouds. Each kind is a texture made from a picture of the real thing
   seen from below (`engine/render/assets/cirrus_*.bc4`, 2048 a side, BC4 with
@@ -14893,7 +14893,8 @@ and load, settings), which also route the real mouse and keys to screens.
   hair's detail and reach, swaying's reach, the far field's start, the LOD
   error) and leave out what costs most for what it shows, priced one by
   one with `tools/graphics_cost_probe.py`: Medium multisampling (edges are
-  smoothed from the finished image alone) and blurred screen reflections;
+  smoothed from the finished image alone), blurred screen reflections, the
+  near light, windows' mirrored views and the high clouds in water;
   Low also reflections of the screen (the voxels' and mirrors' stay; a
   world without the voxels' keeps them), the
   smooth sampling of bounce light and voxel reflections, contact shadows,

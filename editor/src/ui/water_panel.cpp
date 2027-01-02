@@ -70,6 +70,7 @@ void EditorPanels::draw_water() {
     toggle("Fine ripples on lakes and rivers", r.water_ripples, "water_ripples", "Real ripples sliding over still water and running down rivers.");
     toggle("Ripples and wakes of what moves", r.water_wakes, "water_wakes", "Rings round what falls in, and wakes behind whoever wades or swims and whatever floats by.");
     toggle("Foam from pictures of real foam", r.water_foam_pictures, "water_foam_pictures", "Foam is drawn through pictures of a sea's lace and a river's white water. Off: through a pattern worked out.");
+    toggle("Mirror high clouds", r.water_high_clouds, "water_high_clouds", "The thin clouds high up show in lakes and seas. Medium and Low graphics leave them out.");
     hint("Swell and wind come from the weather.");
     ImGui::SeparatorText("Under water");
     const auto slide = [this](const char* label, float now, const char* field, const char* about) {

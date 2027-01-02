@@ -495,16 +495,17 @@ GIANT_TEST("water render: d3d12 a still lake mirrors the high clouds over it, ea
     GIANT_CHECK(lake > 0.08 * sky);
     GIANT_CHECK(alike > 0.5 && alike > turned + 0.2);
     // Left out by the setting (Medium and Low graphics): the sky keeps them, the lake is the bare sky's.
-    long sky_off = 0, lake_off = 0;
+    long sky_off = 0, lake_off = 0, lake_on = 0;
     for (u32 up = 6; up < 30; ++up) {
         for (u32 x = 0; x < k_w; ++x) {
             const usize s = (usize{k_h / 2 - 1 - up} * k_w + x) * 4, l = (usize{k_h / 2 + up} * k_w + x) * 4;
             sky_off += std::abs(int{left_out[s + 1]} - int{clouded[s + 1]});
             lake_off += std::abs(int{left_out[l + 1]} - int{bare[l + 1]});
+            lake_on += std::abs(int{clouded[l + 1]} - int{bare[l + 1]});
         }
     }
-    std::printf("    left out of the lake: the sky %ld levels off in all, the lake %ld from the bare one\n", sky_off, lake_off);
-    GIANT_CHECK(sky_off <= 24L * k_w && lake_off <= 24L * k_w);
+    std::printf("    left out of the lake: the sky %ld levels off in all, the lake %ld from the bare one (%ld with them)\n", sky_off, lake_off, lake_on);
+    GIANT_CHECK(sky_off <= 24L * k_w && lake_on > 0 && lake_off * 4 < lake_on);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }
