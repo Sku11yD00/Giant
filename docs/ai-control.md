@@ -635,7 +635,9 @@ Changes any fields of one entity.
   free to draw): `mask` (an image, its red: how much of its highlights it keeps),
   `cavity_map` (likewise, dark pores) by `cavity` 0 to 1 (default 0.5),
   `areas` (at most 3 `{mask, gloss}`: a part in each of the image's four channels and four numbers
-  0 to 2 times its smoothness), Character Creator characters come with theirs,
+  0 to 2 times its smoothness), `wet_spots` (at most 4 boxes of its uvs, `[least u, least v, most u,
+  most v]`: wet, as the eyes' pink inner corners are) by `wet` 0 to 1 (default 1), Character Creator
+  characters come with theirs,
   `""` or `[]` for none; fields left out keep theirs, `"on": false` takes it off),
   also on scatter items and kit pieces made from entities
 - `eye` (characters: a mesh with uvs whose iris is centred at uv (0.5, 0.5);

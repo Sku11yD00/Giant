@@ -6490,6 +6490,16 @@ much of its highlights and reflections the skin keeps in the second channel,
 where other materials have metal (`render::SkinLook::shine` says so to the
 shader; skin is no metal). So it takes no texture, no memory and no sample
 more. Where it is wet the film fills the pores and the mask gives way.
+The pink inner corners of the eyes are wet always: Character Creator's tear
+line shell lies over them too, and it is no part here. `cc_eye_corners`
+finds them by it on import: the pieces of the head's uvs that lie whole by
+a shell (a fifth of its size; in the two exports measured the corners reach
+a tenth, the sockets two fifths). They are kept as boxes of the uvs
+(`SkinShine::wet_spots`), and the cook takes the roughness there down by
+the shell's strength, to what the skin's gloss leaves, with its bumps
+levelled for the roughening a finer normal map brings
+(`level_under_water`; the normal map drawn keeps them): they glint as the
+shell does, for nothing.
 
 Skin at giant sizes. A giant's skin is a person's drawn hundreds of times
 larger: her pores grow with her, and a camera near her shin sees the

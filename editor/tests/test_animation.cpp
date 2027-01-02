@@ -2390,6 +2390,23 @@ GIANT_TEST("expression wrinkles: an animated Character Creator face takes a slot
     pose();
     GIANT_CHECK(f.frame.faces.size() == 2 && f.frame.faces[0].entity == third && f.frame.faces[1].entity == other);
 
+    // The wet corners of its eyes stay wet as it creases: in the creases' roughness too, by the same slider.
+    if (mesh->parts[1].material->skin) {
+        world::Material head = *mesh->parts[1].material;
+        head.skin->shine.wet_spots = {{0.0f, 0.0f, 0.25f, 0.25f}};
+        for (const float wet : {1.0f, 0.5f}) {
+            head.skin->shine.wet = wet;
+            f.state.scene.modify(third)->parts = {world::PartLook{mesh->parts[1].name, head}};
+            f.frame_step(1.0 / 60.0);
+            GIANT_CHECK(f.frame.faces[0].entity == third && f.frame.faces[0].shine.wet_spots == head.skin->shine.wet_spots &&
+                        f.frame.faces[0].shine.wet == wet);
+        }
+        f.state.scene.modify(third)->parts.clear();
+        f.frame_step(1.0 / 60.0);
+        pose();
+        GIANT_CHECK(f.frame.faces[0].entity == third && f.frame.faces[0].shine.wet_spots.empty());
+    }
+
     // One that stops being animated is drawn from the file's mesh again, plain: its slot is given
     // up, and no look drawn names it. (Its skin without relief: with it, it would stand posed.)
     {

@@ -619,12 +619,16 @@ const CcMaterial* cc_lid_shell(const CcCharacter& cc, std::string_view eye_name)
     return shell_of(cc, eye_name, CcShader::eye_occlusion);
 }
 
+float cc_tear_strength(const CcMaterial& shell) {
+    return static_cast<float>(std::clamp(shell.number("Opacity", 0.1) / 0.1, 0.0, 1.0));
+}
+
 void cc_tear_line(const CcCharacter& cc, std::string_view eye_name, float lid_angle, world::EyeLook& eye) {
     const CcMaterial* shell = shell_of(cc, eye_name, CcShader::tearline);
     if (shell == nullptr || !std::isfinite(lid_angle)) return;
     // (Whole at the 0.1 Character Creator gives every tear line. A share of it, so one turned down
     // is fainter here too; more than whole says nothing here, the shell being see-through.)
-    eye.tear_line = static_cast<float>(std::clamp(shell->number("Opacity", 0.1) / 0.1, 0.0, 1.0));
+    eye.tear_line = cc_tear_strength(*shell);
     eye.lid_angle = std::clamp(lid_angle, -180.0f, 180.0f);
 }
 
@@ -698,6 +702,122 @@ bool cc_lashes_worn_over(const geometry::TriangleMesh& mesh, std::span<const u16
         if (shared < 0.8f * size) return false;
     }
     return true;
+}
+
+namespace {
+
+// A material's triangles in connected pieces: joined where corners share a place and, `by_uv`, a uv (a seam in
+// the uvs parts them then). One vertex for each place, by piece. Nothing for a mesh with a broken number in it.
+std::vector<std::vector<u32>> connected_pieces(const geometry::TriangleMesh& mesh, std::span<const u16> triangle_materials, u16 material,
+                                               bool by_uv) {
+    std::map<std::array<float, 5>, u32> places;
+    std::vector<u32> of_vertex(mesh.vertices.size(), ~0u), parent, example;
+    const auto root = [&](u32 i) {
+        while (parent[i] != i) i = parent[i] = parent[parent[i]];
+        return i;
+    };
+    for (usize t = 0; t < triangle_materials.size() && t * 3 + 2 < mesh.indices.size(); ++t) {
+        if (triangle_materials[t] != material) continue;
+        u32 first = ~0u;
+        for (usize c = 0; c < 3; ++c) {
+            const u32 v = mesh.indices[t * 3 + c];
+            if (of_vertex[v] == ~0u) {
+                const geometry::Vertex& k = mesh.vertices[v];
+                const std::array<float, 5> key{k.position.x, k.position.y, k.position.z, by_uv ? k.uv.u : 0.0f, by_uv ? k.uv.v : 0.0f};
+                if (!std::all_of(key.begin(), key.end(), [](float f) { return std::isfinite(f); })) return {};
+                const auto [found, added] = places.try_emplace(key, static_cast<u32>(parent.size()));
+                if (added) {
+                    parent.push_back(found->second);
+                    example.push_back(v);
+                }
+                of_vertex[v] = found->second;
+            }
+            const u32 here = root(of_vertex[v]);
+            if (first == ~0u) {
+                first = here;
+            } else {
+                parent[here] = first;
+            }
+        }
+    }
+    std::vector<std::vector<u32>> out;
+    std::vector<u32> piece(parent.size(), ~0u);
+    for (u32 i = 0; i < parent.size(); ++i) {
+        const u32 r = root(i);
+        if (piece[r] == ~0u) {
+            piece[r] = static_cast<u32>(out.size());
+            out.emplace_back();
+        }
+        out[piece[r]].push_back(example[i]);
+    }
+    return out;
+}
+
+} // namespace
+
+std::vector<std::array<float, 4>> cc_eye_corners(const geometry::TriangleMesh& mesh, std::span<const u16> triangle_materials, u16 skin,
+                                                 std::span<const u16> shells) {
+    std::vector<std::array<float, 4>> out;
+    const auto at = [&](u32 v) { return std::array<float, 3>{mesh.vertices[v].position.x, mesh.vertices[v].position.y, mesh.vertices[v].position.z}; };
+    // Each shell (one material may have both eyes' in it), and how far from its points still counts.
+    struct Shell {
+        std::vector<std::array<float, 3>> points;
+        float reach = 0.0f; // squared
+    };
+    std::vector<Shell> over;
+    for (const u16 material : shells) {
+        for (const std::vector<u32>& piece : connected_pieces(mesh, triangle_materials, material, false)) {
+            Shell s;
+            std::array<float, 3> low = at(piece[0]), high = low;
+            for (const u32 v : piece) {
+                s.points.push_back(at(v));
+                for (usize a = 0; a < 3; ++a) {
+                    low[a] = std::min(low[a], s.points.back()[a]);
+                    high[a] = std::max(high[a], s.points.back()[a]);
+                }
+            }
+            const float x = high[0] - low[0], y = high[1] - low[1], z = high[2] - low[2];
+            s.reach = 0.2f * 0.2f * (x * x + y * y + z * z);
+            if (s.reach > 0.0f && std::isfinite(s.reach)) over.push_back(std::move(s));
+        }
+    }
+    if (over.empty()) return out;
+    const std::vector<std::vector<u32>> pieces = connected_pieces(mesh, triangle_materials, skin, true);
+    for (usize i = 0; i < pieces.size() && out.size() < world::k_max_skin_wet_spots; ++i) {
+        const bool under = std::any_of(over.begin(), over.end(), [&](const Shell& s) {
+            return std::all_of(pieces[i].begin(), pieces[i].end(), [&](u32 v) {
+                const std::array<float, 3> p = at(v);
+                return std::any_of(s.points.begin(), s.points.end(), [&](const std::array<float, 3>& q) {
+                    const float x = p[0] - q[0], y = p[1] - q[1], z = p[2] - q[2];
+                    return x * x + y * y + z * z <= s.reach;
+                });
+            });
+        });
+        if (!under) continue;
+        // (In the image's own square: a head's uvs may be a whole number along.)
+        std::array<float, 4> box{2.0f, 2.0f, -2.0f, -2.0f};
+        const geometry::Vertex& one = mesh.vertices[pieces[i][0]];
+        const float u = std::floor(one.uv.u), v = std::floor(one.uv.v);
+        for (const u32 k : pieces[i]) {
+            const geometry::Vertex& c = mesh.vertices[k];
+            box = {std::min(box[0], c.uv.u - u), std::min(box[1], c.uv.v - v), std::max(box[2], c.uv.u - u), std::max(box[3], c.uv.v - v)};
+        }
+        if (!(box[2] > box[0] && box[3] > box[1] && box[0] >= 0.0f && box[1] >= 0.0f && box[2] <= 1.0f && box[3] <= 1.0f)) continue;
+        // Other skin painted within the box would turn wet with it: that corner stays as it is. (The two corners
+        // painted in one place are one.)
+        bool shared = false;
+        for (usize other = 0; other < pieces.size() && !shared; ++other) {
+            if (other == i) continue;
+            usize within = 0;
+            for (const u32 k : pieces[other]) {
+                const float x = mesh.vertices[k].uv.u - std::floor(mesh.vertices[k].uv.u), y = mesh.vertices[k].uv.v - std::floor(mesh.vertices[k].uv.v);
+                within += x >= box[0] && y >= box[1] && x <= box[2] && y <= box[3] ? 1u : 0u;
+            }
+            shared = within != 0 && within != pieces[other].size();
+        }
+        if (!shared && std::find(out.begin(), out.end(), box) == out.end()) out.push_back(box);
+    }
+    return out;
 }
 
 bool cc_is_cornea(std::string_view name) {

@@ -168,13 +168,17 @@ u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<con
     const world::ColourShade shade = maps.base_color.empty() ? world::ColourShade{} : maps.shade.drawn();
     const TextureLibrary::Key over = TextureLibrary::normal_key(maps); // (its second normal map, if one is drawn)
     const float over_strength = over.second.empty() ? 0.0f : over.strength;
+    world::SkinShine shine; // (as glossy by area, and as wet, as the skin it lies over)
+    shine.areas = skin.shine.areas;
+    shine.wet_spots = skin.shine.wet_spots;
+    if (!shine.wet_spots.empty()) shine.wet = skin.shine.wet;
     for (usize i = 0; i < out.faces.size(); ++i) {
         const SceneFrame::Face& f = out.faces[i];
-        if (f.entity == entity && f.wrinkles == wrinkles && f.areas == skin.shine.areas && f.shade == shade && f.normal_second == over.second &&
+        if (f.entity == entity && f.wrinkles == wrinkles && f.shine == shine && f.shade == shade && f.normal_second == over.second &&
             f.normal_second_strength == over_strength) {
             return static_cast<u32>(i);
         }
-        // (The entity's mesh or its skin's areas changed: its slot goes on to the new one's, as nothing drawn
+        // (The entity's mesh or its skin's shine changed: its slot goes on to the new one's, as nothing drawn
         // names the old any more.)
         if (out.faces[i].entity == entity) {
             free_slot = static_cast<u32>(i);
@@ -191,7 +195,7 @@ u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<con
     face = {};
     face.entity = entity;
     face.wrinkles = wrinkles;
-    face.areas = skin.shine.areas;
+    face.shine = shine;
     face.shade = shade;
     face.normal_second = over.second;
     face.normal_second_strength = over_strength;
@@ -207,7 +211,7 @@ u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<con
             face.maps[set] = out.textures->request(normal);
             TextureLibrary::Key rough(wrinkles->roughness[set], TextureLibrary::Slot::roughness_metal);
             rough.grey = 1;
-            rough.shine.areas = skin.shine.areas; // (as glossy by area as the skin it lies over)
+            rough.shine = shine;
             rough.normal = wrinkles->normal[set]; // (rougher far off by its own creases, as a material's is by its normal map)
             face.maps[3 + set] = out.textures->request(rough);
             face.maps[6 + set] = out.textures->request(TextureLibrary::colour_key(wrinkles->base_color[set], shade));
