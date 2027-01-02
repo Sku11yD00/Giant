@@ -165,6 +165,11 @@ GIANT_TEST("mirrors: an entity's mirror is a reflector on its face, scaled and t
     GIANT_CHECK(f.run("set_render_settings", {{"quick_reflections", false}}).ok && !f.state.render_settings.quick_reflections);
     GIANT_CHECK(f.run("get_render_settings").value["quick_reflections"] == false);
     GIANT_CHECK(f.run("set_render_settings", {{"quick_reflections", true}}).ok && f.state.render_settings.quick_reflections);
+    // What voxels send back worked out when lit, or at every sample.
+    GIANT_CHECK(f.run("get_render_settings").value["stored_reflections"] == true);
+    GIANT_CHECK(f.run("set_render_settings", {{"stored_reflections", false}}).ok && !f.state.render_settings.stored_reflections);
+    GIANT_CHECK(f.run("get_render_settings").value["stored_reflections"] == false);
+    GIANT_CHECK(f.run("set_render_settings", {{"stored_reflections", true}}).ok && f.state.render_settings.stored_reflections);
     GIANT_CHECK(f.run("set_render_settings", {{"planar_water_far", 0.0}}).ok && f.state.render_settings.planar_water_far == 0.0f);
     // A sphere has no flat face: it keeps the setting and carries no mirror.
     const auto ball = f.run("create_entity", {{"shape", "sphere"}, {"mirror", {{"on", true}}}});

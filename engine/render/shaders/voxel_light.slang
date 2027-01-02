@@ -58,7 +58,16 @@ void cs_clear(uint3 id : SV_DispatchThreadID) {
     if (id.y >= push.count || id.x * 4 >= k_brick_voxels) {
         return;
     }
-    const uint index = read_buffer(push.jobs).Load(push.jobs_offset + id.y * 4);
+    const uint entry = read_buffer(push.jobs).Load(push.jobs_offset + id.y * 4);
+    const uint index = entry & ~k_clear_seen;
+    if ((entry & k_clear_seen) != 0u) {
+        // Built again in place: its faces keep their light till it is lit again, but what its voxels were
+        // seen as is another wall's now, or a hole's. (A thin voxel's back face is light too: it stays.)
+        const uint at = light_slot(index, id.x * 4, true) * 4;
+        const uint4 words = write_buffer(push.light).Load4(at);
+        write_buffer(push.light).Store4(at, select(((words >> 27) & 15u) == 0u, uint4(0, 0, 0, 0), words));
+        return;
+    }
     // (Both slots: the voxels' and the thin ones' back faces'.)
     for (uint back = 0; back < 2; ++back) {
         const uint slot = light_slot(index, id.x * 4, back != 0u);
@@ -491,6 +500,7 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             }
         } else {
             light.Store(light_slot(index, v, false) * 4, 0u); // empty: never read
+            light.Store(light_slot(index, v, true) * 4, k_seen_empty);
         }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -698,6 +708,16 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                 store_own_light(light, slot, unpack_light(g_gathered[(k_average_alone & 1u) * k_light_slots + g_filled[m]]),
                                 unpack_light(word));
                 light.Store(slot * 4, word);
+                if (!thin_voxel(packed)) {
+                    // (Its lamp word is this thread's own, stored above.)
+                    uint seen = 0u;
+                    if (seen_stored(packed)) {
+                        const float3 lamp = voxel_lamp(w, slot);
+                        g_snowed = 0.0; // (not read where snow lies)
+                        seen = pack_seen(voxel_radiance(f, packed, n, word, lamp) + lamp_glow(g_lamp_word));
+                    }
+                    light.Store(light_slot(index, i, true) * 4, seen);
+                }
             }
         }
     }

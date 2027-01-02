@@ -7,6 +7,8 @@ to look at and to time. Fails only on an error in the log or a view that never s
 Rows of balls from smooth to matt, pale, dark and metal, on a floor of each kind, and the gates' person close up:
 by day, in the rain, in a room lit through a door, at night by a lamp, against a low sun and under clouds. At each: shading's time both ways (in
 turns, four times) and both pictures, screenshots/reflect_<place>_<quick or whole>.png next to the editor.
+REFLECT_SETTING=stored_reflections compares those on (quick) and off (whole) instead. REFLECT_PLACES: only those views, by
+name with commas between (and `broken`: a wall blown out beside a shiny floor).
 """
 import math
 import os
@@ -18,6 +20,7 @@ from gate_person import write_person
 from glass_probe import GROUND, cube, fresh
 from n2_gate import set_resolution, settle
 
+SETTING = os.environ.get("REFLECT_SETTING", "quick_reflections")  # what is turned on and off (or stored_reflections)
 ROUGH = (0.1, 0.25, 0.35, 0.45, 0.5, 0.55)
 LOOKS = (("pale", [0.7, 0.66, 0.6], 0.0), ("dark", [0.04, 0.04, 0.05], 0.0), ("metal", [0.7, 0.68, 0.65], 1.0))
 # (not through the panels: the view is the whole window behind them, its middle clear)
@@ -39,6 +42,36 @@ def stand(tool, whole, at_x, feet, skin=(0.78, 0.57, 0.46)):
     own = looks.pop(first)
     tool("create_entity", {"name": "Person", "shape": "mesh", "mesh": whole, "position": [at_x + 1.7, feet, 0.2], "body": "none",
                            **own, "parts": looks})
+
+
+def broken_wall(editor, tool, feet, view):
+    """A brick wall behind the balls of the polished floor is blown out while few bricks are lit a frame: what is gone
+    of it must be gone from the floor in the same picture. Both ways one frame after the other, at four moments."""
+    tool("set_weather", {"preset": "clear", "changes": 0, "wetness": 0, "snow_cover": 0})
+    tool("set_time", {"on": True, "hours": 10.0, "day": 172, "latitude": 40})
+    wall = tool("create_entity", cube("wall", (40.0, feet + 1.25, -2.5), (4.0, 2.5, 0.3), [0.75, 0.2, 0.1], 0.9, "brick", body="fixed"))["id"]
+    tool("make_breakable", {"ids": [wall], "surface": "brick"})
+    tool("set_camera", {"position": view[0], "look_at": view[1]})
+    editor.hover(120)
+    settle(editor, 2000)
+    tool("set_render_settings", {"auto_exposure": False, "gi_bricks_per_frame": 32})
+
+    def both(moment):
+        for quick in (True, False):
+            tool("set_render_settings", {SETTING: quick})
+            tool("capture_screenshot", {"max_width": 3840, "file_name": f"reflect_broken_{moment}_{'quick' if quick else 'whole'}"})
+    both("0_before")
+    tool("simulate", {"on": True})
+    hit = tool("impact", {"point": [40.0, feet + 1.2, -2.3], "radius": 1.4, "impulse": 6.0e4})
+    print(f"reflection_probe: broken: {str(hit)[:200]}", flush=True)
+    for moment, frames in (("1_at_once", 3), ("2_soon", 20), ("3_falling", 40), ("4_lying", 300)):
+        editor.hover(frames)
+        both(moment)
+        last = editor.last_frame()
+        print(f"reflection_probe: broken {moment}: {last['gi']['waiting']} bricks wait for their light, "
+              f"{last['voxels']['pending']} to build", flush=True)
+    tool("simulate", {"on": False})
+    tool("set_render_settings", {SETTING: True, "auto_exposure": True, "gi_bricks_per_frame": 256})
 
 
 def main() -> int:
@@ -92,6 +125,11 @@ def main() -> int:
                      ("rain_pale", eye(0.0), "rain"), ("rain_face", eye(0.0, True), "rain"),
                      ("night_pale", eye(0.0), "night"), ("night_face", eye(0.0, True), "night"), ("night_room", eye(60.0), "night"), ("night_room_face", eye(60.0, True), "night"),
                      ("low_sun_face", eye(0.0, True), "low sun"), ("overcast_face", eye(0.0, True), "overcast")]
+            views.append(("snow_pale", eye(0.0), "snow"))
+            views.append(("snow_polished", eye(40.0), "snow"))
+            only = [v for v in os.environ.get("REFLECT_PLACES", "").split(",") if v]
+            if only:
+                views = [v for v in views if v[0] in only]
             now = None
             for name, (at, look), state in views:
                 if state != now:
@@ -103,6 +141,11 @@ def main() -> int:
                             tool("set_entity", {"id": lamp, "lamp": {"on": False}})
                         tool("set_time", {"on": False})
                         tool("set_lighting", {"sun_elevation_degrees": 8.0, "sun_azimuth_degrees": 0.0})
+                    elif state == "snow": # (lies already, by day)
+                        for lamp in lamps:
+                            tool("set_entity", {"id": lamp, "lamp": {"on": False}})
+                        tool("set_time", {"on": True, "hours": 11.0, "day": 20, "latitude": 40})
+                        tool("set_weather", {"preset": "clear", "changes": 0, "wetness": 0, "snow_cover": 0.9})
                     elif state == "overcast":
                         tool("set_lighting", {"sun_elevation_degrees": 50.0})
                         tool("set_weather", {"preset": "overcast", "changes": 0, "wetness": 0})
@@ -120,18 +163,21 @@ def main() -> int:
                 def mid(values):
                     return sorted(values)[len(values) // 2]
                 times = {True: [], False: []}
+                lighting = []
                 for turn in range(4):
                     for quick in ((True, False) if turn % 2 == 0 else (False, True)):
-                        tool("set_render_settings", {"quick_reflections": quick})
+                        tool("set_render_settings", {SETTING: quick})
                         editor.hover(20)
-                        times[quick].append(mid([editor.gpu_passes(30).get("shading", 0.0) for _ in range(3)]))
+                        seen = [editor.gpu_passes(30) for _ in range(3)]
+                        times[quick].append(mid([s.get("shading", 0.0) for s in seen]))
+                        lighting.append(mid([s.get("gi", 0.0) for s in seen]))
                 print(f"reflection_probe: {name}: settled {settled}; shading quick {mid(times[True]):.3f}, whole {mid(times[False]):.3f} "
-                      f"({', '.join(f'{v:.3f}' for v in times[True])} / {', '.join(f'{v:.3f}' for v in times[False])})", flush=True)
+                      f"({', '.join(f'{v:.3f}' for v in times[True])} / {', '.join(f'{v:.3f}' for v in times[False])}); light update {mid(lighting):.3f}", flush=True)
                 for quick in (True, False):
-                    tool("set_render_settings", {"quick_reflections": quick, "auto_exposure": False})
+                    tool("set_render_settings", {SETTING: quick, "auto_exposure": False})
                     editor.hover(30)
                     tool("capture_screenshot", {"max_width": 3840, "file_name": f"reflect_{name}_{'quick' if quick else 'whole'}"})
-                tool("set_render_settings", {"quick_reflections": True, "auto_exposure": True})
+                tool("set_render_settings", {SETTING: True, "auto_exposure": True})
                 if name in ("day_face", "room_face"):
                     # Slowly round the head: where the trace fades out must not be a line that crosses the cheek.
                     for step in range(5):
@@ -139,6 +185,8 @@ def main() -> int:
                         tool("set_camera", {"position": [look[0] + 0.6 * math.sin(turn), at[1], look[2] + 0.6 * math.cos(turn)], "look_at": look})
                         editor.hover(30)
                         tool("capture_screenshot", {"max_width": 3840, "file_name": f"reflect_{name}_turn{step}"})
+            if not only or "broken" in only:
+                broken_wall(editor, tool, feet, eye(40.0))
             for line in tool("get_log", {"min_level": "warning", "count": 500}).get("lines", [])[-20:]:
                 print(f"reflection_probe: log {line}")
             faults += len(tool("get_log", {"min_level": "error", "count": 500}).get("lines", []))
