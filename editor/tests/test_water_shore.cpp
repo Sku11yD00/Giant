@@ -218,3 +218,20 @@ GIANT_TEST("water shore: round a river's bend each cell has the nearest stretch'
     GIANT_CHECK(slow.levels().size() == fast.levels().size() && std::equal(slow.levels().begin(), slow.levels().end(), fast.levels().begin()));
     GIANT_CHECK(std::fabs(slow.level_near(0.5, 0.5) - 89.0) < 1e-3);
 }
+
+GIANT_TEST("water shore: built anew where the tide has the sea, kept while it stands there") {
+    world::Water sea;
+    sea.name = "sea";
+    sea.kind = world::WaterKind::sea;
+    sea.level = 2.0f;
+    std::vector<world::Water> water{sea};
+    WaterShore s;
+    const auto built = [&](i64 tide) {
+        for (int i = 0; i < 2000; ++i) s.update(water, 1, DVec3{0.0, 5.0, 0.0}, 0.0, false, tide);
+        return s.version();
+    };
+    const u64 first = built(0);
+    GIANT_CHECK(first != 0 && built(0) == first && std::fabs(s.level_near(0.5, 0.5) - 2.0) < 1e-4);
+    water[0].level = 2.3f;
+    GIANT_CHECK(built(3) == first + 1 && std::fabs(s.level_near(0.5, 0.5) - 2.3) < 1e-4);
+}

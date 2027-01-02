@@ -68,6 +68,10 @@ std::optional<std::string> check_water(const Water& w) {
     if (!std::isfinite(w.turbidity) || w.turbidity < 0.0f || w.turbidity > 1.0f) return "turbidity must be from 0 to 1";
     if (!std::isfinite(w.waves) || w.waves < 0.0f || w.waves > 4.0f) return "waves must be from 0 to 4";
     if (!std::isfinite(w.litter) || w.litter < 0.0f || w.litter > 1.0f) return "litter must be from 0 to 1";
+    if (!std::isfinite(w.lilies) || w.lilies < 0.0f || w.lilies > 1.0f) return "lilies must be from 0 to 1";
+    if (!std::isfinite(w.plankton) || w.plankton < 0.0f || w.plankton > 1.0f) return "plankton must be from 0 to 1";
+    if (!std::isfinite(w.tide) || w.tide < 0.0f || w.tide > k_most_tide) return "tide must be from 0 to 20 metres";
+    if (!std::isfinite(w.fish) || w.fish < 0.0f || w.fish > 1.0f) return "fish must be from 0 to 1";
     if (!std::isfinite(w.bed_depth) || w.bed_depth < 0.0f || w.bed_depth > k_most_water_bed) return "bed_depth must be from 0 to 50 metres";
     if (w.outline.size() > k_max_water_points || w.path.size() > k_max_water_points) {
         return "at most " + std::to_string(k_max_water_points) + " points";
@@ -93,6 +97,11 @@ std::optional<std::string> check_water(const Water& w) {
         }
         break;
     case WaterKind::sea:
+        if (w.giants.size() > k_max_giant_waves) return "a sea has at most 4 giant waves";
+        for (const GiantWave& g : w.giants) {
+            if (const auto bad = check_giant_wave(g)) return bad;
+            if (std::count_if(w.giants.begin(), w.giants.end(), [&g](const GiantWave& o) { return o.name == g.name; }) > 1) return "two giant waves have the same name";
+        }
         if (!w.outline.empty() || !w.path.empty()) return "the sea has no outline or path";
         break;
     }
@@ -434,6 +443,128 @@ float shoal_share(float depth, float scale) {
     if (!(s > 0.0f)) return 0.0f;
     if (s >= 1.0f) return 1.0f;
     return s * s * (3.0f - 2.0f * s) * (1.0f + 0.3f * 4.0f * s * (1.0f - s) * (1.0f - s));
+}
+
+bool tidal_river(const Water& river, const Water& sea, std::span<const Water> all) {
+    if (!(river.kind == WaterKind::river && sea.kind == WaterKind::sea && river.visible && sea.visible && sea.tide > 0.0f &&
+          river.path.size() >= 2 && river.path.back().level - sea.level <= k_tidal_over)) {
+        return false;
+    }
+    const RiverPoint& end = river.path.back();
+    return std::none_of(all.begin(), all.end(), [&end](const Water& l) {
+        double x0, z0, x1, z1, nearness = 0.0;
+        return l.kind == WaterKind::lake && l.visible && std::fabs(l.level - end.level) <= k_tidal_over && water_bounds(l, x0, z0, x1, z1) &&
+               end.x >= x0 && end.x <= x1 && end.z >= z0 && end.z <= z1 && water_part_at(l, 0, end.x, end.z, nearness).has_value();
+    });
+}
+
+bool same_but_giants(const Water& a, const Water& b) {
+    if (a.giants == b.giants) return a == b;
+    if (a.name != b.name || a.kind != b.kind) return false;
+    Water c = a, d = b;
+    c.giants.clear();
+    d.giants.clear();
+    return c == d;
+}
+
+double tidal_level(double level, double sea_level, double tide) {
+    if (!std::isfinite(tide) || !std::isfinite(level) || tide == 0.0) return level;
+    if (tide > 0.0) return std::max(level, sea_level + tide);
+    // (All of it at the sea's own level, none from four times as high over it: it never slopes back up.)
+    const double t = std::clamp((level - sea_level) / std::max(-4.0 * tide, 0.5), 0.0, 1.0);
+    return level + tide * (1.0 - t * t * (3.0 - 2.0 * t));
+}
+
+float high_water(const Water& water) {
+    return water.kind == WaterKind::sea && std::isfinite(water.tide) ? water.level + 0.5f * std::clamp(water.tide, 0.0f, k_most_tide) : water.level;
+}
+
+namespace {
+
+double eased(double from, double to, double v) {
+    const double t = std::clamp((v - from) / (to - from), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+double giant_length(const GiantWave& w) {
+    const double height = static_cast<double>(w.height);
+    return std::max(w.length > 0.0f ? static_cast<double>(w.length) : 10.0 * height, 4.0 * height);
+}
+
+} // namespace
+
+std::optional<std::string> check_giant_wave(const GiantWave& w) {
+    const auto within = [](float v, float least, float most) { return std::isfinite(v) && v >= least && v <= most; };
+    if (w.name.empty() || w.name.size() > 256) return "a giant wave's name must be 1 to 256 bytes";
+    if (!finite_point(w.x, w.z)) return "a giant wave's place must be finite and within 100,000 km";
+    if (!within(w.yaw, -360.0f, 360.0f)) return "a giant wave's yaw must be from -360 to 360 degrees";
+    if (!within(w.height, 1.0f, 60.0f)) return "a giant wave's height must be from 1 to 60 metres";
+    if (!within(w.length, 0.0f, 2000.0f)) return "a giant wave's length must be from 0 to 2000 metres";
+    if (!within(w.width, 20.0f, 5000.0f)) return "a giant wave's width must be from 20 to 5000 metres";
+    if (!within(w.run, 50.0f, 5000.0f)) return "a giant wave's run must be from 50 to 5000 metres";
+    if (!within(w.every, 5.0f, 3600.0f)) return "a giant wave must come every 5 to 3600 seconds";
+    if (!std::isfinite(w.start) || w.start < 0.0 || w.start > 86400.0) return "a giant wave's start must be from 0 to 86400 seconds";
+    return std::nullopt;
+}
+
+double giant_wave_takes(const GiantWave& w) {
+    if (check_giant_wave(w)) return 0.0;
+    return 2.0 * static_cast<double>(w.run) / std::sqrt(k_swell_gravity * giant_length(w) / 6.283185307179586);
+}
+
+GiantWaveNow giant_wave_now(const GiantWave& w, double seconds) {
+    GiantWaveNow now;
+    if (!w.visible || !std::isfinite(seconds) || check_giant_wave(w)) return now;
+    const double takes = giant_wave_takes(w), every = std::max(static_cast<double>(w.every), takes);
+    double t = std::fmod(seconds - w.start, every);
+    if (t < 0.0) t += every;
+    if (t >= takes) return now;
+    const double yaw = static_cast<double>(w.yaw) * 0.017453292519943295, run = static_cast<double>(w.run);
+    const double dx = -std::sin(yaw), dz = -std::cos(yaw), speed = 2.0 * run / takes;
+    now.progress = static_cast<float>(2.0 * t / takes - 1.0);
+    const double along = run * static_cast<double>(now.progress);
+    now.x = w.x + dx * along;
+    now.z = w.z + dz * along;
+    now.dir_x = static_cast<float>(dx);
+    now.dir_z = static_cast<float>(dz);
+    now.height = w.height;
+    now.length = static_cast<float>(giant_length(w));
+    now.half_width = 0.5f * w.width;
+    now.speed = static_cast<float>(speed);
+    now.seconds = static_cast<float>(t);
+    now.falls = static_cast<float>(std::min(speed * std::sqrt(1.8 * static_cast<double>(w.height) / k_swell_gravity) / run, 0.4));
+    return now;
+}
+
+GiantHere giant_wave_at(const GiantWaveNow& now, double x, double z) {
+    GiantHere here;
+    if (!(now.height > 0.0f)) return here;
+    const double off_x = x - now.x, off_z = z - now.z, dx = static_cast<double>(now.dir_x), dz = static_cast<double>(now.dir_z);
+    const double u = (off_x * -dz + off_z * dx) / static_cast<double>(now.half_width), s = off_x * dx + off_z * dz;
+    const double length = static_cast<double>(now.length);
+    if (!(std::fabs(u) < 1.0) || s > length || s < -length) return here;
+    const double side = (1.0 - u * u) * (1.0 - u * u), falls = static_cast<double>(now.falls);
+    // (Never the same all along: some of it is ahead, some behind.)
+    const double p = static_cast<double>(now.progress) - static_cast<double>(k_giant_peel) * u * u - 0.03 * std::sin(9.0 * u) - 0.015 * std::sin(23.0 * u);
+    const double tall = static_cast<double>(now.height) * side * eased(-1.0, -0.2, p) * (1.0 - 0.55 * eased(falls, falls + 0.3, p)) *
+                        (1.0 - eased(0.55, 1.0, static_cast<double>(now.progress)));
+    if (!(tall > 1e-4)) return here;
+    const double front = static_cast<double>(k_giant_front) * length, back = static_cast<double>(k_giant_back) * length;
+    const double lean = static_cast<double>(k_giant_lean) * eased(-0.6, 0.0, p) * 1.166 * front * side;
+    const auto bell = [&](double at) { const double q = at / (at > 0.0 ? front : back); return std::exp(-q * q); };
+    // (Where the water that stands here now came from: its crest is pushed on.)
+    double low = s - lean, high = s;
+    for (int k = 0; k < 24; ++k) {
+        const double middle = 0.5 * (low + high);
+        (middle + lean * bell(middle) < s ? low : high) = middle;
+    }
+    const double from = 0.5 * (low + high), wide = from > 0.0 ? front : back, b = bell(from), rise = -2.0 * from / (wide * wide) * b;
+    const double drawn = (from - 2.6 * front) / (1.2 * front), trough = static_cast<double>(k_giant_trough) * std::exp(-drawn * drawn);
+    here.height = tall * (b - trough);
+    here.slope = std::clamp(tall * (rise + 2.0 * drawn / (1.2 * front) * trough) / std::max(1.0 + lean * rise, 0.05), -6.0, 6.0);
+    here.broken = eased(0.6 * falls, falls, p) * side;
+    here.flow = static_cast<double>(now.speed) * std::min(tall / static_cast<double>(now.height), 1.0) * b * (0.3 + 0.55 * here.broken);
+    return here;
 }
 
 double water_fetch(const Water& water) {

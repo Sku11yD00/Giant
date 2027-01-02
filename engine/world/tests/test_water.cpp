@@ -135,6 +135,20 @@ GIANT_TEST("water: placed as far out as the world reaches, refused past it") {
     for (WaterPoint& p : w.outline) p.x += k_world_reach + 1.0;
     GIANT_CHECK(check_water(w).has_value());
     w = lake("pond", 0.0f);
+    for (const float bad : {-0.1f, 1.1f, std::nanf("")}) {
+        w.lilies = bad;
+        GIANT_CHECK(check_water(w).has_value());
+        w.lilies = 0.0f;
+        w.plankton = bad;
+        GIANT_CHECK(check_water(w).has_value());
+        w.plankton = 0.0f;
+        w.fish = bad;
+        GIANT_CHECK(check_water(w).has_value());
+        w.fish = 0.5f;
+        w.tide = bad > 1.0f ? 20.5f : bad;
+        GIANT_CHECK(check_water(w).has_value());
+        w.tide = 0.0f;
+    }
     for (const float litter : {0.0f, 1.0f}) {
         w.litter = litter;
         GIANT_CHECK(!check_water(w).has_value());
@@ -159,6 +173,10 @@ GIANT_TEST("water: saved and loaded with the scene and the world, refused when b
     sea.waves = 3.0f;
     scene.water.push_back(sea);
     scene.water[1].litter = 0.75f;
+    scene.water[0].lilies = 0.5f;
+    scene.water[2].plankton = 0.25f;
+    scene.water[2].tide = 3.0f;
+    scene.water[1].fish = 1.0f;
     Scene loaded;
     GIANT_CHECK(!load_scene(save_scene(scene), loaded).has_value());
     GIANT_CHECK(loaded.water == scene.water);

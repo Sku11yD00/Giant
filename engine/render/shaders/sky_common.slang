@@ -3020,6 +3020,8 @@ struct Falling {
     float lamp;    // how much of what the lamps light at `at` the drops show (their albedo, over their coverage)
     float3 at;     // camera-relative: where the drops seen are (for the shadow and the lamps), times `seen`
     float seen;    // how much of the pixel the drops cover
+    float3 bare;   // the same over something dark, less what is behind: the drops' light from the sky, and the sand's
+    float keep;    // and how much of what is behind comes through to it there
 };
 
 // How what falls is drawn over `behind` (the view's colour before any drops; taken once a
@@ -3107,7 +3109,9 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
     const float steep = dir.y >= 0.0 ? 1.0 - smoothstep(k_fall_steep_from, k_fall_steep_to, flat)
                                      : 1.0 - smoothstep(k_fall_steep_down_from, k_fall_steep_down_to, flat);
     // Far to near, so nearer drops are over farther ones.
-    [unroll] for (int k = 4; k >= 0; --k) {
+    // (A loop, as the level sheets' below, never written out: nine of these bodies for rain and nine for snow were a
+    // third and more of every shader that looks through the air, and of the time a driver takes over each at the first start.)
+    [loop] for (int k = 4; k >= 0; --k) {
         const float radius = 1.5 * exp2(float(k));
         const float t = radius / max(flat, 0.3);
         if (t >= distance || t > 80.0 || steep >= 1.0) {
@@ -3275,6 +3279,8 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
         const float in_sun = cloud_shadow(s, p);
         const float3 sun_on = s.sun_light * (sun_scatter * sun_up * in_sun * (1.0 - sun_lost * (1.0 - in_sun)) * shade);
         f.color = lerp(f.color, lerp(from_sky * (shade * look.lift), look.dark, look.against), min(alpha * min(look.plain, most), 1.0));
+        f.bare = lerp(f.bare, from_sky * shade, min(alpha, 1.0));
+        f.keep *= 1.0 - min(alpha, 1.0);
         f.sun = lerp(f.sun, sun_on, alpha);
         f.lamp = lerp(f.lamp, albedo * shade, alpha);
         // (The drops' place, weighted as they are seen: the lamps and the shadow taken there.)
@@ -3316,7 +3322,7 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
         faded += smoothstep(0.0, ramp, e) * smoothstep(reach, reach - ramp, e);
     }
     const float even = min(4.0 * (reach - ramp) / max(faded, 0.25), 2.0);
-    [unroll] for (int k = 0; k < 4; ++k) {
+    [loop] for (int k = 0; k < 4; ++k) {
         // (The sheets stand in the world, not on the eye: the camera's height is in the fall
         // (wrapped at a whole number of every span) and its place in the cells, so a walk or a
         // jump moves the eye among the drops. Near and several pixels across, snow overhead
@@ -3416,6 +3422,8 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
         const float in_sun = cloud_shadow(s, p);
         const float3 sun_on = s.sun_light * (sun_scatter * sun_up * in_sun * (1.0 - sun_lost * (1.0 - in_sun)) * shade);
         f.color = lerp(f.color, lerp(from_sky * (shade * look.lift), look.dark, look.against), min(alpha * min(look.plain, most), 1.0));
+        f.bare = lerp(f.bare, from_sky * shade, min(alpha, 1.0));
+        f.keep *= 1.0 - min(alpha, 1.0);
         f.sun = lerp(f.sun, sun_on, alpha);
         f.lamp = lerp(f.lamp, albedo * shade, alpha);
         f.at = lerp(f.at, p, alpha);
@@ -3435,7 +3443,8 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
 // a roof. (Nothing is kept from frame to frame: it is all a function of the place and the time.)
 // (Rows of streamers a metre of height, by shell: with the finer ones' 2.5 times, 81920 m is whole cells of the noise.)
 static const float k_veil_rows[4] = {0.7, 0.5, 0.4, 0.3};
-float3 sand_veils(Sky s, float3 color, float3 dir, float distance) {
+float3 sand_veils(Sky s, float3 color, float3 dir, float distance, out float keep) {
+    keep = 1.0; // (of `color`, in what is returned)
     const float wind = length(s.wind);
     // (Bit 3: sand in the air is drawn. Not in a mirror's view, which the frame's veils are over already.)
     if ((s.weather_flags & 8u) == 0u || s.dust_blown <= 0.0 || wind <= 0.1 || s.fog_density <= 0.0) {
@@ -3448,7 +3457,7 @@ float3 sand_veils(Sky s, float3 color, float3 dir, float distance) {
     const float height = fmod(s.cam_alt, 81920.0);
     // (Their slide capped as the ground's streaks': past it they strobed.)
     const float slide = min(wind, 30.0) * 0.7 * k_drift_cycle;
-    [unroll] for (int k = 3; k >= 0; --k) {
+    [loop] for (int k = 3; k >= 0; --k) {
         const float radius = 3.0 * pow(2.5, float(k));
         const float t = radius / flat;
         if (t >= distance) {
@@ -3482,7 +3491,9 @@ float3 sand_veils(Sky s, float3 color, float3 dir, float distance) {
         const float there = exp(-clamp(s.fog_falloff * max(s.cam_alt - s.fog_floor + p.y, 0.0), 0.0, 80.0));
         const float seen = saturate(veil) * s.dust_blown * open * there * fog_plain(s, dir, t) * saturate((distance - t) / (0.66 * t));
         const float3 lit = dust * (0.82 + 0.36 * weather_unit(uint3(uint(k), 7u, 0x5A4Du)));
-        color = lerp(color, lit, seen * (0.34 + 0.08 * float(k)));
+        const float over = seen * (0.34 + 0.08 * float(k));
+        color = lerp(color, lit, over);
+        keep *= 1.0 - over;
     }
     return color;
 }
@@ -3500,7 +3511,8 @@ Falling falling_drops(Sky s, float3 color, float3 dir, float distance) {
     f.lamp = 0.0;
     f.at = float3(0.0, 0.0, 0.0);
     f.seen = 0.0;
-    f.color = sand_veils(s, f.color, dir, distance);
+    f.color = sand_veils(s, color, dir, distance, f.keep);
+    f.bare = f.color - color * f.keep;
     color = f.color;
     if ((s.weather_flags & 1u) == 0u) {
         return f;

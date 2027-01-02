@@ -713,6 +713,11 @@ GIANT_TEST("water render: under water where the near plane dips under the camera
     const float before = pack_water_look(l, -1.0).carried;
     GIANT_CHECK(before == k_water_course_period - 2.0f);
     GIANT_CHECK(pack_water_look(l, std::numeric_limits<double>::quiet_NaN()).carried == 0.0f);
+    l.lilies = 2.0f;
+    l.plankton = -1.0f;
+    l.level = 7.5;
+    GIANT_CHECK(pack_water_look(l).level == 7.5f && pack_water({}, {}, std::span<const WaterLook>(&l, 1), {0.0, 5.0, 0.0}).looks[0].level == 2.5f);
+    GIANT_CHECK(pack_water_look(l).lilies == 1.0f && pack_water_look(l).plankton == 0.0f);
     l.litter = std::nanf("");
     l.flow = std::nanf("");
     GIANT_CHECK(pack_water_look(l, 10.0).litter == 0.0f && pack_water_look(l, 10.0).carried == -1.0f);
@@ -1544,6 +1549,183 @@ GIANT_TEST("water render: d3d12 a fall's sheet goes over its lip whole and break
     GIANT_CHECK(lip > 0.85 && low > 0.1 && moved > 0.08);
     GIANT_CHECK(white > 0.05 && solid > 0.1 && solid < 0.8);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("water render: lily pads ask for the ground's heights with no sea there; without them nothing does (null device)") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    rhi::TextureDesc target_desc;
+    target_desc.width = 32;
+    target_desc.height = 32;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    renderer->set_foliage_ground_grid(64.0, 2);
+    GIANT_CHECK(renderer->set_foliage_heights(0, 0, std::vector<float>(4, -1.0f)));
+    std::vector<WaterVertex> v;
+    std::vector<u32> idx;
+    square(v, idx, {0.0, 0.0, 0.0}, 50.0);
+    std::vector<WaterLook> looks(2);
+    FrameInput frame = measured_frame();
+    frame.water_vertices = v;
+    frame.water_indices = idx;
+    frame.water_looks = looks;
+    frame.view.position = {5.0, 3.0, 5.0};
+    const auto grounded = [&] {
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd != nullptr) {
+            renderer->render(*cmd, target, frame);
+            device->end_frame();
+        }
+        return renderer->last_stats().water_ground;
+    };
+    GIANT_CHECK(!grounded());
+    looks[1].lilies = 0.5f;
+    GIANT_CHECK(grounded() && !renderer->last_stats().water_bed);
+    frame.settings.water_shoaling = false;
+    frame.settings.water_breakers = false;
+    GIANT_CHECK(grounded());
+    looks[1].lilies = 0.0f;
+    GIANT_CHECK(!grounded());
+    device->destroy(target);
+}
+
+GIANT_TEST("water render: d3d12 lily pads lie on a lake's shallows, not its deeps; plankton glows by night where a wake is") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 64, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = {0.0, -8.0, 0.0};
+    instances[0].scale = {500.0f, 1.0f, 500.0f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.05f, 0.05f, 0.05f};
+    std::vector<WaterVertex> v;
+    std::vector<u32> idx;
+    square(v, idx, {0.0, 0.0, 0.0}, 60.0);
+    std::vector<WaterLook> looks(1);
+    looks[0].waves = 0.0f;
+    FrameInput frame = measured_frame();
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.water_vertices = v;
+    frame.water_indices = idx;
+    frame.water_looks = looks;
+    frame.water_seconds = 10.0;
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707f);
+    renderer->set_foliage_ground_grid(64.0, 2);
+    const auto ground = [&](float height) {
+        for (i32 z = -2; z <= 1; ++z) {
+            for (i32 x = -2; x <= 1; ++x) GIANT_CHECK(renderer->set_foliage_heights(x, z, std::vector<float>(4, height)));
+        }
+    };
+    const auto draw = [&] {
+        for (int i = 0; i < 6; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // How many pixels differ, over nine places of the lake.
+    const auto padded = [&] {
+        usize n = 0;
+        for (int place = 0; place < 9; ++place) {
+            frame.view.position = {-20.0 + 20.0 * (place % 3), 4.0, -20.0 + 20.0 * (place / 3)};
+            looks[0].lilies = 0.0f;
+            const auto bare = draw();
+            looks[0].lilies = 1.0f;
+            const auto some = draw();
+            for (usize i = 1; i < std::min(bare.size(), some.size()); i += 4) n += std::abs(static_cast<int>(bare[i]) - static_cast<int>(some[i])) > 6 ? 1u : 0u;
+        }
+        return n;
+    };
+    ground(-1.0f);
+    const usize shallow = padded();
+    looks[0].level = 3.0; // (the lake's own level elsewhere: this is what it flooded)
+    const usize flooded = padded();
+    looks[0].level = 0.0;
+    ground(-6.0f);
+    const usize deep = padded();
+    std::printf("    lily pads over nine places: %zu pixels a metre deep, %zu six metres deep, %zu on what the lake floods\n", shallow, deep, flooded);
+    GIANT_CHECK(shallow > 9u * k_w * k_h / 50u && deep == 0 && flooded == 0);
+    // Plankton: with a wake foaming over all the water in sight, brighter and bluer at night; by day as good as
+    // the same.
+    looks[0].lilies = 0.0f;
+    frame.view.position = {0.0, 4.0, 0.0};
+    std::vector<u16> field(usize{k_water_wake_samples} * 4, u16{0});
+    for (usize i = 2; i < field.size(); i += 4) field[i] = u16{0x3800}; // (half)
+    frame.water_wakes.sides = {40.0f, 80.0f};
+    frame.water_wakes.field[0] = field;
+    frame.water_wakes.field[1] = field;
+    ++frame.water_wakes.version;
+    double brightest = 0.0, dimmest = 0.0;
+    const auto brighter = [&] {
+        looks[0].plankton = 0.0f;
+        const auto plain = draw();
+        looks[0].plankton = 1.0f;
+        const auto glowing = draw();
+        std::array<double, 2> more{};
+        brightest = 0.0, dimmest = 255.0;
+        for (usize i = 0; i + 2 < std::min(plain.size(), glowing.size()); i += 4) {
+            more[0] += static_cast<double>(glowing[i]) - static_cast<double>(plain[i]);
+            const double blue = static_cast<double>(glowing[i + 2]) - static_cast<double>(plain[i + 2]);
+            more[1] += blue;
+            brightest = std::max(brightest, blue);
+            dimmest = std::min(dimmest, blue);
+        }
+        return more;
+    };
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    const auto day = brighter();
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.002f, 0.002f, 0.003f};
+    const auto night = brighter();
+    std::printf("    plankton in a wake: %.0f red and %.0f blue more by night, %.0f and %.0f by day; by night from %.0f to %.0f a pixel\n",
+                night[0], night[1], day[0], day[1], dimmest, brightest);
+    GIANT_CHECK(night[1] > 10000.0 && night[1] > 2.0 * night[0] && std::abs(day[1]) < 0.05 * night[1]);
+    // (In clouds: under an even wake no even glow. And from close by, where a spark is wider than a pixel, sparks.)
+    GIANT_CHECK(brightest > 3.0 * std::max(dimmest, 1.0));
+    const double clouds = brightest;
+    frame.view.position = {0.0, 0.5, 0.0};
+    brighter();
+    std::printf("    from half a metre up at most %.0f a pixel\n", brightest);
+    GIANT_CHECK(brightest > 1.5 * clouds);
     device->destroy(target);
 }
 

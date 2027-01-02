@@ -40,7 +40,7 @@ Decal load_decal(ByteAddressBuffer b, uint at) {
     d.seed = tail.w;
     [unroll] for (uint m = 0; m < 4; ++m) { d.maps[m] = k_decal_no_map; }
     d.height_surface = 0.5;
-    if ((tail.z & 0xffu) == k_decal_image) {
+    if ((tail.z & 0xffu) == k_decal_image || (tail.z & k_decal_foot) != 0u) {
         const uint4 maps = b.Load4(at + 96);
         d.maps[0] = maps.x;
         d.maps[1] = maps.y;
@@ -218,14 +218,38 @@ float decal_distance(uint shape, float2 q, uint seed) {
     return decal_distance_at(shape, q, seed, (shape == 3 || shape == k_decal_dent) ? splat_phase(seed) : 0.0);
 }
 
-// As decal_distance, a bare sole's: its heel, the outer side of its arch and its ball with the toes (q.y 1: the
-// toes' end; q.x toward a left foot's outer side).
+// As decal_distance, a shoe's sole (q.y 1: the toes' end; q.x toward a left foot's outer side): its heel, its waist
+// dry on the inner side where the arch keeps off the ground, its ball leaning in to a round toe.
 float sole_distance(float2 q, bool left) {
-    const float2 p = float2(left ? q.x : -q.x, q.y);
-    const float heel = (1.0 - length((p - float2(0.0, -0.64)) / float2(0.60, 0.34))) * 0.34;
-    const float arch = (1.0 - length((p - float2(0.24, -0.14)) / float2(0.40, 0.60))) * 0.40;
-    const float ball = (1.0 - length((p - float2(-0.06, 0.44)) / float2(0.86, 0.52))) * 0.52;
-    return max(heel, max(arch, ball));
+    const float along = 0.5 + 0.5 * q.y;
+    const float heel = saturate((0.16 - along) / 0.14);
+    const float toe = saturate((along - 0.70) / 0.28);
+    const float wide = (0.64 + 0.28 * smoothstep(0.4, 0.72, along)) * sqrt(saturate(1.0 - heel * heel) * saturate(1.0 - toe * toe));
+    const float out_by = (left ? q.x : -q.x) + 0.06 * smoothstep(0.3, 0.9, along);
+    const float arch = 0.42 * smoothstep(0.22, 0.38, along) * (1.0 - smoothstep(0.46, 0.62, along));
+    return min(0.6 * (wide - abs(out_by) - arch * saturate(-out_by / 0.2)), 2.0 * min(along - 0.02, 0.98 - along));
+}
+
+// How wet (0 to 1) a print is at q (as sole_distance's) through its picture (Decal::height_map: 0 never wet, the
+// brighter the later it dries), `water` of it left: it dries from its rims and its thin places in, each print (`seed`)
+// in its own way, pressed harder on one end or side than the next. `aa`: a pixel, in q.
+float sole_wet(uint picture, float2 q, bool left, uint seed, float water, float aa) {
+    const float2 at = float2(left ? q.x : -q.x, -q.y); // (the pictures: a right foot's, its toes at the top)
+    uint w, h;
+    read_texture_nonuniform(picture).GetDimensions(w, h);
+    // (`aa` is of its width. No coarser than eight texels across: its edges would be wet, and it a box.)
+    const float mip = clamp(log2(max(0.5 * aa * float(w), 1e-6)), 0.0, max(log2(float(min(w, h))) - 3.0, 0.0));
+    const float late = read_texture_nonuniform(picture).SampleLevel(get_sampler(k_sampler_linear_wrap), at * 0.5 + 0.5, mip).r;
+    const float2 lean = float2(hash01(seed), hash01(seed ^ 0x51ed27u)) * 2.0 - 1.0;
+    const float2 turn = 6.2831853 * float2(hash01(seed ^ 0x7f4a7c15u), hash01(seed ^ 0x1234567u));
+    const float uneven = 0.10 * dot(lean, at) + 0.07 * sin(3.1 * at.x + turn.x) * sin(7.3 * at.y + turn.y);
+    const float dry = lerp(0.90, 0.10, saturate(water)) + uneven * (1.0 - 0.5 * water);
+    // (Far off its grooves and its ground blend: so does where it is dry.)
+    const float soft = lerp(0.07, 0.45, saturate(mip * 0.2));
+    // (Thin where it is about to dry, so lighter.)
+    const float rim = saturate((1.0 - max(abs(at.x), abs(at.y))) / max(aa, 0.02));
+    return rim * saturate(water * 4.0) * smoothstep(dry - soft, dry + soft, late) * smoothstep(0.0, 0.05, late) *
+           lerp(0.55, 1.0, smoothstep(dry, dry + 0.45, late));
 }
 
 // How far (0 to 1 of its depth) a hole decal sinks at q: its shape's distance inside, over the
@@ -356,10 +380,19 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
                 // A patch: a splat's or a sole's outline, on what faces up from it; the box's height fades it out, so a
                 // kerb's side or a shoe's toe in it takes none.
                 const float3 patch_up = safe_normalize(d.rows[1].xyz, float3(0.0, 1.0, 0.0));
-                const float soft = max(d.softness, pixel_size * 2.0 * max(length(d.rows[0].xyz), length(d.rows[2].xyz)));
-                const float within = (d.shape & k_decal_foot) != 0u ? sole_distance(p.xz * 2.0, (d.shape & k_decal_left) != 0u)
-                                                                   : decal_distance(3u, p.xz * 2.0, d.seed);
-                wet = max(wet, d.color_opacity.a * smoothstep(0.0, soft, within) *
+                const float pixel_q = pixel_size * 2.0 * max(length(d.rows[0].xyz), length(d.rows[2].xyz));
+                const float soft = max(d.softness, pixel_q);
+                const bool foot = (d.shape & k_decal_foot) != 0u;
+                const bool left = (d.shape & k_decal_left) != 0u;
+                float share;
+                if (foot && d.maps[3] != k_decal_no_map) {
+                    // (Its colour's first: how much of it its reach leaves.)
+                    share = d.color_opacity.r * sole_wet(d.maps[3], p.xz * 2.0, left, d.seed, d.color_opacity.a, pixel_q);
+                } else {
+                    const float within = foot ? sole_distance(p.xz * 2.0, left) : decal_distance(3u, p.xz * 2.0, d.seed);
+                    share = d.color_opacity.a * smoothstep(0.0, soft, within);
+                }
+                wet = max(wet, share *
                                    saturate((dot(n, patch_up) - 0.5) * 4.0) * saturate((0.5 - abs(p.y)) * 4.0));
                 continue;
             }

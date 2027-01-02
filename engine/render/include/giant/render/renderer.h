@@ -817,7 +817,9 @@ struct Decal {
     // outline as a splat (seeded), fading over `softness` from its rim; not all of the box.
     bool patch = false;
     // A patch shaped as a foot's sole, its toes toward +Z: 1 a left foot's, -1 a right one's (toward +Z, left is
-    // toward +X); 0: uneven, as above.
+    // toward +X); 0: uneven, as above. With a `height_map` (wet_sole_picture's) it is wet through that picture of a
+    // right foot's print, toes at the top, mirrored for a left one: 0 never wet, brighter dries later, `opacity`
+    // how much of its water is left.
     i8 foot = 0;
     // A hole this many metres deep seen in it (0: flat): disc, rectangle and splat stamps look
     // sunk into the surface (a pothole, a crater; a dent, always) by parallax, their walls and floor shaded
@@ -1985,6 +1987,16 @@ struct WaterLook {
     // at rest).
     float litter = 0.0f;
     float flow = 0.0f;
+    // How much of its shallows (0.1 to 2 m deep, still water, where set_foliage_heights holds the ground) lily pads
+    // cover, in rafts (0 none to 1).
+    float lilies = 0.0f;
+    double level = 0.0; // where its surface lies still (world y): pads lie within a hand of it, none on what it floods
+    // How strongly plankton in it glows by night where it is stirred: breakers, whitecaps, wakes, what stands in a
+    // current (0 none to 1; not a river's rapids).
+    float plankton = 0.0f;
+    // It rises and falls with the tide (FrameInput::sea_tide): a sea with one, or a river that runs out into it, whose
+    // `level` is then that sea's (world::tidal_level: all of the tide at that level, none well over it).
+    bool tidal = false;
 };
 struct WaterVertex {
     DVec3 position{}; // world, on the surface
@@ -2226,6 +2238,22 @@ struct SwellWave {
     float amplitude = 0.0f; // metres (0: none)
     float phase = 0.0f;     // radians
 };
+// A giant wave on the seas now (world::GiantWaveNow, as physics has it): its crest's middle, the way it runs (unit),
+// how high, how long and how wide it is to each side, how far through its run (-1 to 1, its place 0) and how much of
+// it its lip takes to fall.
+struct GiantWave {
+    double x = 0.0;
+    double z = 0.0;
+    float dir_x = 0.0f;
+    float dir_z = -1.0f;
+    float height = 0.0f;
+    float length = 0.0f;
+    float half_width = 0.0f;
+    float progress = 0.0f;
+    float falls = 0.1f;
+    float seconds = 0.0f; // it has been there
+};
+inline constexpr u32 k_max_giant_waves = 4;
 inline constexpr u32 k_swell_waves = 8; // (world::k_swell_waves: a set and the one fading out)
 // The water the camera is in (water plan W3), as the caller finds it at the
 // camera (x, z): wherever the camera's near plane dips under `level`, the
@@ -2401,6 +2429,9 @@ struct FrameInput {
     std::span<const EyeLook> eye_looks;
     // Hair card looks (Material::hair_card_look; at most k_max_hair_card_looks count).
     std::span<const HairCardLook> hair_card_looks;
+    // How far the tide has moved what is `tidal` off where it was given (metres, under 0: lower). The `seas` are
+    // given where they stand.
+    double sea_tide = 0.0;
     // The seas (past k_max_seas: left out, RenderStats::water_overflow).
     std::span<const SeaSurface> seas;
     // How many of water_indices (from the first; whole triangles) are
@@ -2412,6 +2443,13 @@ struct FrameInput {
     u64 water_version = 0;
     // The sea's swell (WaterVertex::swell): none when every amplitude is 0.
     std::array<SwellWave, k_swell_waves> swell{};
+    // The giant waves on the seas now (past k_max_giant_waves: left out; bad numbers too), and how high they stand
+    // over the camera's place (metres; for what is under water).
+    // Other water may lie lower than a sea before it (a lake by the shore at high tide): drawn by depth, not over the sea.
+    // (With a giant wave always.)
+    bool water_by_depth = false;
+    std::span<const GiantWave> giant_waves;
+    double giant_here = 0.0;
     // The water the camera is in (lit views, with RenderSettings::water).
     Underwater underwater;
     // Water that moves (see WaterSimInput).
@@ -2585,6 +2623,7 @@ struct RenderStats {
     bool air_shelter = false;   // how open the air is worked out (the weather's haze kept out of closed rooms)
     bool water_shore = false;   // the shore map read by shading this frame (the ground wet by the water)
     bool water_bed = false;     // the sea read the ground's heights this frame (its shoaling, its breakers)
+    bool water_ground = false;  // the water had the ground's heights this frame (the sea's bed, lily pads)
     bool water_chop = false;    // the seas were drawn with the chop's fields this frame
     bool water_ripples = false; // the water was drawn with the ripples' fields this frame
     bool water_wakes = false;   // and with the waves of what moves in it
@@ -3312,6 +3351,7 @@ private:
     bool upload_assemblies(rhi::CommandList& cmd); // the placements and entries, when they changed
     // GPU foliage: its ground uploaded (every frame, within the budget), and this frame's grown
     // into the instance buffer's room after the scene's (m_foliage_kinds, m_foliage_grown).
+    bool lilies_wanted(const FrameInput& frame) const;
     void grow_foliage(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame, float distance);
     void far_grass(rhi::CommandList& cmd, std::span<const gpu::FoliageGrow> table);
     float far_grass_leaf(const FoliageKind& f, double spacing) const;

@@ -1326,11 +1326,15 @@ void PhysicsState::sync_water(const world::Scene& scene) {
     // a new colour wakes nothing.
     const auto same = [](const world::Water& a, const world::Water& b) {
         return a.kind == b.kind && a.visible == b.visible && a.level == b.level && a.flow == b.flow &&
-               a.outline == b.outline && a.path == b.path && world::swell_scale(a) == world::swell_scale(b);
+               a.outline == b.outline && a.path == b.path && world::swell_scale(a) == world::swell_scale(b) && a.tide == b.tide;
     };
     // (Not simulating: nothing woken while the water is edited, frame after
     // frame; set_simulating wakes what it reaches once, as the steps begin.)
-    if (!std::ranges::equal(scene.water, m_physics.water(), same)) m_physics.set_water(scene.water, m_on);
+    if (!std::ranges::equal(scene.water, m_physics.water(), same)) {
+        m_physics.set_water(scene.water, m_on);
+    } else if (!std::ranges::equal(scene.water, m_physics.water(), [](const world::Water& a, const world::Water& b) { return a.giants == b.giants; })) {
+        m_physics.set_giant_waves(scene.water); // (one sent for as the game runs)
+    }
 }
 
 u32 PhysicsState::run_steps(u32 steps) {

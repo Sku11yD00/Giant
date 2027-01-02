@@ -403,3 +403,17 @@ GIANT_TEST("dense masks: a hole (a cave's mouth) on the next tile's first row an
         GIANT_CHECK(off_reference(mask, t, tile) == 0);
     }
 }
+
+GIANT_TEST("dense mask: nothing grows where a sea's high tide comes") {
+    Water sea;
+    sea.name = "sea";
+    sea.kind = WaterKind::sea;
+    sea.level = 2.0f;
+    const std::vector<Water> still{sea};
+    GIANT_CHECK(under_water(still, 0.0, 0.0, 1.9) && !under_water(still, 0.0, 0.0, 2.1));
+    sea.tide = 3.0f;
+    std::vector<Water> tidal{sea};
+    GIANT_CHECK(under_water(tidal, 0.0, 0.0, 3.4) && !under_water(tidal, 0.0, 0.0, 3.6));
+    tidal[0].visible = false;
+    GIANT_CHECK(!under_water(tidal, 0.0, 0.0, 1.0));
+}

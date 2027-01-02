@@ -63,6 +63,12 @@ struct SkyBodies {
 
 SkyBodies sky_bodies(const Clock& clock);
 
+// How high the tide stands (-1 low to 1 high water, at a spring tide): the moon's (high as it stands highest and
+// lowest, about every 12 hours 25 minutes, so each day's are some 50 minutes later) and the sun's, 0.4 of it. They
+// add up at the new and the full moon (springs) and work against each other between (neaps: 0.43 of a spring's
+// range). A clock that is off: 0.
+double tide_share(const Clock& clock);
+
 // The clock `game_seconds` later (hours wrap into days, day 365 into 1).
 // Not finite or negative: unchanged.
 Clock advance(const Clock& clock, double game_seconds);

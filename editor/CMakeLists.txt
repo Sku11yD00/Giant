@@ -182,6 +182,9 @@ add_executable(giant_editor
   src/profiler.cpp
   src/profiler_commands.cpp
   src/sound_commands.cpp
+  src/fish_schools.cpp
+  src/tides.cpp
+  src/giant_waves.cpp
   src/look_zone_commands.cpp
   src/building_commands.cpp
   src/living_building.cpp
@@ -460,6 +463,9 @@ if(GIANT_BUILD_TESTS)
     tests/test_profiler.cpp
     tests/test_theme.cpp
     tests/test_start_screen.cpp
+    tests/test_fish_schools.cpp
+    tests/test_tides.cpp
+    tests/test_giant_waves.cpp
     tests/test_bars.cpp
     tests/test_weather_panel.cpp
     tests/test_weather_zone_things.cpp
@@ -488,6 +494,9 @@ if(GIANT_BUILD_TESTS)
                  src/grime_card.cpp src/ui/scatter_items.cpp
                  src/live_snapshot.cpp src/snapshot_commands.cpp
                  src/sound_commands.cpp
+                 src/fish_schools.cpp
+                 src/tides.cpp
+                 src/giant_waves.cpp
                  src/ui/dock_layout.cpp
                  src/panel_sections.cpp src/placed_things.cpp src/placed_kinds.cpp src/placed_commands.cpp src/ui/command_form.cpp src/ui/file_menu.cpp src/ui/engine_sections.cpp src/editor_commands.cpp
                  src/look_zone_commands.cpp src/building_commands.cpp src/living_building.cpp src/ui/living_card.cpp src/ui/animation_cards.cpp src/ui/leak_panel.cpp src/ui/water_things.cpp src/ui/light_sections.cpp src/ui/game_sections.cpp

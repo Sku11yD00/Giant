@@ -45,6 +45,15 @@ gpu::Decal to_gpu(const Decal& d, const DVec3& camera, const DecalTexture& textu
             if (ids[i] != k_no_texture) out.maps[i] = texture(ids[i], i == 0, pixels);
         }
     }
+    // A wet print's picture: its opacity says how dry it is, so its reach's fade goes on its own (where its colour,
+    // not used, would be).
+    if (d.patch && d.foot != 0 && d.shape == DecalShape::wet && d.height_map != k_no_texture && texture) {
+        out.maps[3] = texture(d.height_map, false, pixels);
+        if (out.maps[3] != rhi::k_no_descriptor) {
+            out.color_opacity[0] = decal_fade(d.reach, length(t));
+            out.color_opacity[3] = std::clamp(d.opacity, 0.0f, 1.0f);
+        }
+    }
     // A hole's depth, in whole centimetres (only the shapes that show one).
     const bool holed = d.shape == DecalShape::disc || d.shape == DecalShape::rectangle || d.shape == DecalShape::splat || d.shape == DecalShape::dent ||
                        (d.shape == DecalShape::image && out.maps[3] != rhi::k_no_descriptor);

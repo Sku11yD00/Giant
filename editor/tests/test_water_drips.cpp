@@ -245,11 +245,19 @@ GIANT_TEST("water drips: who is told of step by step leaves its wet prints there
     GIANT_CHECK(marks.size() == 2);
     if (marks.size() == 2) {
         GIANT_CHECK(marks[0].foot == 1 && marks[1].foot == -1 && marks[0].patch);
+        GIANT_CHECK(marks[0].height_map == render::k_no_texture); // (none made: an outline)
         GIANT_CHECK(std::fabs(marks[0].position.x - feet.x) < 1e-3 && std::fabs(marks[0].position.z + 0.1) < 1e-3);
         GIANT_CHECK(std::fabs(rotate(marks[0].rotation, {0.0f, 0.0f, 1.0f}).x - 1.0f) < 1e-3f);
     }
     s.run(0.5);
     GIANT_CHECK(s.drips.marks() == 2); // (each once)
+    // Through the picture of whose prints they are, as they are now.
+    s.drips.pictures = {11, 12, 13};
+    s.drips.decals(marks = {});
+    GIANT_CHECK(marks.size() == 2 && marks[0].height_map == 11 && marks[1].height_map == 11);
+    s.drips.sole = render::WetSole::bare;
+    s.drips.decals(marks = {});
+    GIANT_CHECK(marks.size() == 2 && marks[0].height_map == 13);
     // A figure grown ten times the one who walks: its own feet's size, and as far off as it strides.
     const DVec3 now = s.physics.character_state(p)->position;
     s.drips.step({now.x + 3.0, -1.0, 0.0}, {1.0f, 0.0f, 0.0f}, 2.6, true);

@@ -149,6 +149,11 @@ GIANT_TEST("water place: a point dragged is one undo step, its bed dug where it 
 GIANT_TEST("water place: points put in and taken out, a lake shifted; too few points, a crossed shore and the recipe's rivers refused") {
     Fixture f;
     GIANT_CHECK(f.run("place_water", {{"name", "lake"}, {"preset", "calm_pond"}, {"x", 0.0}, {"z", 0.0}}).ok);
+    {   // A pond's lily pads, gone with another look, none for a river.
+        const WaterPreset &pond = *water_preset("calm_pond"), &mountain = *water_preset("mountain_lake");
+        GIANT_CHECK(f.state.scene.water[0].lilies == pond.lilies && pond.lilies > 0.0f);
+        GIANT_CHECK(water_look_args(mountain, world::WaterKind::lake)["lilies"] == 0.0f && !water_look_args(pond, world::WaterKind::river).contains("lilies"));
+    }
     GIANT_CHECK(f.run("place_water", {{"name", "brook"}, {"preset", "mountain_brook"}, {"x", 60.0}, {"z", 60.0}}).ok);
     world::Water& lake = f.state.scene.water[0];
     const usize count = lake.outline.size();

@@ -2316,11 +2316,14 @@ std::vector<PipelineHandle> D3D12Device::create_pipelines(std::span<const Pipeli
     // (Said each start: a slow first start on someone's PC is explained by its log.)
     std::vector<usize> slowest(descs.size());
     std::iota(slowest.begin(), slowest.end(), usize{0});
-    const usize named = std::min<usize>(slowest.size(), 3);
+    const usize named = std::min<usize>(slowest.size(), 10);
     std::partial_sort(slowest.begin(), slowest.begin() + static_cast<std::ptrdiff_t>(named), slowest.end(),
                       [&](usize a, usize b) { return run.seconds[a] > run.seconds[b]; });
     char text[96];
-    std::snprintf(text, sizeof(text), "d3d12: %zu pipelines in %.1f s on %u threads", descs.size(), run.total, run.threads);
+    double work = 0.0; // (each one's own time added up: what a smaller shader saves, whatever runs beside it)
+    for (const double seconds : run.seconds) work += std::max(seconds, 0.0);
+    std::snprintf(text, sizeof(text), "d3d12: %zu pipelines in %.1f s on %u threads (%.1f s of work)", descs.size(), run.total,
+                  run.threads, work);
     std::string line = text;
     for (usize k = 0; k < named; ++k) {
         std::snprintf(text, sizeof(text), "%.1f s", std::max(run.seconds[slowest[k]], 0.0));

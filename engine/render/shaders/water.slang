@@ -97,7 +97,7 @@ ConstantBuffer<WaterPush> push : register(b0);
 static const float k_water_f0 = 0.02;        // reflectance seen straight down (n 1.33)
 static const float k_scatter_per_turbidity = 1.5; // metres^-1 of scattering at turbidity 1
 static const float k_refraction_reach = 4.0; // metres through the water the bend is worked out over, at most
-static const uint k_look_bytes = 48u;          // gpu::WaterLook's size
+static const uint k_look_bytes = 64u;          // gpu::WaterLook's size
 static const float k_foam_depth = 0.6;       // metres of water at which shore foam fades out entirely (faint past about 0.4 m, in its biggest lumps)
 static const float k_foam_still_depth = 0.2; // the same on a lake or river (no sea's surf to churn it): a thin line, not a band
 // Aerated water: running white water and a fall's face are full of air: what is not froth there is pale and lit
@@ -194,6 +194,15 @@ static const float k_litter_cell = 0.64;
 static const float k_litter_most = 1.0;      // of the squares hold one where they gather most, at a litter of 1 (half that on the whole)
 static const float k_litter_wide = 63.25;     // metres wide: a wider river's place across is not known (water.h's k_water_course_across_most): none on it
 static const float k_litter_still = 0.6;     // of as many on still water, in wide loose drifts
+// Lily pads (lilies_here): at most one to a square of this many metres (a whole number of them in k_weather_wrap).
+static const float k_lily_cell = 0.4;
+static const float k_lily_covers = 0.4;      // of the water, where every square holds a pad
+static const float4 k_lily_deep = float4(0.08, 0.3, 1.5, 2.2); // metres: they root from the first two on to the last two
+// Glowing plankton: what white water gives off by night at its strongest (ten times what a full moon's light on foam
+// gives back).
+static const float3 k_plankton_glow = float3(0.004, 0.05, 0.085);
+static const float k_spark_cell = 0.03125; // metres (a whole number of them where the place wraps): one of it at most to each square of this
+static const float k_spark_turns = 4.0;   // a whole number: how often each flares over the surf's clock
 static const float k_line_from = 0.5;        // m/s: no foam lines on slower water
 static const float k_line_full = 2.0;        // m/s: as many as there are, from here
 static const float k_line_rapids = 0.4;      // rapids this white have no foam lines of their own (fewer and fewer to there)
@@ -298,6 +307,133 @@ SwellHere swell_at(float2 xz, float scale) {
     return h;
 }
 
+// The giant waves (gpu::GiantWave, right after the swell's; world::giant_wave_at, which physics floats what is in them
+// by: keep in step). What one does at camera-relative `xz`, a place on the sea as it would lie without it: the water there
+// is lifted and pushed on down `dir`. `triangle`: how wide the sea's triangles are there: it is never narrower than two.
+static const uint k_giants_after = 256u; // bytes of swell before them (k_swell_waves of 32)
+static const float k_giant_peel = 0.25;
+static const float k_giant_front = 0.1;
+static const float k_giant_back = 0.2;
+static const float k_giant_lean = 0.93;
+static const float k_giant_trough = 0.1;
+static const float k_giant_throw = 1.3;  // of its height, how far out its lip is thrown by the time it lands
+static const float k_giant_window = 0.14; // of its length: how far ahead of its crest the sea's corners make its lip
+struct GiantHere {
+    bool on;
+    float2 dir;
+    float2 move;    // metres down `dir`, and up
+    float along;    // its rise a metre down `dir`, where the water now is
+    float ahead;    // metres `xz` is down `dir` from its crest's middle
+    float tall;     // how high its crest stands here
+    float front;    // how broad its front and its back are
+    float back;
+    float side;     // 1 in its middle to 0 at its ends
+    float lean;     // how far on its crest is pushed
+    float thrown;   // its lip: 0 as it starts out to 1 as it lands
+    float broken;   // how much of it is white water
+    float standing; // 0 rising to 1 about to break
+    float whole;    // metres from its foot to its back
+    float across;   // metres along its crest from its middle
+    float high;     // its crest's height at the most
+    float clock;    // seconds it has been there
+};
+// The water drawn over the seas tested against them (a giant wave, or a high tide, stands before it), brought this much
+// nearer: a river's mouth lies on the sea, the same place summed another way. (Its `sea_look`: no sea's look is its.)
+static const float k_by_depth = 1.01;
+bool by_depth() { return push.sea_on == 0u && push.sea_look == 1u; }
+uint giant_count() { return read_buffer(push.data).Load(push.swell_offset + k_giants_after); }
+GiantHere giant_at(uint which, float2 xz, float triangle) {
+    ByteAddressBuffer b = read_buffer(push.data);
+    const uint at = push.swell_offset + k_giants_after + 16u + which * 48u;
+    const float4 place = asfloat(b.Load4(at));
+    const float4 size = asfloat(b.Load4(at + 16u)); // height, length, half its width, its progress
+    const float falls = asfloat(b.Load(at + 32u));
+    GiantHere h;
+    h.on = false;
+    h.dir = place.zw;
+    h.whole = size.y;
+    h.move = float2(0.0, 0.0);
+    h.along = 0.0;
+    const float2 off = xz - place.xy;
+    h.ahead = dot(off, h.dir);
+    const float u = dot(off, float2(-h.dir.y, h.dir.x)) / size.z;
+    h.across = u * size.z;
+    h.high = size.x;
+    h.clock = asfloat(b.Load(at + 36u));
+    h.tall = h.front = h.back = h.side = h.lean = h.thrown = h.broken = h.standing = 0.0;
+    if (abs(u) >= 1.0 || abs(h.ahead) > size.y) {
+        return h; // (most of the sea: out before the rest is worked out)
+    }
+    h.side = saturate(1.0 - u * u);
+    h.side *= h.side;
+    const float p = size.w - k_giant_peel * u * u - 0.03 * sin(9.0 * u) - 0.015 * sin(23.0 * u);
+    h.standing = smoothstep(-0.6, 0.0, p);
+    h.thrown = saturate(p / falls);
+    h.broken = smoothstep(0.6 * falls, falls, p) * h.side;
+    h.tall = size.x * h.side * smoothstep(-1.0, -0.2, p) * (1.0 - 0.55 * smoothstep(falls, falls + 0.3, p)) * (1.0 - smoothstep(0.55, 1.0, size.w)) *
+             saturate((k_swell_reach - length(xz)) / (0.25 * k_swell_reach));
+    h.front = max(k_giant_front * size.y, 2.0 * triangle);
+    h.back = max(k_giant_back * size.y, h.front);
+    h.lean = k_giant_lean * h.standing * 1.166 * h.side * k_giant_front * size.y;
+    if (h.tall < 1e-3) {
+        return h;
+    }
+    h.on = true;
+    const float wide = h.ahead > 0.0 ? h.front : h.back;
+    const float bell = exp(-(h.ahead * h.ahead) / (wide * wide));
+    const float rise = -2.0 * h.ahead / (wide * wide) * bell;
+    const float drawn = (h.ahead - 2.6 * h.front) / (1.2 * h.front);
+    const float trough = k_giant_trough * exp(-drawn * drawn);
+    h.move = float2(h.lean * bell, h.tall * (bell - trough));
+    h.along = clamp(h.tall * (rise + 2.0 * drawn / (1.2 * h.front) * trough) / max(1.0 + h.lean * rise, 0.05), -6.0, 6.0);
+    return h;
+}
+// Its white water stands and tumbles in lumps (metres, up and down): over its front and crest, the bigger the higher it is.
+// (Each fades out before `spacing`, the triangle's or the pixel's, is too wide to show it: else they boil as the view moves.)
+float giant_lumps(GiantHere h, float ahead, float across, float spacing) {
+    const float where = saturate(1.6 - abs(ahead / h.front - 0.6) * 0.8);
+    if (!(h.broken * where > 0.0)) {
+        return 0.0;
+    }
+    // (Their size and place by the height it had, not what is left: they would slide along it as it sinks.)
+    const float size = clamp(0.3 * h.high, 1.0, 6.0);
+    const float coarse = saturate(size / (2.0 * spacing) - 1.0), fine = saturate(0.4 * size / (2.0 * spacing) - 1.0);
+    if (coarse <= 0.0) {
+        return 0.0;
+    }
+    const float2 at = float2(across, ahead + 0.35 * h.high * sin(across / (2.3 * size)));
+    const float rolled = 1.5 * h.clock;
+    float lumps = (weather_noise(at + float2(0.0, rolled), size, 97u) - 0.5) * coarse;
+    if (fine > 0.0) {
+        lumps += (0.5 * weather_noise(at - float2(rolled, 0.0), 0.4 * size, 98u) - 0.25) * fine;
+    }
+    return lumps * 0.3 * h.tall * h.broken * where;
+}
+// How high they stand over camera-relative `xz` where the surface now is (none pushed on: looked for).
+float giants_over(float2 xz) {
+    float over = 0.0;
+    const uint count = giant_count();
+    for (uint i = 0u; i < count; ++i) {
+        GiantHere h = giant_at(i, xz, 0.0);
+        if (!h.on) {
+            continue;
+        }
+        float low = -h.lean, high = 0.0;
+        for (uint k = 0u; k < 8u; ++k) {
+            const float middle = 0.5 * (low + high);
+            const float s = h.ahead + middle;
+            const float wide = s > 0.0 ? h.front : h.back;
+            if (middle + h.lean * exp(-(s * s) / (wide * wide)) < 0.0) {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        over += giant_at(i, xz + h.dir * (0.5 * (low + high)), 0.0).move.y;
+    }
+    return over;
+}
+
 // The camera's water's surface over camera-relative `xz` (camera-relative
 // height): its level, risen or fallen with the swell where it rides it.
 float under_level_at(float2 xz) {
@@ -305,7 +441,7 @@ float under_level_at(float2 xz) {
     if (push.under_swell != 0u) {
         ByteAddressBuffer b = read_buffer(push.data);
         const uint at = push.looks_offset + min(push.under_look, push.look_count - 1u) * k_look_bytes;
-        level += swell_at(xz, asfloat(b.Load(at + 28u))).height;
+        level += swell_at(xz, asfloat(b.Load(at + 28u))).height + giants_over(xz);
     }
     return level;
 }
@@ -521,6 +657,42 @@ float3 wake_at(WaterChop c, float2 xz, float footprint) {
     sum.z = lerp(foam.y * in_square.y, foam.x, in_square.x);
     sum.xy /= sqrt(1.0 + dot(sum.xy, sum.xy) / (k_wake_steep * k_wake_steep));
     return sum;
+}
+
+// How bright glowing plankton is at the world's `at` in water stirred by `lights` (0 to 1), a pixel `footprint` wide:
+// it lies in clouds, here thick, there none, and close by many a one is seen as a spark of its own that flares and dies.
+// (The clouds' cells lie turned to one another, in whole numbers, which keeps them the same where the place wraps: all
+// three along the axes showed as squares.)
+float plankton_lit(float2 at, float lights, float footprint) {
+    const float far = saturate(footprint / 0.6);
+    float cloud = 0.5;
+    if (far < 1.0) {
+        const float thick = 0.5 * weather_noise(at, 1.0, 131u) + 0.3 * weather_noise(float2(2.0 * at.x - at.y, at.x + 2.0 * at.y), 1.0, 137u) +
+                            0.2 * weather_noise(float2(3.0 * at.x - 2.0 * at.y, 2.0 * at.x + 3.0 * at.y), 0.5, 139u);
+        cloud = lerp(smoothstep(0.30, 0.74, thick), 0.45, far);
+    }
+    const float haze = lights * lights * (3.0 - 2.0 * lights) * cloud;
+    // (Only while a spark is wider than a pixel: smaller ones would shimmer.)
+    const float near = saturate(2.0 - footprint / (0.3 * k_spark_cell));
+    float spark = 0.0;
+    if (near > 0.0) {
+        const float2 g = at / k_spark_cell;
+        const int2 cell = int2(floor(g)) & int(k_weather_wrap / k_spark_cell - 1.0); // (the place wraps)
+        uint3 key = uint3(uint(cell.x), uint(cell.y), 149u);
+        // Each flares at once and fades over a third of its turn; another place, and another chance, each turn.
+        const float time = push.surf_clock * k_spark_turns / k_surf_period + weather_unit(key);
+        const float turn = frac(time);
+        key.z += 8u * ((uint(floor(time)) & (uint(k_spark_turns) - 1u)) + 1u);
+        const float2 middle = 0.2 + 0.6 * float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u)));
+        const float2 off = (g - floor(g) - middle) / 0.2;
+        const float round = saturate(1.0 - dot(off, off));
+        const float one = weather_unit(key + uint3(0u, 0u, 3u));
+        const float flares = round * round * saturate(1.0 - 3.0 * turn) * saturate(turn * 20.0);
+        const float strong = weather_unit(key + uint3(0u, 0u, 4u));
+        // (The more where more of it is and the more it is stirred; few of them bright.)
+        spark = flares * saturate((0.9 * lights * (0.3 + 1.4 * cloud) - one) * 10.0) * (0.3 + 1.7 * strong * strong * strong);
+    }
+    return haze * lerp(1.0, 0.7, near) + near * 12.0 * spark;
 }
 
 // The ripples on water that is no wind sea, at `xz` (camera-relative; `world` its place in the world, wrapped
@@ -929,6 +1101,33 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
         rapids = asfloat(b.Load(at + 24u));
         slope = b.Load(at + 28u);
     }
+    if (push.sea_on == 0u && (look & k_fall_bit) == 0u) {
+        // The tide: a river's plume goes with the sea it lies on, its mouth as world::tidal_level has it. Down no
+        // farther than a thin sheet over its bed: at low water it runs on over the flats, out to the sea.
+        const float2 tide = asfloat(b.Load2(push.looks_offset + min(look & k_look_mask, push.look_count - 1u) * k_look_bytes + 56u));
+        if (tide.y != 0.0) {
+            const bool plume = (look & k_swell_bit) != 0u;
+            const float over = saturate((p.y - tide.x) / max(-4.0 * tide.y, 0.5));
+            float moved = plume ? p.y + tide.y : tide.y > 0.0 ? max(p.y, tide.x + tide.y) : p.y + tide.y * (1.0 - over * over * (3.0 - 2.0 * over));
+            if (tide.y < 0.0) {
+                const float moved_free = moved;
+                const float r = length(p.xz);
+                const WaterBed bed = load_bed();
+                float ground = 0.0;
+                float2 rise = float2(0.0, 0.0);
+                const bool held = r < k_bed_reach && bed.on != 0u && bed.samples != 0u && bed_ground(bed, p.xz, ground, rise);
+                if (held) {
+                    moved = max(moved, min(p.y, ground + (plume ? 0.06 : 0.15)));
+                }
+                if (!plume) {
+                    // (Where no ground is held it may be lower than its bed: down by what any river has, no more.)
+                    const float far = max(moved_free, p.y - 0.6);
+                    moved = held ? lerp(moved, far, smoothstep(0.8 * k_bed_reach, k_bed_reach, r)) : far;
+                }
+            }
+            p.y = moved;
+        }
+    }
     float shoal = 1.0;
     float4 breaker = float4(0.0, 0.0, 0.0, k_no_bed_deep);
     float4 lip = float4(0.0, 0.0, 0.0, 0.0);
@@ -970,10 +1169,46 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
             chopped = chop_move(wind_sea, p.xz, push.sea_on != 0u ? max(k_swell_mesh * r, 0.025) : 2.0) * chop.z;
             p += chopped;
         }
-        if (push.sea_on == 2u && !bedded) {
-            gone = true;
+        if (push.sea_on == 2u) {
+            gone = true; // (but on a wave's lip, below)
         }
-        if (bedded && push.sea_on != 0u) {
+        const uint giants = giant_count();
+        const float triangle = k_swell_mesh * r + 0.02;
+        const float2 lies = chop.xy;
+        float3 carried = float3(0.0, 0.0, 0.0); // (what the breakers' lips are moved by with it)
+        for (uint n = 0u; n < giants; ++n) {
+            const GiantHere big = giant_at(n, lies, triangle);
+            if (big.on) {
+                carried += float3(big.dir.x * big.move.x, big.move.y, big.dir.y * big.move.x);
+                if (push.sea_on != 2u) {
+                    p += float3(big.dir.x * big.move.x, big.move.y + giant_lumps(big, big.ahead, big.across, triangle), big.dir.y * big.move.x);
+                }
+            }
+            // Its lip, as the breakers' (`breaking`): thrown out from the crest, falling to the water ahead of its face,
+            // by the corners just ahead of the crest. (Where a few of the sea's triangles lie along it.)
+            const float window = k_giant_window * big.whole;
+            const float fine = 1.0 - smoothstep(0.2, 0.28, triangle / window);
+            if (push.sea_on == 2u && big.on && gone && big.thrown > 0.0 && big.thrown < 1.0 && fine > 0.0 && big.side > 0.05 && big.ahead > -0.2 * window && big.ahead < 1.2 * window) {
+                const float u = saturate(big.ahead / window);
+                const float out_by = k_giant_throw * big.tall * big.thrown * u;
+                const float down_by = big.tall * (big.thrown * u) * (big.thrown * u);
+                const float2 apex = lies + big.dir * (big.lean - big.ahead);
+                const bool behind = big.ahead <= 0.0;
+                const float3 lip_at = behind ? float3(lies.x + big.dir.x * big.move.x, still + big.move.y, lies.y + big.dir.y * big.move.x)
+                                             : float3(apex.x + big.dir.x * out_by, max(still + big.tall - down_by, still - k_giant_trough * big.tall), apex.y + big.dir.y * out_by);
+                // (Seen from the sea side the wave hides it, as the breakers'.)
+                const float past = dot(big.dir, apex);
+                if (behind || !(past > 0.0 && lip_at.y * past / (past + out_by) < still + big.tall)) {
+                    gone = false;
+                    p = lip_at + chopped;
+                    p.y += rode;
+                    breaker.xy = big.dir * (behind ? big.along : -clamp(2.0 * big.tall * big.thrown * u / max(k_giant_throw * big.tall, 1e-3), 0.0, 6.0));
+                    lip = float4(fine, u, big.thrown, 0.0);
+                }
+            }
+        }
+        const bool giant_lip = push.sea_on == 2u && !gone;
+        if (bedded && push.sea_on != 0u && !giant_lip) {
             // (The breakers at the corner's own place: where the chop moved it is not where its wave is.)
             const Breaking k = breaking(bed, chop.xy, still, waves, asfloat(b.Load(look_at + 32u)), ground, rise);
             breaker = float4(k.slope, k.cycles, k.deep);
@@ -983,7 +1218,7 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
                 // (Past k_lip_far the mesh's triangles are metres long: a lip there was a row of white ticks
                 // standing off the shore, PC water_ocean9.)
                 gone = k.lip_on == 0.0 || r > k_lip_far;
-                p = k.lip + chopped;
+                p = k.lip + chopped + carried;
                 p.y += rode; // (the lip rides the swell and the chop its wave does)
                 breaker.xy = k.shoreward * k.lip_slope;
                 lip = float4(k.on * k.lip_on, k.lip_along, k.lip_thrown, gone ? 1.0 : 0.0);
@@ -996,6 +1231,9 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
     WaterVaryings o;
     // (A corner left out of the lips' drawing: off the screen, its triangles with it or their pixels dropped.)
     o.position = gone ? float4(2.0, 2.0, 0.5, 1.0) : to_clip(f, p);
+    if (by_depth()) {
+        o.position.z *= k_by_depth;
+    }
     if (push.sea_on == 2u && !gone) {
         // (A lip's root lies on the crest it leaves, the same place summed in another order: tested against
         // the sea's depth it would win or lose pixel by pixel. A thousandth nearer, reverse-Z: it wins, as
@@ -1045,6 +1283,10 @@ struct Look {
     float caps; // of the wind's whitecaps (a river's none)
     float litter;  // how many leaves and twigs float on it (0 to 1)
     float carried; // metres downstream they have gone by now, wrapped at k_course_period (under 0: it does not run)
+    float lilies;   // how much of its shallows lily pads cover (0 to 1; still water)
+    float plankton; // how strongly it glows by night where it is stirred (0 to 1)
+    float level;    // where its surface lies still (camera-relative: a lake's), for its lily pads; a river's with a tide in it: the sea's
+    // (And at 60 how far the tide moves it: vs_main's.)
 };
 
 Look load_look(uint index) {
@@ -1062,6 +1304,10 @@ Look load_look(uint index) {
     l.caps = e.y;
     l.litter = e.z;
     l.carried = e.w;
+    const float3 g = asfloat(b.Load3(at + 48u));
+    l.lilies = g.x;
+    l.plankton = g.y;
+    l.level = g.z;
     return l;
 }
 
@@ -1276,10 +1522,8 @@ ObstacleField obstacle_one(float4 o0, float4 o1, float2 xz, bool foamed) {
     const float side = k_obstacle_reach * r;
     const float2 d = xz - o0.xy;
     if (u0 <= 1e-6) {
-        // Still water: no parting; a ring of froth where waves lap at it.
-        if (foamed && stands) {
-            out.foam = 0.35 * exp(-max(length(d) - r, 0.0) / 0.08);
-        }
+        // Still water: no parting, and no froth of its own. (A ring of it round the circle each thing is taken as
+        // was a pale sliver against a crate's flat side, PC water_place15; the shore's foam is a rock's.)
         return out;
     }
     const float2 e = current / u0;
@@ -1340,11 +1584,11 @@ ObstacleField obstacle_one(float4 o0, float4 o1, float2 xz, bool foamed) {
         }
         const float fade_across = saturate((side - abs(py)) / (1.5 * r));
         const float strength = 2.0 * u0 * 2.0 * r;
-        [unroll] for (int s = 0; s < 2; ++s) {
+        [loop] for (int s = 0; s < 2; ++s) { // (loops: written out, twelve eddies were a good part of this shader)
             const float sign = s == 0 ? 1.0 : -1.0;
             const float ph = frac(s == 0 ? o1.z : o1.z + 0.5);
             const float k0 = floor((px - r) / spacing - ph);
-            [unroll] for (int j = 0; j < 2; ++j) {
+            [loop] for (int j = 0; j < 2; ++j) {
                 const float kk = k0 + float(j);
                 if (kk < 0.0 || kk >= k_obstacle_eddies) {
                     continue;
@@ -1680,6 +1924,78 @@ float4 litter_here(float2 place, float period, float period_y, float share, floa
         color *= lerp(1.0, 0.75 + 0.5 * saturate(1.0 - beside / max(0.12 * half_wide, 1e-4)) + 0.25 * saturate(1.0 - beside / half_wide), saturate(1.5 - reach.y / max(half_wide, 1e-4)));
     }
     return float4(color * (0.75 + 0.5 * float(g >> 26u) / 63.0), cover);
+}
+
+// How much of the water at `at` (the ground place; `from_eye` camera-relative) lily pads may cover, by the rafts they
+// grow in and how deep it is there under the surface at `level` (camera-relative): none where the ground is not known.
+float lily_room(WaterBed bed, float2 at, float2 from_eye, float level) {
+    const float raft = smoothstep(0.42, 0.62, 0.7 * weather_noise(at, 8.0, 141u) + 0.3 * weather_noise(at, 2.0, 142u));
+    float ground;
+    float2 rise;
+    if (raft <= 0.0 || !bed_ground(bed, from_eye, ground, rise)) {
+        return 0.0;
+    }
+    const float deep = level - ground;
+    return raft * smoothstep(k_lily_deep.x, k_lily_deep.y, deep) * (1.0 - smoothstep(k_lily_deep.z, k_lily_deep.w, deep));
+}
+// Lily pads on still water at `p` (camera-relative; `at` its ground place): how much of the pixel they cover (w) and
+// their colour. The pixel as litter_here's.
+float4 lilies_here(WaterBed bed, float2 at, float3 p, float amount, float2 view, float across, float away) {
+    // (Past where a pixel shows them, as much green as there would be.)
+    const float far = smoothstep(0.12, 0.35, away);
+    float4 mean = float4(0.0, 0.0, 0.0, 0.0);
+    if (far > 0.0) {
+        mean = float4(0.055, 0.10, 0.025, 0.85 * k_lily_covers * amount * lily_room(bed, at, p.xz, p.y));
+        if (far >= 1.0) {
+            return mean;
+        }
+    }
+    // (Every other row half a square on: in line they showed as rows.)
+    float2 v = at / k_lily_cell;
+    v.x += (int(floor(v.y)) & 1) != 0 ? 0.5 : 0.0;
+    const float2 i = floor(v);
+    const float2 inside = (v - i) * k_lily_cell;
+    const int period = int(k_weather_wrap / k_lily_cell + 0.5);
+    const int2 cell = ((int2(i) % period) + period) % period;
+    const uint3 key = uint3(uint(cell.x), uint(cell.y), 143u);
+    const uint h = weather_hash(key);
+    const uint g = weather_hash(key + uint3(0u, 0u, 1u));
+    const float unit = float(h & 0xffu) / 256.0;
+    const float share = amount;
+    float4 pad = float4(0.0, 0.0, 0.0, 0.0);
+    if (unit < share) {
+        const float full = lerp(0.085, 0.175, sqrt(float((h >> 8u) & 0xffu) / 255.0));
+        const float room = k_lily_cell - 2.0 * full - 0.02;
+        const float2 middle = full + 0.01 + room * float2(float((h >> 16u) & 0xffu), float(h >> 24u)) / 255.0;
+        const float2 off = inside - middle;
+        const float r = length(off);
+        // (Small young ones at a raft's edge.)
+        const float there = r < full * 1.03 + away ? saturate((lily_room(bed, at - off, p.xz - off, p.y) * share - unit) / 0.12) : 0.0;
+        const float radius = full * lerp(0.4, 1.0, there);
+        const float away_way = r > 1e-4 ? dot(view, off / r) : 1.0;
+        const float away_part = away_way * away_way;
+        const float wide = sqrt(across * across + (away * away - across * across) * away_part);
+        const float angle = atan2(off.y, off.x) - 6.2831853 * float(g & 0xffu) / 255.0;
+        const float turned = abs(frac(angle / 6.2831853 + 0.5) - 0.5) * 6.2831853; // (from its cleft, 0 to pi)
+        // (Round, its rim a little wavy, cleft to its middle.)
+        const float rim = radius * (1.0 + 0.025 * sin(angle * 5.0 + 6.0 * unit) - 0.04 * exp(-turned * 4.0));
+        float cover = saturate((min(r + 0.5 * wide, rim) - max(r - 0.5 * wide, -rim)) / max(wide, 1e-4));
+        // (A wedge alone: behind its middle the pad is whole.)
+        const float cleft = max(r * sin(min(turned, 1.5707963)) - (0.012 + 0.1 * r), -r * cos(turned));
+        cover *= saturate(cleft / max(wide, 1e-4) + 0.5);
+        cover *= saturate(there * 6.0);
+        // Green, some yellowed or red at the rim; its veins paler, running out from the middle; darker where it is wet
+        // at the edge.
+        const float aged = float((g >> 8u) & 0xffu) / 255.0;
+        float3 color = lerp(float3(0.045, 0.105, 0.02), float3(0.085, 0.14, 0.03), float((g >> 16u) & 0xffu) / 255.0);
+        color = lerp(color, float3(0.20, 0.16, 0.035), aged > 0.88 ? 0.7 : 0.0);
+        color = lerp(color, float3(0.13, 0.05, 0.03), (aged < 0.3 ? 0.8 : 0.25) * smoothstep(0.8, 1.0, r / rim));
+        const float shown = saturate(1.5 - wide / 0.02);
+        const float vein = pow(abs(cos(angle * 6.0)), 24.0) * (1.0 - smoothstep(0.6, 0.95, r / rim));
+        color *= 1.0 + shown * (0.35 * vein - 0.12 * smoothstep(0.0, 0.05, r) + 0.08);
+        pad = float4(color, cover);
+    }
+    return float4(lerp(pad.rgb, mean.rgb, far), lerp(pad.w, mean.w, far));
 }
 
 // A strand of foam on running water at `at` (metres down the river, across it, where it is carried): 0 to 1. The
@@ -2307,15 +2623,19 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // How the bed's depth (straight down) changes from pixel to pixel, for
     // the surf (worked out before any pixel leaves: neighbours' differences).
     float bed_change;
+    float bed_up; // how level what is under the water is (0: a wall)
     {
         const float here = length(i.world);
         const float view_z = max(-dot(f.view_rows[2].xyz, i.world), 1e-6);
         const float scene_z = scene_d > 0.0 ? min(f.near_plane / scene_d, 1.0e6) : 1.0e6;
         const float bed_here = min(max(scene_z - view_z, 0.0) * (here / view_z) * max(-i.world.y / max(here, 1e-6), 0.0), 1.0e4);
         bed_change = length(float2(ddx(bed_here), ddy(bed_here)));
+        const float3 bed_place = i.world * (scene_z / view_z);
+        const float3 bed_faces = cross(ddx(bed_place), ddy(bed_place));
+        bed_up = abs(bed_faces.y) / max(length(bed_faces), 1e-12);
     }
     // Behind what shading drew here: not seen.
-    if (scene_d > i.position.z) {
+    if (scene_d > (by_depth() ? i.position.z / k_by_depth : i.position.z)) {
         discard;
     }
     // (The lips' drawing: only what lies on a lip.)
@@ -2387,10 +2707,40 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     }
     // How the surface lies: a river's slope, the swell's.
     float2 lean = i.slope;
+    float giant_white = 0.0; // a giant wave's white water here, and how much of it only lace lying on the sea
+    float giant_laced = 0.0;
+    float2 giant_lean = float2(0.0, 0.0); // its white water's lumps' slopes
     if ((i.look & k_swell_bit) != 0u) {
         lean += swell_at(i.world.xz, look.waves).slope * i.shoal;
         // (A breaker's own face, or its lip's fall.)
         lean = lip_drawn ? i.breaker.xy : lean + i.breaker.xy;
+        const uint giants = giant_count();
+        const float footprint_at = distance * 2.0 / max(f.p11 * f.height, 1e-6);
+        for (uint n = 0u; n < giants; ++n) {
+            const GiantHere big = giant_at(n, i.chop.xy, k_swell_mesh * length(i.chop.xy) + 0.02);
+            if (!big.on) {
+                continue;
+            }
+            if (!lip_drawn) {
+                lean += big.dir * big.along;
+                if (big.broken > 0.01) { // (its lumps' own slopes, over a step the pixel can show)
+                    const float step = max(0.3, footprint_at);
+                    const float here = giant_lumps(big, big.ahead, big.across, 2.0 * footprint_at);
+                    const float2 lumps = float2(giant_lumps(big, big.ahead + step, big.across, 2.0 * footprint_at),
+                                                giant_lumps(big, big.ahead, big.across + step, 2.0 * footprint_at)) - here;
+                    giant_lean += clamp((big.dir * lumps.x + float2(-big.dir.y, big.dir.x) * lumps.y) / step, -1.5, 1.5);
+                }
+            }
+            // Its white: a cap along the crest as it is about to break, then all of its front from its foot over its
+            // crest, and a wide field of foam it leaves behind it, thinning. Its lip: torn white from half way out.
+            const float from_crest = big.ahead / big.front;
+            const float cap = smoothstep(0.75, 1.0, big.standing) * exp(-16.0 * from_crest * from_crest) * 0.8;
+            const float front = big.broken * smoothstep(3.0, 2.2, from_crest) * smoothstep(-0.6, 0.0, from_crest);
+            const float trail = big.broken * exp(min(big.ahead, 0.0) / (0.35 * big.whole)) * step(big.ahead, 0.0);
+            const float torn = lip_drawn && big.thrown < 1.0 ? smoothstep(0.35, 0.8, i.lip.y + 0.3 * i.lip.z) : 0.0;
+            giant_white = max(giant_white, max(max(cap, torn), max(front, 0.95 * trail)) * saturate(big.tall));
+            giant_laced = max(giant_laced, max(trail * (1.0 - front), cap));
+        }
     }
     // Shading's extras: shadows, the voxel light, the sky, the lamps.
     const bool have = push.extras_on != 0u;
@@ -2423,6 +2773,9 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             obstacle_foam = parted.foam;
         }
     }
+    // (Nor is a lump of white water that leans away the surface seen from below.)
+    parted_lean += giant_lean;
+    lean += giant_lean;
     // Running water: rougher the faster it runs, and in rapids.
     const float speed = length(flow);
     const float rapids = saturate(i.rapids);
@@ -2515,10 +2868,14 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     }
     // What moves in the water. (Not on a face that falls: a square is read by its place alone, straight down.)
     float wake_foam = 0.0;
+    float stirred = 0.0; // how much what moves in it stirs it (glowing plankton)
     if ((fields.on & 32u) != 0u && (parts_off & k_off_waves) == 0u && !sheet) {
         const float3 wake = wake_at(fields, p.xz, footprint) * saturate(2.0 - length(i.slope) / 0.4);
         n = normalize(n / max(n.y, 1e-3) - float3(wake.x, 0.0, wake.y));
         wake_foam = wake.z;
+        // (Foam most of all; a wave's face only where it is steep, and never as bright: by the slope alone every ring
+        // of a splash was a clean band of neon, PC water_place16.)
+        stirred = saturate(wake.z + min(1.5 * max(length(wake.xy) - 0.12, 0.0), 0.4));
     }
     // Rain's rings where the sky is open over the water (the cover map's
     // shelter, where it is made; push.rain is 0 with the sky's weather off
@@ -2819,6 +3176,11 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     float shore_foam = look.waves > 0.0 && !sheet // (the rock behind a fall's sheet is no shore of it)
                                  ? saturate(shore * 1.25 - 0.45 + (lumps - 0.5) * 1.2) * shore * saturate(look.waves)
                                  : 0.0;
+    // (Still water laps at a wall, a pier or a crate without a shore's foam: down its side the depth runs through
+    // all of the foam's in a hand's width, a pale stripe round whatever stands in a lake, PC water_place14.)
+    // (What moves, a river's or a flood's, churns against it.)
+    const float shelves = !coursed && push.sea_on == 0u ? lerp(smoothstep(0.25, 0.65, bed_up), 1.0, saturate(speed / 0.5)) : 1.0;
+    shore_foam *= shelves;
     // (The froth's share sets how much: a fall is mostly white, broken by streaks of clear water running down
     // it, never one solid sheet; at 1.5 the lumps' spread saturated it everywhere in rapids.)
     const float white = drop.z > 0.0 ? drop.x * saturate(max(rapids * 1.4, (speed - 2.0) / 4.0)) * sheet_white :
@@ -2860,7 +3222,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float theta = 6.2831853 * (bed_depth / k_surf_spacing + push.surf_clock / k_surf_period);
         const float band = pow(saturate(0.5 + 0.5 * sin(theta)), 6.0);
         const float breaking = saturate(1.2 - bed_depth / k_break_depth);
-        surf_foam = saturate(band * breaking * push.surf * look.surf * saturate(look.waves) * (0.6 + crest)) * shelving;
+        surf_foam = saturate(band * breaking * push.surf * look.surf * saturate(look.waves) * (0.6 + crest)) * shelving * shelves;
     }
     // Where the sea's corners carry the breakers the foam is theirs: none on a wave's glassy face before
     // it breaks; a white cap along the crest as its lip starts out; then the bore, white from its foot up
@@ -2908,6 +3270,23 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float lying = lip_drawn ? 0.0 : saturate(1.0 - i.breaker.w / 0.6) * smoothstep(0.55, 0.8, patch) * 0.5;
         const float theirs = saturate(max(white, lying) * 1.7 - 0.55 + (froth - 0.5) * 1.8) * saturate(look.waves) * look.surf;
         surf_foam = lerp(surf_foam, theirs, saturate(i.lip.x * 3.0)) * (lip_drawn ? 1.0 : saturate(1.0 - i.lip.y / i.lip.x));
+    }
+    if (giant_white > 0.01) {
+        float froth;
+        if ((fields.on & 4u) != 0u) {
+            // (Twice, the second as large as a house: a wall of white water is lumps of it.)
+            const float2 place = camera_place.xz + p.xz;
+            const float2 cells = foam_cells(fields, place, footprint);
+            froth = (0.25 + 0.75 * cells.x) * cells.y;
+        } else {
+            const float3 wisps = lying_foam(float2(at.x - k_course_period * floor(at.x / k_course_period), at.y), footprint);
+            froth = saturate(wisps.x + (wisps.y - 0.6) * 0.5);
+        }
+        const float lumps = 0.5 + (weather_noise(camera_place.xz + p.xz, 4.0, 95u) - 0.5) * 0.6 * saturate(2.0 / footprint - 1.0) +
+                            (weather_noise(camera_place.xz + p.xz, 1.0, 96u) - 0.5) * 0.4 * saturate(0.5 / footprint - 1.0);
+        const float whole = saturate(giant_white * 1.9 - 0.35 + (lumps - 0.5) * 0.7 + (froth - 0.5) * 0.5);
+        const float lace = saturate(giant_white * 1.5 - 0.6 + (froth - 0.5) * 2.0 + (lumps - 0.5) * 0.6);
+        surf_foam = max(surf_foam, lerp(whole, lace, saturate(giant_laced)));
     }
     // (Under the chop the whitecaps are the foam its own waves lay, below: the made-up ones, soft patches by
     // the made-up waves' crests, lay over them as smooth grey ovals, PC water_ocean9.)
@@ -3005,6 +3384,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float mean = 0.6 * smoothstep(0.1, 0.9, wake_foam);
         caps = max(caps, lerp(strands, mean, smoothstep(0.02, 0.12, footprint)) * cells.y);
     }
+    const float parted_all = parted_foam; // (glowing plankton's)
     // On a river's own course all of that is one foam, drawn through its froth's cells.
     float foam_shade = drop.z > 0.0 ? drop.y : 1.0;
     if (course.x >= 0.0 && (fields.on & 4u) != 0u && course_face < 1.0) {
@@ -3403,6 +3783,37 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             }
         }
     }
+    // Lily pads over that, as far as the ground is known (faded out before it is not) and where the lake lies at its own
+    // level: none on what it floods, live.
+    const float lily_here = (1.0 - smoothstep(k_bed_reach * (2.0 / 3.0), k_bed_reach * 0.95, length(p.xz))) *
+                            (1.0 - smoothstep(0.25, 0.4, abs(p.y - look.level)));
+    if (look.lilies > 0.0 && lily_here > 0.0 && weather && frozen < 1.0 && !sheet && !lip_drawn && speed < 0.2 && !coursed) {
+        const WaterBed bed = load_bed();
+        if (bed.samples != 0u) {
+            const float2 seen_way = v.xz / max(length(v.xz), 1e-4);
+            const float4 pad = lilies_here(bed, at, p, look.lilies, seen_way, pixel_width, litter_away);
+            const float pads = pad.w * edge * (1.0 - frozen) * saturate(2.0 - speed / 0.1) * lily_here * (1.0 - 0.7 * saturate(foam));
+            if (pads > 0.0) {
+                float3 lit = sky_up + f.sun_light.rgb * (saturate(l.y) * sun * 0.31830989);
+                if (have) {
+                    lit += lamp_diffuse(e, f, i.position.xy, p, own_view_z, float3(0.0, 1.0, 0.0));
+                }
+                // (Waxy: a dull sheen of the sky at a low angle.)
+                own = lerp(own, pad.rgb * lit + sky_up * (0.5 * (0.04 + 0.5 * pow(1.0 - n_dot_v, 5.0))), pads);
+                hidden = max(hidden, pads);
+                littered = max(littered, pads);
+            }
+        }
+    }
+    // Glowing plankton: by night, where a wave breaks, something moves through it or a current runs round what stands
+    // in it. (With no sky, by how little its sun gives.)
+    if (look.plankton > 0.0 && frozen < 1.0) {
+        const float dark = sky_on ? sky_night(sky) : 1.0 - saturate(2.0 * dot(f.sun_light.rgb, float3(0.2126, 0.7152, 0.0722)) * saturate(l.y));
+        const float lights = max(stirred, max(caps, max(surf_foam, parted_all * saturate(speed / 0.3))) * edge);
+        if (lights * dark > 0.001) {
+            own += k_plankton_glow * (look.plankton * dark * plankton_lit(at, saturate(lights), footprint) * (1.0 - frozen) * (1.0 - littered));
+        }
+    }
     // Ice over it: lit as a rough surface (clear ice darker: the light goes
     // on into the water), a mirror where no snow lies, the sun's glint a
     // little spread; `hidden`: how much it hides what lies under it.
@@ -3446,14 +3857,10 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     float through = 1.0;
     float3 color = own;
     float3 air = float3(0.0, 0.0, 0.0);
-    // (Over both at once where what lies under the water shows, `air` being what is taken off that: the clouds and
+    // (Over both at once, whether what lies under the water shows or not, `air` being what is taken off that: the clouds and
     // the fog looked up twice over were half a millisecond and more of a screen of water, PC water_cost2, water_mouthcost1.)
     if (sky_on && (parts_off & k_off_air) == 0u) {
-        [branch] if (shows_through) {
-            under_sky_lit(sky, e, f, color, air, v, distance, uint2(pixel), through);
-        } else {
-            color = under_sky_lit(sky, e, f, color, v, distance, uint2(pixel), through);
-        }
+        under_sky_lit(sky, e, f, color, air, v, distance, uint2(pixel), through);
     }
     if (have && (parts_off & k_off_air) == 0u) {
         float unused = 1.0;
@@ -3499,8 +3906,9 @@ struct WaterOver {
 WaterOver ps_over(WaterVaryings i) {
     WaterOver o;
     o.color = float4(0.0, 0.0, 0.0, 0.0);
-    o.depth = 1.0; // (reverse-Z: nothing passes)
-    if (read_texture_float(push.depth).Load(int3(int2(i.position.xy), 0)) > i.position.z || i.shown < 0.9999 || i.fall.z > 0.0) {
+    // (Reverse-Z: nothing passes. By depth: what stands before that water does, and what lies on it does not.)
+    o.depth = by_depth() ? i.position.z * (0.5 + 0.5 / k_by_depth) : 1.0;
+    if (read_texture_float(push.depth).Load(int3(int2(i.position.xy), 0)) > (by_depth() ? i.position.z / k_by_depth : i.position.z) || i.shown < 0.9999 || i.fall.z > 0.0) {
         discard;
     }
     return o;

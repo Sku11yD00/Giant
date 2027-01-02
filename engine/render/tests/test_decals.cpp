@@ -2,6 +2,7 @@
 #include "decals.h"
 
 #include "giant/render/renderer.h"
+#include "giant/render/wet_soles.h"
 #include "giant/rhi/rhi.h"
 #include "giant_test.h"
 
@@ -89,6 +90,33 @@ GIANT_TEST("decals: the GPU record maps the box to the unit cube") {
     GIANT_CHECK(std::fabs(local(top).y - 0.5f) < 1e-5f);
 }
 
+GIANT_TEST("decals: the wet footprints' pictures: a right foot's, toes at the top, its grooves and its arch dry, each level half the last") {
+    for (const WetSole sole : {WetSole::shoe, WetSole::boot, WetSole::bare}) {
+        rhi::TextureDesc desc;
+        const std::vector<u8> bytes = wet_sole_picture(sole, desc);
+        GIANT_CHECK(desc.width == k_wet_sole_width && desc.height == k_wet_sole_height && desc.mips == 10);
+        usize all = 0;
+        for (u32 m = 0; m < desc.mips; ++m) all += usize{std::max(desc.width >> m, 1u)} * std::max(desc.height >> m, 1u);
+        GIANT_CHECK(bytes.size() == all);
+        if (bytes.size() != all) continue;
+        const auto at = [&](u32 x, u32 y) { return bytes[usize{y} * desc.width + x]; };
+        usize wet = 0, rim = 0, inner = 0, outer = 0; // (the waist's: a right foot's inner side is the left)
+        for (u32 y = 0; y < desc.height; ++y) {
+            for (u32 x = 0; x < desc.width; ++x) {
+                const bool w = at(x, y) > 40;
+                wet += w ? 1 : 0;
+                if (y < 2 || y + 2 >= desc.height || x < 1 || x + 1 >= desc.width) rim += w ? 1 : 0;
+                if (y > desc.height / 2 && y < desc.height * 65 / 100) (x < desc.width / 2 ? inner : outer) += w ? 1 : 0;
+            }
+        }
+        const usize texels = usize{desc.width} * desc.height;
+        GIANT_CHECK(rim == 0);
+        GIANT_CHECK(wet > texels / 6 && wet < texels * 3 / 4);
+        if (sole != WetSole::boot) GIANT_CHECK(outer > inner);
+        GIANT_CHECK(bytes.back() > 20 && bytes.back() < 200); // (the whole print's mean)
+    }
+}
+
 GIANT_TEST("decals: a wet decal keeps its shape; unknown shapes are cracks") {
     Decal d;
     d.shape = DecalShape::wet;
@@ -99,7 +127,24 @@ GIANT_TEST("decals: a wet decal keeps its shape; unknown shapes are cracks") {
     GIANT_CHECK(to_gpu(d, {}).shape == (5u | k_decal_patch_bit | k_decal_foot_bit | k_decal_left_bit));
     d.foot = -1;
     GIANT_CHECK(to_gpu(d, {}).shape == (5u | k_decal_patch_bit | k_decal_foot_bit));
+    // A foot's picture goes with it (a linear one's), and with a foot's alone.
+    d.height_map = 7;
+    const DecalTexture texture = [](TextureId id, bool srgb, float) { return id == 7 && !srgb ? 70u : 1u; };
+    GIANT_CHECK(to_gpu(d, {}, texture).maps[3] == 70u && to_gpu(d, {}, texture).maps[0] == rhi::k_no_descriptor);
+    GIANT_CHECK(to_gpu(d, {}, texture).shape == (5u | k_decal_patch_bit | k_decal_foot_bit));
+    // Near the end of its reach it fades as it is, no drier.
+    d.opacity = 0.5f;
+    d.reach = 10.0f;
+    d.position = {0.0, 0.0, 9.0};
+    GIANT_CHECK(to_gpu(d, {}, texture).color_opacity[3] == 0.5f);
+    GIANT_CHECK(to_gpu(d, {}, texture).color_opacity[0] == decal_fade(10.0f, 9.0f) && decal_fade(10.0f, 9.0f) < 1.0f);
+    GIANT_CHECK(to_gpu(d, {}).color_opacity[3] < 0.5f); // (an outline: all in one)
+    d.opacity = 1.0f;
+    d.reach = 0.0f;
+    d.position = {};
     d.foot = 0;
+    GIANT_CHECK(to_gpu(d, {}, texture).maps[3] == rhi::k_no_descriptor);
+    d.height_map = k_no_texture;
     d.shape = DecalShape::web; // (a wet one's alone)
     GIANT_CHECK(to_gpu(d, {}).shape == 8);
     d.shape = DecalShape::fracture;

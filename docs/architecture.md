@@ -235,7 +235,7 @@ follow without touching the renderer.
   the device waited for the busy driver, 2 s and more at a time. Closing the window meanwhile ends the program
   at once (`platform::end_process_now`): the driver cannot be stopped, and
   finishing what it had under way took 50 s. The log says how long it took,
-  on how many threads, and the three longest. `--pipeline-threads N` sets
+  on how many threads, their work added up, and the ten longest. `--pipeline-threads N` sets
   the threads, to see a smaller processor's first start on a large one. A
   new pipeline goes on the list in `init`; its handle is none until the
   list is made, so what depends on whether one was made comes after that.
@@ -8978,7 +8978,9 @@ body gets its own look (colour, absorption, turbidity, waves, litter:
 the leaves and twigs afloat on it, drawn in water.slang's litter_here, one
 at most to a square of 0.64 m, moved down a river's course by its flow, at
 rest on a lake in loose drifts; none in a river's mouth, on a river over
-63 m wide, or where water simulated live runs); a lake's
+63 m wide, or where water simulated live runs; lilies: the pads that cover
+its shallows, rooted by the ground's heights within 180 m; plankton: what
+glows by night where it is stirred); a lake's
 shore is cut into triangles at its level by ear clipping (a shore that
 crosses itself is not drawn, counted in the stats panel and
 `last_frame.water.broken_lakes`; the water commands refuse one,
@@ -9057,6 +9059,47 @@ and takes the water out of the voxel world. The
 waves' clock is the game's time (not a screenshot's; paused, it stands
 still; it keeps up with physics stepped by a command). `set_render_settings` `water` turns it
 off; `last_frame.water` counts triangles drawn, dropped and overflow.
+
+The tide (`world::Water::tide`, metres from low to high water; editor/src/tides.h):
+the sea stands `world::tide_share` of half of it off its level, by the scene's
+clock: the moon's part and 0.4 of it the sun's, so high about every 12 h 25 min
+and the most at a new and a full moon. No clock: none. A river that runs out
+into it rises and falls with it at its mouth (`world::tidal_level`: all of it at
+the sea's level, none from four times as high over it; a rising sea backs up
+into it). Nothing is made again as it moves: the sea is given where it stands,
+the rivers' corners are moved in water.slang (never under a thin sheet over
+their bed, so at low water a river runs on over the flats) and physics moves
+what it answers by `PhysicsWorld::set_tide`; only the shore map is built anew
+each 0.1 m, and is wet as far up as a falling sea stood. What grows keeps over
+the spring tide's high water (`world::high_water`).
+
+Giant waves (`world::GiantWave`, up to four a sea, in `Water::giants`;
+editor/src/giant_waves.h: `place_giant_wave`, `set_giant_wave`,
+`remove_giant_wave`): a wall of water that comes in every `every` seconds, by the
+water's clock alone (`world::giant_wave_now`: the same picture at the same time).
+It rises over the first of its run, its crest is pushed on until its front stands
+nearly upright at its place, throws its lip over as fast as water falls from
+there and runs on as a bore, its middle first and its ends later. What it does
+at a place is one function, in `world::giant_wave_at` for physics (what floats,
+swims and lies in its way is lifted and carried on; sleepers are woken before
+it is there) and in water.slang's `giant_at` for the sea's corners and pixels:
+keep them in step. It floods whatever ground is lower than it, so it runs up a
+beach by itself. Its lip is a second drawing of the corners ahead of the crest,
+as the breakers', its white water stands in tumbling lumps and is thrown up as
+spray (within 350 m, the water's share of the particles). It is heard as
+rushing water is, from the place on its crest nearest the listener (`roar`). One sets out
+when it is placed and when it is shown again (`GiantWave::start`), so a game
+calls for one by its `visible`. While one is there the other water is drawn by
+depth against the seas (water.slang's `by_depth`), so none shows through it.
+Live water (water_wake) is not woken in a river's reach the tide has moved.
+
+Small fish live in water that is deep and slow enough (editor/src/fish_schools.h,
+`Water::fish`): a square of the world 20 m wide has a school or not, the same
+each time; at most 12 schools (the nearest) and 128 fish within 55 m, drawn as instances of
+eight meshes (a tail beat's poses) in a cell put at the frame's end after
+scene_frame and taken off before the next, always 128 of them (holes where
+there are fewer: a shorter list is uploaded whole). They dart from what moves in the
+water (WaterMovers' sources and giants).
 
 Waterfalls throw up mist, spray and splash (W4d, `editor/src/water_falls.h`),
 made by themselves from the scene's rivers: a fall is a run of a visible,
@@ -9149,7 +9192,7 @@ drifts into a rock with no body of its own is pushed back out to its rim.
 The renderer adds the flow to the vertex's (its waves carried along the
 parted current, roughened at the fast sides), leans the surface by the
 height's slope (finite differences a pixel apart), and froths: a ring
-where it meets the water (still water too, where waves lap), piled at its
+where it meets the water (running water's alone), piled at its
 nose, trailing from its sides behind it, gathered in the eddies' cores, a
 boil over a boulder just covered in fast water, broken up by white_lumps.
 Pixels out of the box round it where it does anything (in the current's
@@ -9243,7 +9286,8 @@ rapids more: running water ripples even with `waves` 0) and foams on its
 crests from 2 m/s (at the water's edge its surface, mirror, glint and
 shore foam, fades into the bed over the last 8 cm of depth across it, the
 line lapping in and out over 6 s with waves, never on white water or a
-steep face; a lake's or river's shore foam reaches 0.2 m deep (less on a bed gentler than 0.4 m a metre), a sea's
+steep face; a lake's or river's shore foam reaches 0.2 m deep (less on a bed gentler than 0.4 m a metre;
+none on still water down a wall, a pier's or a crate's side), a sea's
 0.6 m); rapids foam on most of their crests (white water),
 the crests mixed with lumps of froth carried with the flow, drawn out
 along it in streaks on fast water (up to 4 times as long as wide by 8 m/s:
@@ -10882,7 +10926,8 @@ window; an edit far from what moves (`near_edit`: over 32 m or a quarter of
 the larger box's side away) lets what moves stand as its shape and wakes a
 window of its own, so edits across a big map do not stretch one coarse,
 slow window over them all (the cells look only at the bodies their row
-crosses, so a window over many lakes stays cheap to wake); a body far off
+crosses, its rows worked out on a few threads, so a window over many
+lakes or a river a kilometre long stays cheap to wake); a body far off
 only taken away is simply gone, and what moves goes on. Edits waiting
 together (made within one rewake) are gathered as clusters (`gather`):
 those near what moves wake it again with it, else the last edit and those
@@ -13751,7 +13796,12 @@ none after 40 s, and wet the fixed ground they stand on: a walker's
 trail of prints that thins out, a patch that spreads under what stands.
 The marks (128 kept, dry in a minute) are wet decals that are a patch
 (`Decal::patch`: a splat's outline on what faces up, not all of the
-box; `Decal::foot`: a sole's, left or right). The player's lie where
+box; `Decal::foot`: a sole's, left or right, through the picture of a
+real print, `render/wet_soles.h`: a shoe's, a boot's or a bare foot's,
+`WaterDrips::sole`. Its texels say how late each dries, so a print dries
+from its rims and thin places in, one drier from the start (a later
+step's) is broken already, and no two are alike, `decals.slang`'s
+`sole_wet`). The player's lie where
 their feet come down (`FootprintTrail::on_player_step`, as the pressed
 ones do), everyone else's, and the player's past the footprints' reach
 or with footprints off, each 0.7 m they walk. `set_wet_things` turns them off and sets how long things take to

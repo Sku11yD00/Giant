@@ -564,8 +564,9 @@ bool VoxelScene::differs(const Instance& in, std::span<const Material> materials
     const Instance& c = copy.instance;
     if (in.moves && c.moves) {
         // Not held either way: where it is, and how large, does not matter (one growing writes
-        // nothing; its copy's scale is looked at again when it is still).
-        return !(in.mesh == c.mesh && in.material == c.material &&
+        // nothing; its copy's scale is looked at again when it is still), nor in which mesh it is drawn (a fish's
+        // tail beat is another each few frames).
+        return !(in.material == c.material &&
                  in.always_mesh == c.always_mesh && in.ground == c.ground && color_of(in, materials) == copy.color &&
                  coverage_of(in, materials) == copy.coverage && canopy_of(in, materials) == copy.canopy &&
                  leafy_of(in, materials) == copy.leafy && leaves_of(in, materials) == copy.leaves &&

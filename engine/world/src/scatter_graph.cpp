@@ -1,4 +1,5 @@
 #include "giant/world/scatter_graph.h"
+#include "giant/world/water.h"
 
 #include "giant/world/road_props.h"
 #include "giant/world/roads.h"
@@ -781,7 +782,7 @@ bool same_shape(const Water& a, const Water& b, bool steps) {
         levels = levels && p.level == q.level;
     }
     if (steps && !levels && a.kind == WaterKind::river && !same_steps(a.path, b.path)) return false;
-    return a.kind != WaterKind::sea || a.level == b.level; // (the sea is all level)
+    return a.kind != WaterKind::sea || high_water(a) == high_water(b); // (the sea is all level)
 }
 // (Baked stretches count: where along nodes place, and what stands there instead; their decals do not.)
 bool same_bake(const RecipeStep& a, const RecipeStep& b) {
@@ -1106,7 +1107,7 @@ ScatterFeatures make_scatter_features(const ScatterFeatureInputs& in) {
     };
     for (const Water& body : in.water) {
         if (body.kind == WaterKind::sea) {
-            out.seas.push_back(body.level);
+            out.seas.push_back(high_water(body)); // (the shore: where it reaches at high tide)
             continue;
         }
         ScatterLine line;

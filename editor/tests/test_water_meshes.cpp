@@ -242,6 +242,12 @@ GIANT_TEST("water meshes: the camera's water is the highest over its place, with
     // highest crest (the swell's most times its waves) and the margin.
     const std::vector<world::Water> open{sea};
     GIANT_CHECK(!camera_water(open, {50.0, 2.5, 5.0}).on);
+    // A giant wave over a lake by the shore: the camera is in the sea; not where it stands lower than the lake.
+    std::vector<world::Water> both{sea, pond};
+    both[0].level = pond.level - 2.0f;
+    const DVec3 in_lake{5.0, static_cast<double>(pond.level) - 0.5, 5.0};
+    GIANT_CHECK(!camera_water(both, in_lake, 0.0f, 0.0).swell && camera_water(both, in_lake, 0.0f, 12.0).swell && !camera_water(both, in_lake, 0.0f, 1.0).swell);
+    GIANT_CHECK(camera_water(both, in_lake, 0.0f, 12.0).level == static_cast<double>(both[0].level));
     GIANT_CHECK(camera_water(open, {50.0, 2.5, 5.0}, 1.0f).on);
     GIANT_CHECK(!camera_water(open, {50.0, 3.5, 5.0}, 1.0f).on);
     GIANT_CHECK(!camera_water(std::vector<world::Water>{pond}, {50.0, 1.0, 5.0}).on);

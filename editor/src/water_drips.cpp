@@ -277,6 +277,7 @@ void WaterDrips::decals(std::vector<render::Decal>& out) const {
     for (const Mark& m : m_marks) {
         out.push_back(m.decal);
         out.back().opacity = std::clamp(m.wet, 0.0f, 1.0f);
+        if (m.decal.foot != 0) out.back().height_map = pictures[static_cast<usize>(sole)];
     }
 }
 

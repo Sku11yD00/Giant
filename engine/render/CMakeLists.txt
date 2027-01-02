@@ -27,6 +27,7 @@ giant_module(render
     src/exposure.cpp
     src/brdf.cpp
     src/sea_ice.cpp
+    src/wet_soles.cpp
     src/water.cpp
     src/subsurface.cpp
     src/relief.cpp
@@ -36,9 +37,10 @@ giant_module(render
   DEPENDS core rhi geometry voxel
 )
 # Pictures built in (giant::render::embedded::water_foam_sea(), water_foam_river(), frost_ferns()): the
-# foam's 512 x 512 samples each, the frost on glass's 1024 x 1024 (src/frost_map.h), of one byte, rows
+# foam's 512 x 512 samples each, the frost on glass's 1024 x 1024 (src/frost_map.h), the wet footprints' 256 x 512
+# (giant/render/wet_soles.h), of one byte, rows
 # from the top (data/README.md says where they are from).
-foreach(picture water_foam_sea water_foam_river frost_ferns)
+foreach(picture water_foam_sea water_foam_river frost_ferns wet_sole_shoe wet_sole_boot wet_sole_bare)
   set(picture_cpp ${CMAKE_CURRENT_BINARY_DIR}/${picture}.cpp)
   add_custom_command(
     OUTPUT ${picture_cpp}

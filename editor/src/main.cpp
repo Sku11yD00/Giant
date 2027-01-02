@@ -63,6 +63,7 @@
 #include "unreal_import.h"
 #include "water_surf.h"
 #include "water_rocks.h"
+#include "fish_schools.h"
 #include "weather_effects.h"
 #include "weather_lens.h"
 #include "icicles.h"
@@ -114,6 +115,8 @@
 #include "play_state.h"
 #include "clock_state.h"
 #include "water_meshes.h"
+#include "giant_waves.h"
+#include "tides.h"
 #include "water_shore.h"
 #include "river_below.h"
 #include "water_wake.h"
@@ -147,6 +150,7 @@
 #include "giant/platform/process.h"
 #include "giant/platform/window.h"
 #include "giant/render/renderer.h"
+#include "giant/render/wet_soles.h"
 #include "giant/rhi/rhi.h"
 #include "giant/world/weather.h"
 #include "giant/script/script_host.h"
@@ -863,6 +867,8 @@ int run(const Options& options) {
     state.water_falls = &water_falls;
     editor::WaterSurf water_surf; // spray where a sea's breakers' lips land
     state.water_surf = &water_surf;
+    editor::FishSchools fish; // small fish in the water near the camera
+    fish.make_meshes(*renderer);
     editor::WaterRocks water_rocks; // what stands in running water, parting it
     state.water_rocks = &water_rocks;
     editor::NavState nav(renderer.get(), &meshes, &scatter); // after what it reads
@@ -886,6 +892,11 @@ int run(const Options& options) {
     footprints.on_player_step = [&physics](const DVec3& at, const Vec3& way, double length, bool left) { // (wet, its print is wet)
         physics.drips().step(at, way, length, left);
     };
+    for (u32 k = 0; k < render::k_wet_soles; ++k) { // (at load: nothing made mid-game)
+        rhi::TextureDesc print;
+        const std::vector<u8> bytes = render::wet_sole_picture(static_cast<render::WetSole>(k), print);
+        if (!bytes.empty()) physics.drips().pictures[k] = renderer->add_texture(print, bytes);
+    }
     editor::WaterWake water_wake; // water stirred up where the ground is struck
     editor::WaterWake::Worn worn_ground; // (ground that slid, on its way to the terrain: its room kept)
     std::vector<render::WaterLook> looks_now; // the frame's looks with the moving water's own
@@ -1193,6 +1204,7 @@ int run(const Options& options) {
     std::vector<render::Occluder> occluder_frame;
     std::vector<render::Decal> wet_decals; // the marks blows left, and what went in the water, wet a while
     std::vector<render::LocalLight> frame_lights; // the scene's lamps and the effects' lights
+    std::vector<render::SeaSurface> frame_seas;       // the seas where the tide has them
     std::vector<render::Reflector> frame_reflectors; // the scene's mirrors and the lakes' surfaces
     std::vector<render::WaterObstacle> frame_obstacles; // what stands in the water, near the camera
     frame_lights.reserve(render::k_max_lights + editor::EffectsState::k_max_effect_lights + editor::GrowthPulses::k_max_pulsing);
@@ -1201,10 +1213,15 @@ int run(const Options& options) {
     editor::ViewJump view_jump;          // the world coming in round a view that jumped
     editor::WaterMeshes water_meshes;    // the scene's lakes, rivers and sea, drawn
     double water_seconds = 0.0;          // the waves' clock (the game's time)
+    editor::GiantWaves giant_waves;      // those of the sea, where they are now
+    std::vector<render::GiantWave> frame_giants;
+    std::vector<world::WaterObstacle> tidal_obstacles;
+    editor::Tides tides;                 // how the sea stands by the scene's clock
     world::SwellTrack swell_track;       // the sea's swell following the wind
     world::Chop sea_chop;                // the wind's shorter waves over it (made only while a sea with waves shows)
     world::WakeField wakes;              // the waves of what moves in the water (made on chop_jobs too, only while there are any)
-    JobSystem chop_jobs{2};              // (made beside the frame's own work: begun when the waves' clock moves, waited for when the frame is recorded)
+    JobSystem chop_jobs{2};              // (made beside the frame's own work: begun when the waves' clock moves, waited for when the frame is recorded; and the cells of live water an edit wakes)
+    water_wake.set_jobs(&chop_jobs);
     bool chop_begun = false;
     u64 wake_starts = 0;                 // WaterMovers::starts() they were made in
     static_assert(render::k_water_wake_fields == world::k_wake_fields && render::k_water_wake_size == world::k_wake_size);
@@ -1392,6 +1409,7 @@ int run(const Options& options) {
         moved.insert(moved.end(), grown_ids.begin(), grown_ids.end());
         const std::vector<world::CellCoord> tree_redraw = physics.take_tree_redraw();
         textures.update(); // cooked since last frame: uploaded, a budget's worth
+        fish.take_from(scene_frame); // (the last frame's)
         scene_frame.ropes = &ropes.meshes();
         editor::scene_frame(state.scene, *renderer, meshes, scene_frame, &terrain_meshes, &far_ground, &scatter,
                             &physics.poses(), redraw, &physics.piece_poses(), &physics.fallen_trees(), tree_redraw,
@@ -1485,6 +1503,8 @@ int run(const Options& options) {
         // play does not begin with it still filling in.)
         if (loading)
             input.settings.voxel_ms_per_frame = std::max(input.settings.voxel_ms_per_frame, editor::GameMenus::k_loading_voxel_ms);
+        // (Nothing for a scene without water; once it has some, room for all of them, seen or not.)
+        if (!state.scene.water.empty()) fish.add_to(scene_frame, state.render_settings.water);
         input.instances = scene_frame.instances;
         input.cells = scene_frame.cells;
         input.materials = scene_frame.materials;
@@ -1521,6 +1541,14 @@ int run(const Options& options) {
                 for (const world::Water& w : state.scene.water) {
                     if (w.kind == world::WaterKind::sea && w.visible && world::swell_scale(w) > 0.0f) {
                         ground_reach = std::max(ground_reach, static_cast<double>(render::k_water_bed_reach));
+                    }
+                }
+            }
+            if (input.settings.water) { // (and a lake's, where lily pads root)
+                for (const world::Water& w : state.scene.water) {
+                    if (w.kind == world::WaterKind::lake && w.visible && w.lilies > 0.0f) {
+                        ground_reach = std::max(ground_reach, static_cast<double>(render::k_water_bed_reach));
+                        break;
                     }
                 }
             }
@@ -1611,6 +1639,10 @@ int run(const Options& options) {
             input.swell[i] = {w.dir_x, w.dir_z, w.k, w.amplitude, w.phase};
         }
         state.water_swell = world::swell_most(swell);
+        giant_waves.update(state.scene.water, water_seconds, tides.metres(), state.camera.position);
+        giant_waves.for_render(frame_giants);
+        input.giant_waves = frame_giants;
+        input.giant_here = giant_waves.here();
         // The water's surfaces: drawn in the lit view with the water on,
         // in the voxel world (lakes and rivers) whatever is drawn.
         water_meshes.update(state.scene.water, [&state](double x, double z) { return state.scene.terrain.height_at(x, z); });
@@ -1623,7 +1655,7 @@ int run(const Options& options) {
         water_rocks.update(state.scene, water_meshes.version(), &meshes, &scatter, state.camera.position);
         frame_obstacles.clear();
         for (const world::WaterObstacle& o : water_rocks.for_render()) {
-            frame_obstacles.push_back({{o.x, static_cast<double>(o.level), o.z}, o.radius, o.flow_x, o.flow_z, o.covered,
+            frame_obstacles.push_back({{o.x, tides.level(static_cast<double>(o.level)), o.z}, o.radius, o.flow_x, o.flow_z, o.covered,
                                        static_cast<float>(world::obstacle_phase(o, water_seconds))});
         }
         input.water_obstacles = frame_obstacles;
@@ -1634,7 +1666,17 @@ int run(const Options& options) {
             input.water_sim.look = static_cast<u32>(looks_now.size() - 1);
             input.water_looks = looks_now;
         }
-        input.seas = water_meshes.seas();
+        // (Where the tide has them; the rest that goes with them moves in the shader.)
+        frame_seas.assign(water_meshes.seas().begin(), water_meshes.seas().end());
+        for (render::SeaSurface& sea : frame_seas) {
+            if (sea.look < water_meshes.looks().size() && water_meshes.looks()[sea.look].tidal) sea.level += tides.metres();
+        }
+        input.seas = frame_seas;
+        input.sea_tide = tides.metres();
+        // (A lake lower than the tide has the sea.)
+        input.water_by_depth = tides.metres() > 0.0 && std::any_of(state.scene.water.begin(), state.scene.water.end(), [&](const world::Water& w) {
+            return w.visible && w.kind == world::WaterKind::lake && tides.level(static_cast<double>(w.level)) > static_cast<double>(w.level);
+        });
         // (The lakes' surfaces mirror the world as the scene's mirrors do.)
         if (!water_meshes.reflectors().empty()) {
             frame_reflectors.assign(scene_frame.reflectors.begin(), scene_frame.reflectors.end());
@@ -1655,13 +1697,18 @@ int run(const Options& options) {
         // and breakers run in, their swash; and with the swell shoaling and no breakers, its still level.)
         double sea_reach = state.water_swell;
         double sea_still = 0.0;
+        bool sea_goes = false; // with the tide
         bool swash = false;
         bool found = false; // (a sea that rises over its still level at all)
         if (input.settings.water && !state.scene.terrain.empty()) {
             float most = 0.0f;
             for (const world::Water& w : state.scene.water) {
                 if (w.kind != world::WaterKind::sea || !w.visible || !(world::swell_scale(w) > 0.0f)) continue;
-                if (!found || static_cast<double>(w.level) > sea_still) sea_still = static_cast<double>(w.level);
+                const double still = static_cast<double>(w.level);
+                if (!found || still > sea_still) {
+                    sea_still = still;
+                    sea_goes = w.tide > 0.0f;
+                }
                 found = true;
                 most = std::max(most, render::water_swash(world::swell_scale(w), world::surf_share(w) * (1.0f - weather.ground().sea_ice),
                                                           weather.wind().velocity * world::open_sea(weather.ground().sea_ice)));
@@ -1671,16 +1718,16 @@ int run(const Options& options) {
                     // (Held until it has changed by most of a step of the map's: a wind wavering about a
                     // step's edge would build the map again and again.)
                     if (std::abs(static_cast<double>(most) - swash_kept) > 0.07) swash_kept = static_cast<double>(most);
-                    sea_reach = swash_kept;
+                    sea_reach = swash_kept + tides.left_wet(); // (and what a falling tide has left wet)
                     swash = true;
                 } else if (input.settings.water_shoaling) {
                     sea_reach = 0.0;
                 }
             }
         }
-        water_shore.update(state.scene.water, water_meshes.version(), state.camera.position, sea_reach, swash);
+        water_shore.update(tides.steps(state.scene.water), water_meshes.version(), state.camera.position, sea_reach, swash, tides.step());
         if (found && water_shore.sea_rise() > 0.0) {
-            input.water_shore.sea_level = sea_still;
+            input.water_shore.sea_level = sea_still + (sea_goes ? 0.1 * static_cast<double>(water_shore.tide()) : 0.0); // (as the map in use has it)
             input.water_shore.swash = static_cast<float>(water_shore.sea_swash() ? water_shore.sea_rise() : -water_shore.sea_rise());
         }
         input.water_shore.levels = water_shore.levels();
@@ -1693,11 +1740,12 @@ int run(const Options& options) {
             // The water the camera is in (not in a room under it).
             // (Over the shallows the drawn sea's swell has died away, water.slang's shoaling: there the
             // camera's water does not ride it either, or a camera on the beach is under a crest that is not drawn.)
+            const std::span<const world::Water> tided = tides.now(state.scene.water);
             float crest = world::swell_most(swell);
             bool shoaled = false;
             if (input.settings.water_shoaling && crest > 0.0f) {
                 const std::optional<double> ground = state.scene.terrain.height_at(state.camera.position.x, state.camera.position.z);
-                for (const world::Water& w : state.scene.water) {
+                for (const world::Water& w : tided) {
                     if (ground && w.kind == world::WaterKind::sea && w.visible &&
                         static_cast<double>(w.level) - *ground < 1.25 * std::max(static_cast<double>(world::swell_scale(w)), 0.25)) {
                         shoaled = true; // (less than half the depth the swell dies away over: under half of it left)
@@ -1705,10 +1753,14 @@ int run(const Options& options) {
                 }
             }
             if (shoaled) crest = 0.0f;
-            input.underwater = editor::camera_water(state.scene.water, state.camera.position, crest);
-            if (shoaled) input.underwater.swell = false;
+            input.underwater = editor::camera_water(tided, state.camera.position, crest, giant_waves.here());
+            // (Under a giant wave it rides that, over shallows and land too.)
+            if (shoaled) {
+                input.underwater.look.waves = 0.0f; // (it alone, not the swell that has died away)
+                if (!(std::fabs(giant_waves.here()) > 0.05)) input.underwater.swell = false;
+            }
             const double top = input.underwater.level +
-                               (input.underwater.swell ? crest * static_cast<double>(input.underwater.look.waves) : 0.0);
+                               (input.underwater.swell ? crest * static_cast<double>(input.underwater.look.waves) + std::max(giant_waves.here(), 0.0) : 0.0);
             if (input.underwater.on && !physics.world().water_reaches(state.camera.position, top)) {
                 input.underwater.on = false;
             }
@@ -2315,8 +2367,17 @@ int run(const Options& options) {
         water_seconds = std::max(water_seconds, physics.world().swell_seconds() +
                                                     physics.world().step_fraction() * sim::PhysicsWorld::k_step_seconds);
         swell_track.update(weather.wind().velocity, water_seconds, weather.ground().sea_ice);
+        tides.update(state.scene.water, time_of_day.shown(), static_cast<double>(delta), state.scene_generation);
         physics.world().set_swell(swell_track.swell(), water_seconds);
-        physics.world().set_water_obstacles(water_rocks.near_physics());
+        physics.world().set_tide(tides.metres());
+        if (tides.metres() == 0.0) {
+            physics.world().set_water_obstacles(water_rocks.near_physics());
+        } else { // (what stands in a river the tide comes up)
+            tidal_obstacles.assign(water_rocks.near_physics().begin(), water_rocks.near_physics().end());
+            for (world::WaterObstacle& o : tidal_obstacles) o.level = static_cast<float>(tides.level(static_cast<double>(o.level)));
+            physics.world().set_water_obstacles(tidal_obstacles);
+        }
+        water_wake.set_tide(tides.metres());
         // What floats rides the small waves as last made: the wakes, and on a sea the wind's chop (dying away over
         // the shallows as it is drawn).
         wakes.finish(chop_jobs); // (a frame that was not recorded)
@@ -2327,7 +2388,7 @@ int run(const Options& options) {
             float sea_waves = 0.0f; // the sea's own share of the waves (its `waves` setting)
             for (const world::Water& w : state.scene.water) {
                 if (w.kind != world::WaterKind::sea || !w.visible) continue;
-                sea_level = static_cast<double>(w.level);
+                sea_level = static_cast<double>(w.level) + (w.tide > 0.0f ? tides.metres() : 0.0);
                 sea_waves = world::swell_scale(w);
             }
             const auto small_waves = [&](double x, double z, bool sea) {
@@ -2343,6 +2404,7 @@ int run(const Options& options) {
                                         wake_waves || chop_waves ? editor::WaterMovers::Height(small_waves) : editor::WaterMovers::Height{});
         }
         water_seconds += game_delta;
+        state.water_seconds = water_seconds;
         // The wind's chop for the frame about to be recorded, begun now beside the rest of the frame's work.
         if (!chop_begun && state.render_settings.water && state.render_settings.water_chop) {
             for (const world::Water& w : state.scene.water) {
@@ -2387,6 +2449,7 @@ int run(const Options& options) {
             wakes.finish(chop_jobs); // (a frame that was not recorded)
             if (wake_starts != movers.starts()) {
                 wakes.clear();
+                fish.clear();
                 wake_starts = movers.starts();
             }
             if (state.render_settings.water && state.render_settings.water_wakes) {
@@ -2397,6 +2460,20 @@ int run(const Options& options) {
                 wakes.begin(wake_x, wake_z, flow_x, flow_z, movers.sources(), steps, chop_jobs);
             } else {
                 wakes.clear();
+            }
+            if (state.render_settings.water) {
+                // (The physics' water, for its index, the live water and the swell; what a body is set to have is the
+                // scene's: the physics' copy is made anew only when something it uses changes.)
+                const auto here = [&](double x, double z) {
+                    std::optional<world::WaterHere> w = physics.world().water_at(x, z);
+                    if (w && w->water != nullptr) {
+                        const auto n = static_cast<usize>(w->water - physics.world().water().data());
+                        if (n < state.scene.water.size()) w->water = &state.scene.water[n];
+                    }
+                    return w;
+                };
+                fish.update(here, [&state](double x, double z) -> std::optional<double> { return state.scene.terrain.height_at(x, z); },
+                            state.camera.position, movers.sources(), movers.giants(), game_delta);
             }
         }
         explosives.update(state, game_delta); // fuses, and what goes off
@@ -2728,15 +2805,16 @@ int run(const Options& options) {
                 bool found = false;
                 for (const world::Water& w : state.scene.water) {
                     if (w.kind != world::WaterKind::sea || !w.visible || !(world::swell_scale(w) > 0.0f)) continue;
-                    if (!(world::surf_share(w) > 0.0f) || (found && static_cast<double>(w.level) <= sea)) continue;
+                    if (!(world::surf_share(w) > 0.0f) || (found && static_cast<double>(w.level) + (w.tide > 0.0f ? tides.metres() : 0.0) <= sea)) continue;
                     found = true;
-                    sea = static_cast<double>(w.level);
+                    sea = static_cast<double>(w.level) + (w.tide > 0.0f ? tides.metres() : 0.0);
                     breakers = render::water_breakers(world::swell_scale(w), world::surf_share(w) * (1.0f - weather.ground().sea_ice),
                                                       weather.wind().velocity * world::open_sea(weather.ground().sea_ice), water_seconds);
                 }
             }
             water_surf.update(effects, [&state](double x, double z) { return state.scene.terrain.height_at(x, z); }, sea, breakers,
                               state.camera.position, game_delta * static_cast<double>(std::min(water_falls.settings().amount, 1.0f)));
+            if (state.render_settings.water) giant_waves.spray(effects, state.camera.position, static_cast<double>(game_delta));
         }
         // The pulses' sparkles, stones and dust (after the weather's: they never take its share), sound, shake, swell.
         editor::pulse_world(state);
@@ -2796,6 +2874,9 @@ int run(const Options& options) {
             if (water_wake.awake()) {
                 // Water pouring into a hole, over a lip: heard with the rivers, from where it runs white.
                 editor::hear_rush(heard, state.camera.position, water_wake.rush().at, water_wake.rush().loud);
+            }
+            if (const editor::GiantWaves::Roar roar = giant_waves.roar(state.camera.position); roar.loud > 0.0f) {
+                editor::hear_rush(heard, state.camera.position, roar.at, roar.loud);
             }
             audio.set_water(heard);
             audio.set_fire(fire.heard().gain * (1.0f - 0.9f * outside_shut * fire.heard().outside), fire.heard().direction, fire.heard().spread);

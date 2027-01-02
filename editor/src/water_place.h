@@ -116,6 +116,8 @@ struct WaterPreset {
     float width; // a river's (metres)
     float depth; // of its bed (metres; the sea has none)
     float fall = 0.0f; // a river's: the most it falls a metre where it is put down (0: as the ground does)
+    float lilies = 0.0f; // a lake's lily pads
+    float tide = 0.0f;   // a sea's
 };
 std::span<const WaterPreset> water_presets();
 const WaterPreset* water_preset(std::string_view name);
@@ -127,7 +129,7 @@ bool shore_rounds(const std::vector<world::WaterPoint>& shore);
 std::vector<world::WaterPoint> rounded_shore(const std::vector<world::WaterPoint>& shore);
 // The preset whose look this is (its colour, clearness and waves), or null.
 const WaterPreset* water_preset_of(const world::Water& water);
-// Its look as set_water takes it (color, absorption, turbidity, waves; a river's flow).
+// Its look as set_water takes it (color, absorption, turbidity, waves; a river's flow, a lake's lilies).
 ai::Json water_look_args(const WaterPreset& preset, world::WaterKind kind);
 
 // place_water, edit_water_points (register_water_commands registers them with its own).

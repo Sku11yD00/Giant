@@ -1671,8 +1671,12 @@ struct WaterLook {
     float caps; // 0 to 1
     float litter;  // 0 to 1
     float carried; // metres downstream its litter has gone, wrapped at k_water_course_period; under 0: it does not run
+    float lilies;   // 0 to 1
+    float plankton; // 0 to 1
+    float level;    // camera-relative
+    float tide;     // metres its water is moved by (tidal; 0: none)
 };
-static_assert(sizeof(WaterLook) == 48);
+static_assert(sizeof(WaterLook) == 64);
 // One travelling wave: height steepness / k * sin(k * dot(dir, xz) + phase),
 // xz camera-relative (the camera's own place folded into phase).
 struct WaterWave {
@@ -1694,6 +1698,22 @@ struct SwellWave {
     float pad[3];
 };
 static_assert(sizeof(SwellWave) == 32);
+// A giant wave there now (FrameInput::giant_waves; world::GiantWaveNow), its middle camera-relative. Right after the
+// swell's k_swell_waves in the water's upload: how many (16 bytes), then k_max_giant_waves of them.
+struct GiantWave {
+    float x;
+    float z;
+    float dir_x;
+    float dir_z;
+    float height;
+    float length;
+    float half_width;
+    float progress;
+    float falls;
+    float clock; // seconds it has been there
+    float pad[2];
+};
+static_assert(sizeof(GiantWave) == 48);
 // What stands in the water (render::WaterObstacle), camera-relative: after
 // the waves, 16 bytes (a count, then a circle round all any of them reaches:
 // its middle's x and z and its radius, -1 with none) then k_max_water_obstacles of these.
@@ -1770,7 +1790,7 @@ struct WaterPush {
     u32 sea_radii_offset; // bytes into `data`: the rings' radii (floats, the first 0)
     u32 sea_rings;      // how many radii
     float sea_level;    // camera-relative
-    u32 sea_look;       // its look (an index into the looks)
+    u32 sea_look;       // its look (an index into the looks); no sea: 1: tested against the seas (water.slang's by_depth)
     float whitecaps;    // the share of open water foaming on the crests (0 to 0.3, from the wind)
     float whitecap_z;   // the normal deviate the top `whitecaps` of the crests lie above (water_whitecap_z)
     float rain;         // how hard it rains on the water (0 to 1)

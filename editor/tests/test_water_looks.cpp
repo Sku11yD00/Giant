@@ -145,6 +145,13 @@ GIANT_TEST("water looks: with sliding turned off a dent's mud still settles; the
     GIANT_CHECK(water_look(water).litter == 0.6f && water_look(water).flow == 0.0f);
     water.kind = world::WaterKind::sea;
     GIANT_CHECK(water_look(water).litter == 0.0f);
+    // Lily pads grow on lakes alone; any water may glow.
+    water.lilies = 0.4f;
+    water.plankton = 0.7f;
+    GIANT_CHECK(water_look(water).lilies == 0.0f && water_look(water).plankton == 0.7f);
+    water.kind = world::WaterKind::lake;
+    water.level = 12.0f;
+    GIANT_CHECK(water_look(water).lilies == 0.4f && water_look(water).plankton == 0.7f && water_look(water).level == 12.0);
 
     std::vector<render::WaterLook> looks(3), out;
     looks[1].turbidity = 0.2f;

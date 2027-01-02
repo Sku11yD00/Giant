@@ -777,6 +777,7 @@ struct EditorState {
     // main loop from the swap chain.
     rhi::DisplayInfo display;
     u32 water_broken_lakes = 0; // lakes not drawn: their shore crosses itself (WaterMeshes)
+    double water_seconds = 0.0; // the waves' clock (the game's time)
     float water_swell = 0.0f;   // the most the sea's swell rises now (world::swell_most, before a sea's waves)
     FrameTimes frame_times; // updated by the main loop
     // Frames drawn where nobody sees them, since the program began: the window minimised while an MCP

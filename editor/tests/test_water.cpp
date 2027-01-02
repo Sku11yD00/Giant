@@ -58,6 +58,9 @@ GIANT_TEST("water commands: made, changed, renamed, removed, undone, refused whe
     GIANT_CHECK(f.state.scene.water[0].level == 2.5f && f.state.scene.water[0].outline.size() == 4 &&
                 f.state.scene.water[0].color.z == 0.3f);
     GIANT_CHECK(f.run("set_water", {{"name", "pond"}, {"litter", 0.75}}).ok && f.state.scene.water[0].litter == 0.75f);
+    GIANT_CHECK(f.run("set_water", {{"name", "pond"}, {"lilies", 0.5}, {"plankton", 0.25}}).ok && f.state.scene.water[0].lilies == 0.5f && f.state.scene.water[0].plankton == 0.25f);
+    GIANT_CHECK(f.run("set_water", {{"name", "pond"}, {"fish", 0.25}}).ok && f.state.scene.water[0].fish == 0.25f && !f.run("set_water", {{"name", "pond"}, {"fish", -1.0}}).ok);
+    GIANT_CHECK(f.run("set_water", {{"name", "pond"}, {"tide", 2.0}}).ok && f.state.scene.water[0].tide == 2.0f && !f.run("set_water", {{"name", "pond"}, {"tide", 21.0}}).ok);
     GIANT_CHECK(!f.run("set_water", {{"name", "pond"}, {"litter", 1.5}}).ok && f.state.scene.water[0].litter == 0.75f);
     GIANT_CHECK(!f.run("set_water", {{"name", "pond"}, {"new_name", "brook"}}).ok);
     GIANT_CHECK(f.run("set_water", {{"name", "pond"}, {"new_name", "mere"}}).ok && f.state.scene.water[0].name == "mere");

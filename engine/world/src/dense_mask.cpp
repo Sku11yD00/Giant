@@ -34,7 +34,7 @@ namespace {
 
 // Whether two bodies hold water in the same places at the same heights (not their looks).
 bool same_water_shape(const Water& a, const Water& b) {
-    return a.kind == b.kind && a.level == b.level && a.visible == b.visible && a.outline == b.outline && a.path == b.path;
+    return a.kind == b.kind && a.level == b.level && a.tide == b.tide && a.visible == b.visible && a.outline == b.outline && a.path == b.path;
 }
 
 bool keeps_dry(std::span<const DenseMaskRule> rules) {
@@ -280,7 +280,11 @@ std::optional<std::vector<DenseMaskChange>> dense_mask_changes(const DenseMask& 
 
 bool under_water(std::span<const Water> water, double x, double z, double ground) {
     const std::optional<WaterHere> here = water_at(water, x, z);
-    return here && ground < static_cast<double>(here->level);
+    if (here && ground < static_cast<double>(here->level)) return true;
+    // (A sea's high tide: what it covers twice a day grows nothing.)
+    return std::any_of(water.begin(), water.end(), [ground](const Water& w) {
+        return w.visible && w.kind == WaterKind::sea && w.tide > 0.0f && ground < static_cast<double>(high_water(w));
+    });
 }
 
 bool dense_mask_allows(const DenseMaskRule& rule, std::span<const Water> water, double x, double z,
@@ -475,7 +479,7 @@ std::vector<u8> wet_texels(std::span<const Water> water, const Terrain& terrain,
     for (const Water& w : water) {
         if (!w.visible) continue;
         if (w.kind == WaterKind::sea) {
-            if (over_ground(w.level)) under(w.level);
+            if (over_ground(high_water(w))) under(high_water(w));
             continue;
         }
         const ScatterArea b = water_area(w);

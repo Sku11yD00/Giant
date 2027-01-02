@@ -1589,3 +1589,41 @@ GIANT_TEST("terrain holes: the far ground stands a mouth's block for ground, a b
     GIANT_CHECK(std::isnan(chunk[1 * n + 1]));
     GIANT_CHECK(chunk[2] == 4.0f);
 }
+
+GIANT_TEST("terrain: a height read in the tile itself is the one its corners' samples give, at edges and holes too") {
+    Terrain t;
+    const u32 n = t.samples();
+    for (i32 cz = -1; cz < 1; ++cz) {
+        for (i32 cx = -1; cx < 1; ++cx) {
+            Terrain::Heights h(usize{n} * n);
+            for (usize k = 0; k < h.size(); ++k) h[k] = static_cast<float>((k * 7919u + static_cast<usize>(cx + 2) * 31u + static_cast<usize>(cz + 2) * 57u) % 101u) * 0.1f;
+            h[usize{n} * 3 + 5] = std::numeric_limits<float>::quiet_NaN(); // (a hole)
+            t.set({cx, cz}, std::move(h));
+        }
+    }
+    const double s = t.spacing(), side = s * n;
+    usize holes = 0, grounds = 0, wrong = 0;
+    for (u32 k = 0; k < 40000; ++k) {
+        // (Every square's inside, and lines along its edges; the last rows and columns have corners in the next tile.)
+        const double x = -side + 2.0 * side * (k % 8 == 0 ? std::floor((k * 0.61803398875 - std::floor(k * 0.61803398875)) * 2.0 * n) / (2.0 * n) : k * 0.61803398875 - std::floor(k * 0.61803398875));
+        const double z = -side + 2.0 * side * (k * 0.75487766625 - std::floor(k * 0.75487766625));
+        const double u = std::floor(x / s), v = std::floor(z / s), a = x / s - u, b = z / s - v;
+        const i64 i = static_cast<i64>(u), j = static_cast<i64>(v);
+        const std::optional<float> c00 = t.sample(i, j), c11 = t.sample(i + 1, j + 1), mid = b >= a ? t.sample(i, j + 1) : t.sample(i + 1, j);
+        const std::optional<double> got = t.height_at(x, z);
+        if (!c00 || !c11 || !mid) {
+            // (A corner in a hole: no ground.)
+            wrong += got.has_value() ? 1u : 0u;
+            ++holes;
+            continue;
+        }
+        const double h00 = *c00, h11 = *c11, m = *mid;
+        const double want = b >= a ? h00 + a * (h11 - m) + b * (m - h00) : h00 + a * (m - h00) + b * (h11 - m);
+        wrong += !got || std::abs(*got - want) > 1e-6 ? 1u : 0u;
+        ++grounds;
+    }
+    GIANT_CHECK(wrong == 0 && holes > 4 && grounds > 30000);
+    // The land's far edge is its last sample's; past it, and at no place at all, no ground.
+    GIANT_CHECK(t.height_at(side, 0.25 * side).has_value() && !t.height_at(side + 0.01, 0.0).has_value());
+    GIANT_CHECK(!t.height_at(std::numeric_limits<double>::infinity(), 0.0).has_value() && !t.height_at(0.0, -1.0e18).has_value());
+}

@@ -9,6 +9,8 @@
 #include "giant/core/jobs.h"
 #include "giant_test.h"
 
+#include <algorithm>
+#include <bit>
 #include <cmath>
 #include <memory>
 
@@ -98,6 +100,59 @@ struct Run {
 };
 
 } // namespace
+
+GIANT_TEST("live water: a long river's window is the same looked up on every worker as on one thread") {
+    world::Scene scene = slope_scene();
+    world::Water river;
+    river.name = "river";
+    river.kind = world::WaterKind::river;
+    river.path = {{10.0, 20.0, 12.0f, 9.0f}, {150.0, 120.0, 20.0f, 5.0f}, {240.0, 230.0, 30.0f, 1.0f}};
+    scene.water.push_back(river);
+    std::vector<world::Water> before = scene.water;
+    before[0].level = 3.0f;
+    before[1].path[1].x += 30.0;
+    const auto box = WaterWake::edited(before, scene.water);
+    GIANT_CHECK(box.has_value());
+    if (!box) return;
+    WaterWake alone, shared;
+    alone.set_settings(small_window()); // (of one spacing: woken again in the same window below)
+    shared.set_settings(small_window());
+    JobSystem jobs{3};
+    shared.set_jobs(&jobs);
+    GIANT_CHECK(alone.wake_edit(scene, before, *box, nullptr) && shared.wake_edit(scene, before, *box, nullptr));
+    usize wet = 0;
+    for (const float d : alone.grid()->depth()) wet += d > 0.0f ? 1u : 0u;
+    GIANT_CHECK(wet > 500);
+    // (To the bit: a cell held at nothing holds no number.)
+    const auto same = [](const std::vector<float>& a, const std::vector<float>& b) {
+        return std::ranges::equal(a, b, [](float p, float q) { return std::bit_cast<u32>(p) == std::bit_cast<u32>(q); });
+    };
+    const ShallowWater& one = *alone.grid();
+    const ShallowWater& many = *shared.grid();
+    GIANT_CHECK(same(one.bed(), many.bed()) && same(one.depth(), many.depth()));
+    GIANT_CHECK(same(one.hold(), many.hold()) && same(one.hold_rate(), many.hold_rate()));
+    GIANT_CHECK(one.settings().roughness == many.settings().roughness);
+    // Woken again in the same window by what moves: the river drawn back, so that some of it drains.
+    std::vector<world::Water> next = scene.water;
+    next[1].path[1].x -= 25.0;
+    next[1].path[1].width = 8.0f;
+    world::Scene moved = scene;
+    moved.water = next;
+    const auto again = WaterWake::edited(scene.water, next);
+    GIANT_CHECK(again.has_value());
+    if (!again) return;
+    const render::WaterSimSurface from_one = surface_of_grid(one, alone.input().start), from_many = surface_of_grid(many, shared.input().start);
+    const u32 across = one.width();
+    const double corner = alone.origin().x;
+    GIANT_CHECK(alone.wake_edit(moved, scene.water, *again, &from_one) && shared.wake_edit(moved, scene.water, *again, &from_many));
+    GIANT_CHECK(alone.grid()->width() == across && alone.origin().x == corner);
+    const ShallowWater& one_now = *alone.grid();
+    const ShallowWater& many_now = *shared.grid();
+    usize drains = 0;
+    for (usize c = 0; c < one_now.cells(); ++c) drains += one_now.hold()[c] == one_now.bed()[c] && one_now.depth()[c] > 0.0f ? 1u : 0u;
+    GIANT_CHECK(drains > 20);
+    GIANT_CHECK(same(one_now.depth(), many_now.depth()) && same(one_now.hold(), many_now.hold()) && same(one_now.hold_rate(), many_now.hold_rate()));
+}
 
 GIANT_TEST("live water: what an edit changed is boxed; a look, a removal, the sea and the recipe's water are not") {
     const world::Scene scene = slope_scene();

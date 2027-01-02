@@ -152,7 +152,7 @@ std::optional<world::WaterHere> WaterRocks::water_here(double x, double z) const
 }
 
 bool WaterRocks::take_water(const world::Scene& scene, std::vector<std::array<double, 4>>& changed) {
-    if (scene.water == m_water) return false;
+    if (std::ranges::equal(scene.water, m_water, world::same_but_giants)) return false;
     constexpr double far = 1.0e12;
     const auto bounds = [&](const world::Water& w) {
         std::array<double, 4> b{-far, -far, far, far};
@@ -164,7 +164,7 @@ bool WaterRocks::take_water(const world::Scene& scene, std::vector<std::array<do
     // What changed: bodies not found the same by name, before and after.
     const auto same_in = [](const std::vector<world::Water>& list, const world::Water& w) {
         for (const world::Water& o : list) {
-            if (o.name == w.name) return o == w;
+            if (o.name == w.name) return world::same_but_giants(o, w);
         }
         return false;
     };

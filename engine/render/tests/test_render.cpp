@@ -2,6 +2,7 @@
 
 #include "giant/geometry/mesh.h"
 #include "giant/render/renderer.h"
+#include "giant/render/wet_soles.h"
 
 #include "giant_test.h"
 #include "gpu_layout.h"
@@ -1490,8 +1491,14 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
         }
     }
     // A wet sole on its front, toes down: behind its ball the outer side of the arch is wet, the inner dry (toward
-    // +X, here the right, a left foot's outer side).
-    for (const bool gpu : {false, true}) {
+    // +X, here the right, a left foot's outer side); as its outline, and through a bare foot's print.
+    rhi::TextureDesc sole_desc;
+    const std::vector<u8> sole_bytes = wet_sole_picture(WetSole::bare, sole_desc);
+    const TextureId sole_map = renderer->add_texture(sole_desc, sole_bytes);
+    GIANT_CHECK(sole_map != k_no_texture);
+    for (const u32 way : {0u, 1u, 2u, 3u}) {
+        const bool gpu = (way & 1u) != 0;
+        const TextureId picture = (way & 2u) != 0 ? sole_map : k_no_texture;
         for (const i8 foot : {i8{1}, i8{-1}}) {
             decals[0] = Decal{};
             decals[0].position = camera + DVec3{0.0, 0.0, -2.0};
@@ -1500,6 +1507,7 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
             decals[0].shape = DecalShape::wet;
             decals[0].patch = true;
             decals[0].foot = foot;
+            decals[0].height_map = picture;
             frame.decals = decals;
             const auto wet = draw(gpu, false, false);
             if (wet.size() != k_w * k_h * 4 || pixels.size() != wet.size()) continue;
@@ -1514,6 +1522,7 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
             GIANT_CHECK(foot > 0 ? to_right > to_left : to_left > to_right);
         }
     }
+    renderer->remove_texture(sole_map);
     // A picture decal on the sphere's front: its colour image shows (green
     // on the grey sphere), nothing where the image's alpha is 0, and none of
     // it past its reach.

@@ -14,13 +14,14 @@ constexpr float k_fell_in = 0.3f; // m/s: let in slower it makes no splash to sp
 
 u64 key_of(const sim::InWater& w) { return w.character != sim::k_no_character ? k_character_key | w.character : static_cast<u64>(w.body); }
 
-std::optional<world::WakeSource> source_of(const sim::PhysicsWorld& physics, const sim::InWater& w) {
+std::optional<world::WakeSource> source_of(const sim::PhysicsWorld& physics, const sim::InWater& w, bool& tall) {
     world::WakeSource out;
     out.key = key_of(w);
     if (w.character != sim::k_no_character) {
         const std::optional<sim::CharacterState> s = physics.character_state(w.character);
         const std::optional<sim::CharacterDesc> d = physics.character_desc(w.character);
-        if (!s || !d || !(d->height > 0.0f) || d->height > WaterMovers::k_tallest) return std::nullopt;
+        if (!s || !d || !(d->height > 0.0f)) return std::nullopt;
+        tall = d->height > WaterMovers::k_tallest;
         const float over = static_cast<float>(w.level - s->position.y); // the water over its feet
         out.x = s->position.x;
         out.z = s->position.z;
@@ -84,10 +85,12 @@ void WaterMovers::after_step(const sim::PhysicsWorld& physics, u32 steps) {
     // (One in several of the call's steps: as it was in the last of them.)
     std::stable_sort(m_list.begin(), m_list.end(), [](const sim::InWater& a, const sim::InWater& b) { return key_of(a) < key_of(b); });
     m_next.clear();
+    m_giants.clear();
     for (usize i = 0; i < m_list.size(); ++i) {
         if (i + 1 < m_list.size() && key_of(m_list[i + 1]) == key_of(m_list[i])) continue;
-        const std::optional<world::WakeSource> s = source_of(physics, m_list[i]);
-        if (s && s->depth > 0.0f) m_next.push_back(*s);
+        bool tall = false;
+        const std::optional<world::WakeSource> s = source_of(physics, m_list[i], tall);
+        if (s && s->depth > 0.0f) (tall ? m_giants : m_next).push_back(*s);
     }
     // One gone to sleep in the water is not listed but still in it, as it was.
     const usize listed = m_next.size();
@@ -177,6 +180,7 @@ void WaterMovers::rock(sim::PhysicsWorld& physics, const DVec3& eye, const Heigh
 
 void WaterMovers::clear() {
     m_sources.clear();
+    m_giants.clear();
     m_ripples.clear();
     m_fell_in.clear();
     m_steps = 0;

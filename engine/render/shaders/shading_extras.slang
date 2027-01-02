@@ -623,8 +623,11 @@ float3 lamps_on_ball(Extras e, Frame f, float2 position, float3 p, float view_z,
 }
 
 // What falls in front of `color`, the drops in the sun's shadow and lit by the lamps (under_sky_lit).
-float3 drops_lit(Sky s, Extras e, Frame f, float3 color, float3 dir, float distance, uint2 pixel) {
+// `bare`: their light over something dark, and `keep`, how much of that comes through them (Falling).
+float3 drops_lit(Sky s, Extras e, Frame f, float3 color, float3 dir, float distance, uint2 pixel, out float3 bare, out float keep) {
     const Falling drops = falling_drops(s, color, dir, distance);
+    bare = drops.bare;
+    keep = drops.keep;
     if (drops.seen <= 1.0 / 512.0) {
         return drops.color;
     }
@@ -643,6 +646,7 @@ float3 drops_lit(Sky s, Extras e, Frame f, float3 color, float3 dir, float dista
         const float view_z = -dot(f.view_rows[2].xyz, at);
         lit += lamps_on_ball(e, f, float2(pixel) + 0.5, at, view_z, dir) * drops.lamp;
     }
+    bare += lit - drops.color;
     return lit;
 }
 
@@ -659,20 +663,27 @@ float3 under_sky_lit(Sky s, Extras e, Frame f, float3 color, float3 dir, float d
         color = rainbow(s, color, dir, min(distance, s.zone_count > 0u ? cloud_end : first)); // (as in under_sky)
         color += bolt_glow(s, dir, distance, first, cloud_end, cloud_through);
     }
-    return drops_lit(s, e, f, color, dir, distance, pixel);
+    float3 bare;
+    float keep;
+    return drops_lit(s, e, f, color, dir, distance, pixel, bare, keep);
 }
 
-// Over two colours at once, what costs the most of it (the clouds, the fog and the air) looked up once.
+// Over two colours at once, all that costs looked up once: the clouds, the fog and the air, and what falls. `other` is
+// what is taken off a darker thing behind (water.slang's `air`): the same drops lie over it in their own light, as they
+// do over that. (Looked up for each, what falls was two thirds of the water's shader.)
 void under_sky_lit(Sky s, Extras e, Frame f, inout float3 color, inout float3 other, float3 dir, float distance, uint2 pixel, out float through) {
     float first;
     float cloud_end;
     float cloud_through;
     const AirOver air = clouds_and_fog(s, dir, distance, pixel, through, first, cloud_end, cloud_through);
     const float3 glow = bolt_glow(s, dir, distance, first, cloud_end, cloud_through);
-    color = rainbow(s, air.over(color), dir, min(distance, first)) + glow;
-    other = rainbow(s, air.over(other), dir, min(distance, first)) + glow;
-    color = drops_lit(s, e, f, color, dir, distance, pixel);
-    other = drops_lit(s, e, f, other, dir, distance, pixel);
+    const float bow_to = min(distance, s.zone_count > 0u ? cloud_end : first); // (as in under_sky)
+    color = rainbow(s, air.over(color), dir, bow_to) + glow;
+    other = rainbow(s, air.over(other), dir, bow_to) + glow;
+    float3 bare;
+    float keep;
+    color = drops_lit(s, e, f, color, dir, distance, pixel, bare, keep);
+    other = other * keep + bare;
 }
 
 // Dust in the air: soft balls (gpu::GpuDustPuff, centres camera-relative)

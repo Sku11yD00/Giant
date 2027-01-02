@@ -15,8 +15,10 @@
 
 #include "giant/core/types.h"
 #include "giant/render/renderer.h"
+#include "giant/render/wet_soles.h"
 #include "giant/sim/physics.h"
 
+#include <array>
 #include <deque>
 #include <functional>
 #include <unordered_map>
@@ -34,6 +36,10 @@ public:
     static constexpr double k_stride = 0.7;        // metres between a person's prints
 
     bool on = true;
+    // What people's prints look like, and their pictures (main: made once as the renderer starts; none: a plain sole's
+    // outline).
+    render::WetSole sole = render::WetSole::shoe;
+    std::array<render::TextureId, render::k_wet_soles> pictures{render::k_no_texture, render::k_no_texture, render::k_no_texture};
 
     // A few drops let go at `at` by something `size` times a person's (1 at least).
     using Drop = std::function<void(const DVec3& at, float size)>;

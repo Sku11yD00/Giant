@@ -809,10 +809,15 @@ render::WaterLook water_look(const world::Water& w) {
     }
     l.litter = w.kind == world::WaterKind::sea ? 0.0f : w.litter;
     l.flow = w.kind == world::WaterKind::river ? w.flow : 0.0f;
+    l.lilies = w.kind == world::WaterKind::lake ? w.lilies : 0.0f;
+    l.level = static_cast<double>(w.level);
+    l.tidal = w.kind == world::WaterKind::sea && w.tide > 0.0f;
+    l.plankton = w.plankton;
     return l;
 }
 
-render::Underwater camera_water(std::span<const world::Water> water, const DVec3& camera, float swell_most) {
+render::Underwater camera_water(std::span<const world::Water> water, const DVec3& camera, float swell_most,
+                                double giants) {
     render::Underwater u;
     // Over every surface (with room for the near plane): none, and no search.
     const double crest = std::isfinite(swell_most) ? std::max(static_cast<double>(swell_most), 0.0) : 0.0;
@@ -822,12 +827,20 @@ render::Underwater camera_water(std::span<const world::Water> water, const DVec3
         if (w.kind == world::WaterKind::river) {
             for (const world::RiverPoint& p : w.path) highest = std::max(highest, static_cast<double>(p.level));
         } else {
-            const double lift = w.kind == world::WaterKind::sea ? crest * world::swell_scale(w) : 0.0;
+            const double lift = w.kind == world::WaterKind::sea ? crest * world::swell_scale(w) + (std::isfinite(giants) ? std::max(giants, 0.0) : 0.0) : 0.0;
             highest = std::max(highest, static_cast<double>(w.level) + lift);
         }
     }
     if (!(camera.y < highest + k_camera_water_margin)) return u;
-    const std::optional<world::WaterHere> here = world::water_at(water, camera.x, camera.z);
+    std::optional<world::WaterHere> here = world::water_at(water, camera.x, camera.z);
+    if (std::isfinite(giants) && giants != 0.0) { // (over a river's mouth or a lake too, where it stands higher)
+        for (const world::Water& w : water) {
+            if (w.kind != world::WaterKind::sea || !w.visible || (here && !(static_cast<double>(w.level) + giants > static_cast<double>(here->level)))) continue;
+            here = world::WaterHere{};
+            here->water = &w;
+            here->level = w.level;
+        }
+    }
     if (!here || here->water == nullptr) return u;
     u.on = true;
     u.level = here->level;
@@ -980,7 +993,7 @@ std::vector<u32> clip_ears(std::span<const world::WaterPoint> given, bool& whole
 }
 
 void WaterMeshes::update(std::span<const world::Water> water, const Ground& ground) {
-    const bool changed = !m_built || !std::ranges::equal(water, m_seen) || m_grounded != static_cast<bool>(ground);
+    const bool changed = !m_built || !std::ranges::equal(water, m_seen, world::same_but_giants) || m_grounded != static_cast<bool>(ground);
     // The ground it was laid by, looked at again a part a frame: dug away or raised since, it is laid anew.
     bool moved = false;
     for (usize k = 0; ground && !changed && !moved && k < std::min(k_looks_again, m_looked.size()); ++k) {
@@ -1950,6 +1963,11 @@ void WaterMeshes::assemble() {
         if (m_bodies[i].broken) ++m_broken;
         look[i] = static_cast<u32>(m_looks.size());
         m_looks.push_back(water_look(w));
+        for (const Body& sea : m_bodies) { // (a river that runs out into a sea with a tide goes with it)
+            if (!world::tidal_river(w, sea.water, m_seen)) continue;
+            m_looks.back().tidal = true;
+            m_looks.back().level = static_cast<double>(sea.water.level);
+        }
         order.push_back(i);
     }
     std::stable_sort(order.begin(), order.end(),
