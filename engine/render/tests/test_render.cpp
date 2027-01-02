@@ -5042,6 +5042,169 @@ GIANT_TEST("render: d3d12 a block mirrored in a rough floor is a soft glow, not 
         }
         GIANT_CHECK(differ > 0);
     }
+    // Cones that end once mostly filled (RenderSettings::quick_reflections): a rough floor as good as
+    // the same with no line where they end, a smooth one not touched. The bounce light settles first.
+    const auto apart = [](const std::vector<u8>& a, const std::vector<u8>& b, long long& sum) {
+        int most = 0;
+        sum = 0;
+        for (usize i = 0; i < std::min(a.size(), b.size()); ++i) {
+            const int by = std::abs(int{a[i]} - int{b[i]});
+            most = std::max(most, by);
+            sum += by;
+        }
+        return most;
+    };
+    // The largest step from a pixel to the next of the floor in `b` that is not in `a` (a line).
+    const auto new_step = [&](const std::vector<u8>& a, const std::vector<u8>& b) {
+        int most = 0;
+        for (u32 y = 40; y + 1 < k_h; ++y) {
+            for (u32 x = 4; x + 5 < k_w; ++x) {
+                const usize at = (static_cast<usize>(y) * k_w + x) * 4;
+                for (usize c = 0; c < 3; ++c) {
+                    for (const usize next : {at + 4, at + usize{k_w} * 4}) {
+                        most = std::max(most, std::abs((int{b[next + c]} - int{b[at + c]}) - (int{a[next + c]} - int{a[at + c]})));
+                    }
+                }
+            }
+        }
+        return most;
+    };
+    frame.settings.gi_ms_per_frame = 0.0f; // (every brick lit each frame: a software GPU is slow)
+    long long sum = 0;
+    const auto settled = [&](bool quick) {
+        frame.settings.quick_reflections = quick;
+        auto last = draw(true);
+        int off = 255;
+        for (int turn = 0; off > 1 && turn < 12; ++turn) {
+            auto next = draw(true);
+            off = apart(last, next, sum);
+            last = std::move(next);
+        }
+        GIANT_CHECK(off <= 1 && last.size() == size);
+        return last;
+    };
+    for (const float roughness : {0.5f, 0.4f, 0.25f}) {
+        materials[0].roughness = roughness;
+        const auto whole = settled(false);
+        const auto quick = settled(true);
+        if (whole.size() != size || quick.size() != size) break;
+        const int most = apart(whole, quick, sum);
+        std::printf("quick reflections, a floor %.2f rough: %d levels off at most, %.3f on average, new steps of %d\n",
+                    static_cast<double>(roughness), most, static_cast<double>(sum) / static_cast<double>(size), new_step(whole, quick));
+        if (roughness < 0.3f) {
+            GIANT_CHECK(most <= 1);
+        } else {
+            GIANT_CHECK(most > 0 && most <= 24);
+            GIANT_CHECK(sum < static_cast<long long>(size) * 2);
+            GIANT_CHECK(new_step(whole, quick) <= 6);
+        }
+    }
+    // No line across a floor whose roughness changes, where the cones start to end early and where
+    // they do so in full.
+    for (const float roughness : {0.3162f, 0.5f}) {
+        materials[0].roughness = roughness - 0.0005f;
+        const auto under = settled(true);
+        materials[0].roughness = roughness + 0.0005f;
+        const auto over = settled(true);
+        const int most = apart(under, over, sum);
+        std::printf("quick reflections, a floor about %.3f rough: %d levels apart either side\n", static_cast<double>(roughness), most);
+        GIANT_CHECK(most <= 3);
+    }
+    // What voxels send back worked out once, when lit (RenderSettings::stored_reflections), or at each
+    // sample: the same picture, and again once the sun has moved and the bricks been lit for it.
+    for (const bool moved : {false, true}) {
+        if (moved) frame.lighting.sun_direction = normalize_or_zero(Vec3{-0.5f, 0.6f, 0.4f});
+        for (const float roughness : {0.5f, 0.3f, 0.1f}) {
+            materials[0].roughness = roughness;
+            frame.settings.stored_reflections = false;
+            const auto anew = settled(true);
+            frame.settings.stored_reflections = true;
+            const auto stored = settled(true);
+            if (anew.size() != size || stored.size() != size) break;
+            const int most = apart(anew, stored, sum);
+            std::printf("stored reflections, a floor %.2f rough%s: %d levels off at most, %.4f on average\n", static_cast<double>(roughness),
+                        moved ? ", the sun moved" : "", most, static_cast<double>(sum) / static_cast<double>(size));
+            GIANT_CHECK(renderer->last_stats().stored_reflections);
+            GIANT_CHECK(most <= 2);
+            GIANT_CHECK(sum < static_cast<long long>(size) / 10);
+        }
+    }
+    // The same of a block that glows, and in starlight (the eye's exposure of 2^8).
+    for (const bool night : {false, true}) {
+        const Lighting day = frame.lighting;
+        if (night) {
+            frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+            frame.lighting.sky_light = frame.lighting.ground_light = {0.0015f, 0.0018f, 0.0025f};
+            frame.lighting.exposure = 256.0f;
+        } else {
+            materials[1].emissive = {0.6f, 1.2f, 0.2f};
+        }
+        frame.settings.stored_reflections = false;
+        const auto anew = settled(true);
+        frame.settings.stored_reflections = true;
+        const auto stored = settled(true);
+        const int most = apart(anew, stored, sum);
+        int shown = 0; // (the floor's brightest, so a black picture is no proof)
+        for (usize i = usize{44} * k_w * 4; i < anew.size(); ++i) shown = i % 4 == 3 ? shown : std::max(shown, int{anew[i]});
+        std::printf("stored reflections, %s: %d levels off at most, %.4f on average (up to %d shown)\n", night ? "starlight" : "a glowing block", most,
+                    static_cast<double>(sum) / static_cast<double>(size), shown);
+        GIANT_CHECK(renderer->last_stats().stored_reflections);
+        GIANT_CHECK(shown > 20);
+        GIANT_CHECK(most <= 2);
+        materials[1].emissive = {0.0f, 0.0f, 0.0f};
+        frame.lighting = day;
+    }
+    // A wall gone is gone from the floor before its bricks are lit again, and a new one there: a brick
+    // lit a frame, the block moved and another colour, both ways at once after it.
+    const auto once = [&](bool kept) {
+        frame.settings.stored_reflections = kept;
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd != nullptr) {
+            renderer->render(*cmd, target, frame);
+            device->end_frame();
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    for (const float roughness : {0.5f, 0.2f}) {
+        materials[0].roughness = roughness;
+        frame.settings.gi_bricks_per_frame = 4096;
+        const auto before = settled(true);
+        frame.settings.gi_bricks_per_frame = 1;
+        const Instance was = instances[1];
+        instances[1].position.x += roughness > 0.3f ? 1.5 : -1.5;
+        materials[1].base_color = roughness > 0.3f ? Vec3{0.8f, 0.05f, 0.05f} : Vec3{0.05f, 0.8f, 0.05f};
+        auto stored = once(true);
+        for (int i = 0; i < 20 && renderer->last_stats().voxel_pending > 0; ++i) stored = once(true);
+        GIANT_CHECK(renderer->last_stats().stored_reflections && renderer->last_stats().gi_waiting > 1);
+        const auto anew = once(false);
+        GIANT_CHECK(renderer->last_stats().gi_waiting > 0);
+        if (before.size() != size || stored.size() != size || anew.size() != size) break;
+        // (The floor's rows under the block: what it mirrors.)
+        const auto floor_apart = [&](const std::vector<u8>& a, const std::vector<u8>& b) {
+            int most = 0;
+            for (usize i = usize{44} * k_w * 4; i < size; ++i) most = std::max(most, std::abs(int{a[i]} - int{b[i]}));
+            return most;
+        };
+        const int changed = floor_apart(before, anew), most = floor_apart(anew, stored);
+        std::printf("stored reflections, a block moved over a floor %.2f rough: %d levels changed, %d off between the two ways\n",
+                    static_cast<double>(roughness), changed, most);
+        GIANT_CHECK(changed > 12);
+        GIANT_CHECK(most <= 4);
+        instances[1] = was;
+    }
+    // Snow on the ground: worked out where it is seen from.
+    frame.sky.snow_cover = 0.5f;
+    once(true);
+    GIANT_CHECK(renderer->last_stats().reflections && !renderer->last_stats().stored_reflections);
+    frame.sky.snow_cover = 0.0f;
+    once(true);
+    GIANT_CHECK(renderer->last_stats().stored_reflections);
+    // The clock set: worked out with the new sun at once.
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.9f, 0.3f, -0.2f});
+    once(true);
+    GIANT_CHECK(renderer->last_stats().reflections && !renderer->last_stats().stored_reflections);
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);

@@ -38,6 +38,41 @@ float3 face_normal(uint packed, float3 toward) {
 // The same for a march's hit (`hit_at`: pool index * 512 + voxel).
 uint hit_slot(uint hit_at, uint packed, float3 toward) { return face_slot(hit_at >> 9, hit_at & 511u, packed, toward); }
 
+// What a voxel sends back (voxel_seen, with its glow), worked out once when its brick is lit, for reflections,
+// which else read and work out three words for each of the eight voxels round every sample. Kept in the voxel's
+// second slot, its back face's, which only a thin voxel has: a word with no exponent where a light word has its
+// own (so "not lit" to whoever took it for one), but RGB in 8 bits each and another exponent e in bits 24 to 26
+// and 31 (m / 256 * 2^(e - 12)). 0: not stored (not lit since it was built, darker or brighter than it holds, or
+// by more than the voxel: water by the way it is looked at, a thin voxel by its face, a far wood and leaves by
+// how full and how bare they are): worked out as it was. k_seen_empty: nothing there.
+static const uint k_seen_empty = 1u;
+static const uint k_seen_exponent = 0x87000000u;
+static const float k_seen_least = 1.0 / 16384.0; // (32 steps at the lowest exponent)
+static const float k_seen_most = 7.98;
+static const uint k_clear_seen = 0x80000000u; // in cs_clear's list: a brick built again in place, only these words of it
+bool seen_word(uint w) { return ((w >> 27) & 15u) == 0u && (w & k_seen_exponent) != 0u; }
+uint pack_seen(float3 c) {
+    const float3 v = max(c, float3(0.0, 0.0, 0.0));
+    const float peak = max(v.x, max(v.y, v.z));
+    if (!(peak >= k_seen_least && peak < k_seen_most)) {
+        return 0u; // (and NaN)
+    }
+    uint e = 1u;
+    [loop]
+    while (e < 15u && peak >= 255.5 / 256.0 * exp2(float(e) - 12.0)) {
+        ++e;
+    }
+    const uint3 m = min(uint3(floor(v * (256.0 / exp2(float(e) - 12.0)) + 0.5)), uint3(255u, 255u, 255u));
+    return m.x | (m.y << 8) | (m.z << 16) | ((e & 7u) << 24) | ((e >> 3) << 31);
+}
+float3 unpack_seen(uint w) {
+    const uint e = ((w >> 24) & 7u) | ((w >> 31) << 3);
+    return float3(float(w & 255u), float((w >> 8) & 255u), float((w >> 16) & 255u)) * (exp2(float(e) - 12.0) / 256.0);
+}
+bool seen_stored(uint packed) {
+    return !thin_voxel(packed) && !water_voxel(packed) && !cut_voxel(packed) && voxel_turn(packed) != k_turn_leaves;
+}
+
 bool light_lit(uint w) { return ((w >> 27) & 15u) != 0u; }
 bool light_sun(uint w) { return (w >> 31) != 0u; }
 
@@ -962,6 +997,10 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, 
 
 // RenderSettings::smooth_reflections (set by the passes that trace them).
 static bool g_smooth_reflections = true;
+// RenderSettings::quick_reflections (shading's own; the water's mirror is never rough enough for it).
+static bool g_quick_reflections = false;
+// RenderSettings::stored_reflections (shading's own too): voxels' light read as their seen words (pack_seen).
+static bool g_stored_reflections = false;
 
 // What a reflection's sample at camera-relative `p` meets on `level` (voxels_around for
 // reflections): the 2 x 2 x 2 voxels round the point, weighted by distance, so a ray passing close
@@ -1044,6 +1083,16 @@ bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, 
         }
         const int3 local = v & 7;
         const uint at = uint(local.x + 8 * (local.y + 8 * local.z));
+        if (g_stored_reflections) {
+            const uint seen = light.Load(light_slot(index, at, true) * 4);
+            if (seen == k_seen_empty && !known) {
+                continue;
+            }
+            if (seen_word(seen)) {
+                met += wt * float4(unpack_seen(seen), 1.0);
+                continue;
+            }
+        }
         if (!known) {
             const uint word = pool.Load(index * k_brick_bytes + (at >> 5) * 4);
             if (((word >> (at & 31u)) & 1u) == 0u) {
@@ -1067,6 +1116,12 @@ static const uint k_reflection_steps = 48;
 static const float k_reflection_alpha = 0.85; // how opaque a filled voxel is to a blended step (coarse voxels are fuller than what they hold)
 static const float k_rough_reach = 12.0; // metres, over the cone's tan
 static const float k_smooth_step = 1.25; // voxels a blended step
+// g_quick_reflections: a cone this wide (its tangent; roughness squared) and wider has met enough
+// at k_quick_enough; narrower ones at more and more, up to all of it. Sooner is faster and shows: at
+// 0.85 a blurred edge is firmer and what is seen faintly through another thing goes (pictures at 4K).
+static const float k_quick_from = 0.1;
+static const float k_quick_whole = 0.25;
+static const float k_quick_enough = 0.9;
 
 // The light reflected towards a glossy surface point (camera-relative,
 // normal `n`): a cone through the lit voxel world along the mirror
@@ -1078,9 +1133,11 @@ static const float k_smooth_step = 1.25; // voxels a blended step
 // within a voxel above it) are left out; so are other voxels holding the
 // surface's plane, coarse ones further out holding the foot of what
 // stands on it too. rgb: the light the voxels gave; a: how much of the
-// cone they filled (the rest, the caller's sky or hemisphere).
+// cone they filled, or are taken to (the rest, the caller's sky or hemisphere).
 // `start`: metres along `dir` known empty (the water pass: what the mirrored view drew nothing
 // along); the cone begins there, or at its own first step if that is further.
+// g_quick_reflections: a rough surface's cone ends once it is mostly filled, the rest taken as more
+// of the same. Most of a cone's steps near a wall or the ground are spent on the last, blurred third.
 float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, float3 n, float3 dir,
                         float cone_tan, float start = 0.0) {
     ByteAddressBuffer levels = read_buffer(w.levels);
@@ -1103,6 +1160,12 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
     const float4 ground = float4(n, dot(n, p) + 0.5 * own);
     float3 color = float3(0.0, 0.0, 0.0);
     float a = 0.0;
+    const bool quick = g_quick_reflections && cone_tan > k_quick_from;
+    // (What is taken is cut off at `most` exactly: a ray a hair's breadth under it takes next to
+    // nothing more, so where cones end is no line across a floor.)
+    const float most = quick ? lerp(1.0, k_quick_enough, smoothstep(k_quick_from, k_quick_whole, cone_tan)) : 1.0;
+    const float enough = min(most - 1e-4, 0.95);
+    bool sea = false;
     float t = max(1.5 * own, start);
     // The top of the filled bricks of every window it samples: a ray rising
     // past it has nothing left to meet (the sky, over open sea, at once);
@@ -1119,7 +1182,7 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
     const bool capped = smooth;
     // (Never under 16 voxels of the surface's own level: a far surface's ray starts 1.5 out.)
     const float reach = max(k_rough_reach / cone_tan, 16.0 * own);
-    for (uint s = 0; s < k_reflection_steps && a < 0.95; ++s) {
+    for (uint s = 0; s < k_reflection_steps && a < enough; ++s) {
         const float wanted_size = max(t * cone_tan, t / 6.0);
         const float wanted = ceil(log2(max(wanted_size / voxel0, 1.0)));
         const uint level = min(max(uint(wanted), first), count - 1u);
@@ -1130,8 +1193,7 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
         float3 centre;
         // (Not from the water pass: its rays leave the surface, a sea's riding the swell about its level.)
         if ((w.stand_ins & k_no_water) == 0u && sea_crossed(f, p, dir, t)) {
-            color += (1.0 - a) * sea_seen(f, dir); // (the sea: all the rest)
-            a = 1.0;
+            sea = true; // (all the rest, below)
             break;
         }
         if (dir.y >= 0.0 && p.y + dir.y * t > top) {
@@ -1174,8 +1236,9 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
                 // coverage: with the coverage in the power a third-covered sample counted double,
                 // and a sunlit wall's glow on the road came out too bright and in bands.
                 const float opaque = (1.0 - pow(1.0 - k_reflection_alpha, k_smooth_step)) * saturate(met.a) * fade;
-                color += (1.0 - a) * opaque * met.rgb / met.a;
-                a += (1.0 - a) * opaque;
+                const float part = min((1.0 - a) * opaque, most - a);
+                color += part * met.rgb / met.a;
+                a += part;
             }
             t += max(t * cone_tan, size * k_smooth_step);
             continue;
@@ -1184,20 +1247,37 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
                 filled = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
             }
             if (filled) {
-                const uint packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
-                if ((w.stand_ins & k_no_water) == 0u || !water_voxel(packed)) {
+                const uint seen = g_stored_reflections ? light.Load(light_slot(index, voxel, true) * 4) : 0u;
+                const bool stored = seen_word(seen);
+                const uint packed = stored ? 0u : pool.Load(index * k_brick_bytes + 64 + voxel * 4);
+                if (stored) {
+                    const float part = min((1.0 - a) * k_reflection_alpha * fade, most - a);
+                    color += part * unpack_seen(seen);
+                    a += part;
+                } else if ((w.stand_ins & k_no_water) == 0u || !water_voxel(packed)) {
                     const uint slot = face_slot(index, voxel, packed, -dir);
                     const uint lw = light.Load(slot * 4);
                     const float3 lamp = voxel_lamp(w, slot);
                     const float alpha = k_reflection_alpha * voxel_opacity_now(w.stand_ins, packed) * fade;
                     g_snowed = snowed_at(f, seen_normal(packed, dir), centre, size, p, dir);
-                    color += (1.0 - a) * alpha * voxel_seen(f, packed, lw, lamp, dir);
-                    color += (1.0 - a) * alpha * lamp_glow(g_lamp_word);
-                    a += (1.0 - a) * alpha;
+                    const float part = min((1.0 - a) * alpha, most - a);
+                    color += part * (voxel_seen(f, packed, lw, lamp, dir) + lamp_glow(g_lamp_word));
+                    a += part;
                 }
             }
         }
         t += max(t * cone_tan, size * 0.75);
+    }
+    if (quick && a > 0.0) {
+        // Filled to `most` is filled; a little of a cone is a little still.
+        const float share = a / most;
+        const float whole = a + (1.0 - most) * share * share * share * share;
+        color *= whole / a;
+        a = whole;
+    }
+    if (sea) {
+        color += (1.0 - a) * sea_seen(f, dir);
+        a = 1.0;
     }
     return float4(color, a);
 }

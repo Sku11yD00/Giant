@@ -1504,6 +1504,18 @@ struct RenderSettings {
     // roughness 0.5). Off: the nearest voxel alone to the windows' end, with
     // voxel-sized squares of light in rough reflections.
     bool smooth_reflections = true;
+    // A rough surface's voxel reflection (from roughness 0.32, whole from 0.5) ends once its cone is
+    // mostly filled (0.9), the rest taken as more of the same: the same blurred light for
+    // less work. With smooth_reflections (the nearest voxel alone is traced on). Off: traced until
+    // nothing is left to see, to compare with.
+    bool quick_reflections = true;
+    // Voxel reflections read what each voxel sends back as one word, worked out when its brick was
+    // last lit (kept in its second light slot, so for no more memory), in place of its colour, light
+    // and lamp words worked out anew for each of the eight voxels round every sample. The same
+    // picture; a sun on its way shows in them as its bricks are lit again, and after a jump of it they
+    // are worked out at each sample until all are; with snow on the ground too. Off: always so, to compare with. (Water's own
+    // cone always is.)
+    bool stored_reflections = true;
     // Reflections on glossy surfaces (lit views): a cone through the lit
     // voxel world along the mirror direction, as wide as the highlight
     // (needs gi), and, where what it meets is on screen, a sharp one from
@@ -2533,6 +2545,7 @@ struct RenderStats {
     float gi_fixed_ms = 0.0f;     // ...and its time however few are lit (0: not fitted yet)
     // Reflections (this frame).
     bool reflections = false;        // voxel cones on
+    bool stored_reflections = false; // ...reading what voxels send back as stored (not while the light just jumped)
     bool screen_reflections = false; // screen-space rays on
     bool glossy_reflections = false; // ...blurred by roughness (glossy_reflections)
     bool glass_back_walls = false;   // glass's last surfaces drawn as well (glass_back_walls, with glass in view)
@@ -3950,7 +3963,7 @@ private:
     std::array<u32, 2> m_gi_lit_before{}; // bricks lit the last two frames (the GPU's timings are a frame or two late)
     float m_gi_timed = -1.0f;             // the "gi" time last taken in (the same frame's is not taken twice)
     u32 m_gi_allowed = 0;                 // bricks allowed this frame
-    rhi::BufferHandle m_voxel_light; // two u32 slots per voxel (a thin voxel's back face's), beside the brick pool, then a byte a slot (made on first use)
+    rhi::BufferHandle m_voxel_light; // two u32 slots per voxel (a thin voxel's back face's), beside the brick pool, then a word a voxel (what it sends back), then a byte a slot (made on first use)
     bool m_voxel_light_failed = false; // could not be made: not tried again until gi is turned off and on
     // Lamps in it (src/voxel_lamps.h): a lamp word per voxel (made with the
     // first lamp under global illumination), each frame's lists.

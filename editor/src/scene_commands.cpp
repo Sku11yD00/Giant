@@ -1466,6 +1466,8 @@ Json render_settings_json(const EditorState& state) {
             {"gi_ms_per_frame", state.render_settings.gi_ms_per_frame},
             {"gi_smooth_cones", state.render_settings.gi_smooth_cones},
             {"smooth_reflections", state.render_settings.smooth_reflections},
+            {"quick_reflections", state.render_settings.quick_reflections},
+            {"stored_reflections", state.render_settings.stored_reflections},
             {"reflections", state.render_settings.reflections},
             {"screen_space_reflections", state.render_settings.screen_space_reflections},
             {"glossy_reflections", state.render_settings.glossy_reflections},
@@ -1626,7 +1628,7 @@ Json render_settings_json(const EditorState& state) {
                 {"soft_reach", s.shadow_soft_reach},
                 {"previous", s.shadow_previous}, {"current_weight", s.shadow_current_weight}}},
               {"gi",
-               {{"on", s.gi}, {"lit", s.gi_lit}, {"cleared", s.gi_cleared}, {"waiting", s.gi_waiting},
+               {{"on", s.gi}, {"lit", s.gi_lit}, {"cleared", s.gi_cleared}, {"waiting", s.gi_waiting}, {"stored_reflections", s.stored_reflections},
                 {"allowed", s.gi_allowed}, {"ms_per_brick", s.gi_ms_per_brick}, {"fixed_ms", s.gi_fixed_ms}, {"lamps", s.gi_lamps},
                 {"glowing", s.glowing}, {"glow_lights", s.glow_lights},
                 {"bodies", s.gi_bodies}}},
@@ -4762,6 +4764,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "smooth_reflections (default true): voxel reflections take the eight voxels round each sample, "
          "weighted by distance, and a rough surface's reach ends where its cone is tens of metres wide; "
          "false: the nearest voxel alone, with voxel-sized squares of light in a rough road's reflections. "
+         "quick_reflections (default true): a rough surface's voxel reflection ends once its cone is mostly filled, the rest "
+         "taken as more of the same; false: traced to the end, slower, to compare with. "
+         "stored_reflections (default true): voxel reflections read what each voxel sends back as worked out when it was "
+         "last lit; false: worked out at every sample, slower, the same picture, to compare with. "
          "reflections: glossy surfaces reflect along the mirror direction (default on; lit views): a cone "
          "through the lit voxel world as wide as the highlight (needs gi), and with screen_space_reflections "
          "(default on) a sharp reflection from the image itself where what it meets is on screen; with "
@@ -4964,6 +4970,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"gi_ms_per_frame", number(0, 100, "GPU milliseconds the gi pass is held near. Default 1.5; 0: no cap.")},
                 {"gi_smooth_cones", {{"type", "boolean"}}},
                 {"smooth_reflections", {{"type", "boolean"}}},
+                {"quick_reflections", {{"type", "boolean"}}},
+                {"stored_reflections", {{"type", "boolean"}}},
                 {"reflections", {{"type", "boolean"}}},
                 {"screen_space_reflections", {{"type", "boolean"}}},
                 {"glossy_reflections", {{"type", "boolean"}}},
@@ -5159,6 +5167,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.gi_ms_per_frame = args.value("gi_ms_per_frame", r.gi_ms_per_frame);
              r.gi_smooth_cones = args.value("gi_smooth_cones", r.gi_smooth_cones);
              r.smooth_reflections = args.value("smooth_reflections", r.smooth_reflections);
+             r.quick_reflections = args.value("quick_reflections", r.quick_reflections);
+             r.stored_reflections = args.value("stored_reflections", r.stored_reflections);
              r.reflections = args.value("reflections", r.reflections);
              r.screen_space_reflections = args.value("screen_space_reflections", r.screen_space_reflections);
              r.glossy_reflections = args.value("glossy_reflections", r.glossy_reflections);
