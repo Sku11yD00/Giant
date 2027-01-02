@@ -604,6 +604,12 @@ struct Grime {
     // north (-z). Where streaks show. Automatic by surface: stone 0.5, brick and concrete 0.35, plaster and wood 0.3, the
     // rest 0.
     std::optional<float> algae;
+    // How long it has stood empty (0 to 1; 0 by itself, on every surface: nothing is until it is said to be): grime
+    // comes indoors. Dust lies on floors and ledges under its roof, thinner where the outdoors is a step away, earth is
+    // carried in there; its inside walls stain down from the ceiling and take the ground's dirt and algae at the foot;
+    // everything is dirtier, its glass too. On a placement of a kit (a kit entity's own material's grime): for all its
+    // pieces but those with a value of their own.
+    std::optional<float> abandoned;
     // Glass's own wear (0 to 1 each; only on glass, Material::glass: the values above leave it clean),
     // laid in its own space so it rides with it, each copy of one thing its own:
     // `smudges`: greasy wipes and smears, hazing its reflections and a little of what shows through;
@@ -641,6 +647,7 @@ struct GrimeValues {
     float seam = 0.0f;
     float streaks = 0.0f;
     float algae = 0.0f;
+    float abandoned = 0.0f;
     float smudges = 0.0f; // glass's (Grime::smudges and on)
     float prints = 0.0f;
     float dust = 0.0f;
@@ -701,7 +708,8 @@ struct Material {
 
 // What `m` lays over its colour (Grime): its own values where given, else its surface's (skin,
 // eyes and hair cards: none; glass its own wear alone, k_glass_smudges and on). The ground is not given any (render: its layers have theirs).
-GrimeValues grime_of(const Material& m);
+// `placement`: Grime::abandoned of the kit entity it is a piece of, for a material with none of its own.
+GrimeValues grime_of(const Material& m, std::optional<float> placement = std::nullopt);
 
 // Whether a file's name is an evergreen's: "ScotsPine_02", "@tree/conifer/...", "holly bush" (pine, fir,
 // spruce, cedar, palm, ivy and so on, as words of their own: no "spine", "firewood" or "palmier"). A
@@ -1881,6 +1889,7 @@ struct Water {
     Vec3 absorption{0.45f, 0.09f, 0.065f}; // light lost a metre through it, per channel (clear water: red first)
     float turbidity = 0.1f;           // 0 clear to 1 muddy: how much light it scatters back
     float waves = 1.0f;               // 0 still to 4: how high the wind raises its waves
+    float litter = 0.3f;              // lake and river: leaves and twigs afloat on it, 0 none to 1 as under trees in autumn
     bool visible = true;              // hidden: not there (not drawn, nothing floats)
     bool from_recipe = false;         // made by the ground recipe's rivers (made again when it changes)
     float bed_depth = 0.0f;           // lake and river: how deep (metres) the editor keeps its bed dug, and its banks; 0: its ground is its author's

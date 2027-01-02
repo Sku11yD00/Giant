@@ -9,6 +9,8 @@
 //   light has gone: single scattering), with caustics on what lies under
 //   the surface. Pixel by pixel, so the line where the near plane meets the
 //   surface splits the screen.
+// - vs_copy / ps_line: where that line crosses the picture, the band of
+//   water clinging to the lens there, over everything.
 // - vs_main / ps_main: the water's triangles (src/water.h packs them,
 //   camera-relative, from FrameInput::water_*), each pixel in front of
 //   what shading drew there (the scene depth, reverse-Z, tested here: no
@@ -186,8 +188,15 @@ static const float k_trail_streak = 3.0; // a fall's foam trail's lumps: this ma
 // standing waves are laid out along its course, so they follow its bends (a pattern stretched along the flow
 // over the ground swung about the far origin wherever the flow turned).
 static const float k_course_period = 512.0;  // metres down the river its place wraps at (every cell below divides it)
+// Leaves and twigs afloat (litter_here): at most one to a square of this many metres (it goes a whole number of
+// times into k_course_period and into k_weather_wrap).
+static const float k_litter_cell = 0.64;
+static const float k_litter_most = 1.0;      // of the squares hold one where they gather most, at a litter of 1 (half that on the whole)
+static const float k_litter_wide = 63.25;     // metres wide: a wider river's place across is not known (water.h's k_water_course_across_most): none on it
+static const float k_litter_still = 0.6;     // of as many on still water, in wide loose drifts
 static const float k_line_from = 0.5;        // m/s: no foam lines on slower water
 static const float k_line_full = 2.0;        // m/s: as many as there are, from here
+static const float k_line_rapids = 0.4;      // rapids this white have no foam lines of their own (fewer and fewer to there)
 static const float k_line_share = 0.019;     // of a running river's surface under foam lines (about, foam_strand's mean
                                              // over a 400 x 40 m stretch; past where a line is seen, the river carries it evenly)
 static const float k_stand_from = 2.5;       // m/s: standing waves on level water from here (in rapids always)
@@ -327,7 +336,7 @@ static const float k_shoal_rise = 0.3;     // how much higher the swell stands a
 // samples that repeat, each a band of wave lengths; `move` how far the water there is moved (along x, up,
 // along z; and x's move's slope along z), `lean` the height's slopes (x, z) and the moves' own (x's along
 // x, z's along z: under 0 where the surface is drawn together). Right before the bed in the upload.
-static const uint k_chop_bytes = 160u;      // gpu::WaterChop
+static const uint k_chop_bytes = 176u;      // gpu::WaterChop
 static const float k_chop_samples = 128.0; // a side (renderer.h's k_water_chop_size)
 static const float k_foam_pictures_samples = 512.0; // the foam's pictures' side (renderer.cpp's k_foam_pictures_size)
 static const float k_chop_mesh = 5.0;      // of the mesh's triangles across a cascade's middling wave for it to move the mesh (half that: not at all)
@@ -363,6 +372,10 @@ struct WaterChop {
     float2 wake_at_x;
     float2 wake_at_z;
     float2 wake_centre; // the squares' middle, camera-relative
+    float shafts;       // under water: how strong the sun's shafts are, and how many specks drift (RenderSettings)
+    float specks;
+    float line;         // the waterline across the lens (ps_line): how broad (RenderSettings::water_line)
+    uint shaft_beams;   // where the shafts' beams are, bytes into the water's data (0: none)
 };
 WaterChop load_chop() {
     ByteAddressBuffer b = read_buffer(push.data);
@@ -386,6 +399,11 @@ WaterChop load_chop() {
     c.wake_at_x = asfloat(b.Load2(at + 128u));
     c.wake_at_z = asfloat(b.Load2(at + 136u));
     c.wake_centre = asfloat(b.Load2(at + 144u));
+    c.shafts = asfloat(b.Load(at + 152u));
+    c.specks = asfloat(b.Load(at + 156u));
+    c.line = asfloat(b.Load(at + 160u));
+    const uint beams = b.Load(at + 164u);
+    c.shaft_beams = beams != 0u ? at + beams : 0u;
     return c;
 }
 float2 chop_uv(WaterChop c, uint k, float2 xz) {
@@ -1025,6 +1043,8 @@ struct Look {
     float waves;
     float surf; // the share of the surf running in to its shores (a narrow lake's none)
     float caps; // of the wind's whitecaps (a river's none)
+    float litter;  // how many leaves and twigs float on it (0 to 1)
+    float carried; // metres downstream they have gone by now, wrapped at k_course_period (under 0: it does not run)
 };
 
 Look load_look(uint index) {
@@ -1037,9 +1057,11 @@ Look load_look(uint index) {
     l.turbidity = a.w;
     l.absorption = c.xyz;
     l.waves = c.w;
-    const float2 e = asfloat(b.Load2(at + 32u));
+    const float4 e = asfloat(b.Load4(at + 32u));
     l.surf = e.x;
     l.caps = e.y;
+    l.litter = e.z;
+    l.carried = e.w;
     return l;
 }
 
@@ -1237,7 +1259,7 @@ struct ObstacleField {
 };
 
 uint obstacles_at() {
-    return push.waves_offset + push.wave_count * 32u;
+    return push.waves_offset + 2u * push.wave_count * 32u; // (after the wind's waves and the shafts')
 }
 
 // One obstacle's field at `xz` (camera-relative): `o0` x, z, radius, flow_x;
@@ -1579,6 +1601,87 @@ float3 course_foam(float2 place, float speed, float footprint, out FrothMore mor
                   lerp(0.5, lerp(lace[0], lace[1], second), seen.x * seen.y));
 }
 
+// Leaves and twigs afloat at `place` (metres: down a river's course as they are carried, and across it; on still
+// water the ground's), which repeats every `period` metres along x (`period_y` along y; 0: never): how much of
+// the pixel one covers (w) and its colour. `share`: of the squares that hold one where they gather. A pixel is
+// `across` metres wide on the water and `away` metres long down `view` (the way looked, in `place`'s axes: a unit
+// vector). They gather in patches `patch` metres long and wide. `turned`: radians they have turned since (each its own way, a whole number of times a period).
+float4 litter_here(float2 place, float period, float period_y, float share, float2 patch, float2 view, float across, float away, float turned) {
+    const float2 at = place / k_litter_cell;
+    int2 cell = int2(floor(at));
+    const float2 inside = (at - float2(cell)) * k_litter_cell;
+    const int around = int(period / k_litter_cell + 0.5);
+    cell.x = ((cell.x % around) + around) % around;
+    if (period_y > 0.0) {
+        const int up = int(period_y / k_litter_cell + 0.5);
+        cell.y = ((cell.y % up) + up) % up;
+    }
+    const uint3 key = uint3(uint(cell.x), uint(cell.y + 4096), 131u);
+    const float unit = weather_unit(key);
+    if (unit >= share) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    // (By the square's own middle, all of a leaf alike: by each pixel's, a leaf was cut where the patch ended.)
+    const float2 centre = (float2(cell) + 0.5) * k_litter_cell;
+    const float gather = period_y > 0.0 ? weather_noise(centre, patch.x, 133u) : course_noise(centre, patch, 133u);
+    const float there = saturate((share * gather - unit) / 0.03);
+    if (there <= 0.0) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    const uint h = weather_hash(key + uint3(0u, 0u, 1u));
+    const uint g = weather_hash(key + uint3(0u, 0u, 2u));
+    const float kind = float(h & 0xffu) / 255.0;
+    const float size = float((h >> 8u) & 0xffu) / 255.0;
+    const bool twig = kind > 0.8;
+    // (Half its length; and it lies wholly inside its square, however it is turned.)
+    const float half_long = twig ? lerp(0.06, 0.16, size) : lerp(0.028, 0.055, size);
+    const float room = k_litter_cell - 2.0 * half_long;
+    const float2 middle = half_long + room * float2(float((h >> 16u) & 0xffu), float(h >> 24u)) / 255.0;
+    const float angle = 6.2831853 * float(g & 0xffu) / 255.0 + (((g >> 8u) & 1u) != 0u ? turned : -turned);
+    float s, c;
+    sincos(angle, s, c);
+    const float2 off = inside - middle;
+    const float2 q = float2(dot(off, float2(c, s)), dot(off, float2(-s, c)));
+    const float2 way = float2(dot(view, float2(c, s)), dot(view, float2(-s, c)));
+    // The pixel's reach along it and across it.
+    const float2 reach = sqrt(across * across * way.yx * way.yx + away * away * way * way);
+    const float u = q.x / half_long;
+    float half_wide;
+    if (twig) {
+        // (A bent stick, thinner to its end, with one side shoot.)
+        half_wide = lerp(0.006, 0.003, saturate(0.5 + 0.5 * u));
+    } else {
+        // (A leaf: widest behind its middle, drawn out to its tip, on its stalk.)
+        const float blade = saturate((u + 0.7) / 1.7);
+        half_wide = max(half_long * lerp(0.4, 0.62, float((g >> 9u) & 0xffu) / 255.0) * 2.1 * blade * (1.0 - blade) * (1.35 - 0.7 * blade), 0.0015);
+    }
+    const float bent = twig ? 0.12 * half_long * (u * u - 0.5) * (((g >> 17u) & 1u) != 0u ? 1.0 : -1.0) : 0.0;
+    float beside = abs(q.y - bent);
+    if (twig) {
+        const float shoot = q.x - 0.1 * half_long;
+        if (shoot > 0.0 && shoot < 0.45 * half_long) {
+            beside = min(beside, abs(q.y - bent - 0.7 * shoot) + 0.002);
+        }
+    }
+    // (What of the pixel lies on it, each way: thinner than the pixel it covers its share, never a pixel wide line that
+    // comes and goes.)
+    const float2 pixel = max(reach, 1e-4);
+    const float side = saturate((min(beside + 0.5 * pixel.y, half_wide) - max(beside - 0.5 * pixel.y, -half_wide)) / pixel.y);
+    const float ends = saturate((min(q.x + 0.5 * pixel.x, half_long) - max(q.x - 0.5 * pixel.x, -half_long)) / pixel.x);
+    const float cover = side * ends * there;
+    if (cover <= 0.0) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    float3 color = float3(0.10, 0.065, 0.04); // (wet bark)
+    if (!twig) {
+        const float hue = float((g >> 18u) & 0xffu) / 255.0;
+        color = hue < 0.4 ? float3(0.17, 0.09, 0.035) : (hue < 0.7 ? float3(0.42, 0.27, 0.05) : (hue < 0.85 ? float3(0.27, 0.075, 0.03) : float3(0.11, 0.15, 0.035)));
+        // (Its rib paler, its rim darker: as much as the pixel shows of them.)
+        color *= lerp(1.0, 0.75 + 0.5 * saturate(1.0 - beside / max(0.12 * half_wide, 1e-4)) + 0.25 * saturate(1.0 - beside / half_wide), saturate(1.5 - reach.y / max(half_wide, 1e-4)));
+    }
+    return float4(color * (0.75 + 0.5 * float(g >> 26u) / 63.0), cover);
+}
+
 // A strand of foam on running water at `at` (metres down the river, across it, where it is carried): 0 to 1. The
 // current draws foam out into long threads that run with it and join here and there.
 // (The froth's lace drawn as it is was a net of even outlines round its lumps, as if inked, PC water_place10. And it
@@ -1863,6 +1966,96 @@ float3 lamp_diffuse(Extras e, Frame f, float2 position, float3 p, float view_z, 
     return sum;
 }
 
+// The sun's light under water comes down in shafts: the little waves over it gather it here and thin it there,
+// and each beam runs straight down the bent sun's way. What that adds to (or takes from) the water's even light
+// along a view `length` metres long from `start_depth` under the surface; `source`: the sun's part of it
+// (water_source's). All the beams run toward one point, the sun as it is seen from under water, so they are
+// looked up where they are: on round walls about that line through the eye, one at each of k_shaft_walls metres.
+// A beam's strength is the same all down it, so on a wall it is one straight streak, however far or steep, with
+// no steps along the view to show (sampled at set distances instead, the sheets between them showed as ripples),
+// and it depends on the angle round that line alone: worked out once a frame (water.cpp's water_shaft_beams).
+static const uint k_shaft_wall_count = 8u;
+static const float k_shaft_walls[8] = {0.35, 0.6, 1.0, 1.6, 2.5, 3.9, 6.0, 9.0}; // metres from the line (water.h's)
+static const uint k_shaft_angles = 256u;    // (water.h's)
+static const float k_shaft_thick = 1.35;    // of its distance: how much of the view each wall stands for (and some: the eye picks beams out more than this sees them)
+static const float k_shaft_fade = 14.0;     // metres down the beams have blurred into each other by
+float3 sun_shafts(Look look, float3 source, float3 sigma, float start_depth, float length, float3 v, float3 l, uint beams, uint shadows_on, Extras e) {
+    const float3 t = refract(-l, float3(0.0, 1.0, 0.0), 1.0 / 1.33); // the way the light goes
+    const float mu = -dot(v, t);                                      // 1: looking up at the sun
+    const float across = sqrt(max(1.0 - mu * mu, 1e-5));
+    ByteAddressBuffer b = read_buffer(push.data);
+    // The view's angle round the line, and how the waves bend at the surface on each wall there.
+    const float3 side = normalize(cross(t, float3(0.0, 0.0, 1.0)));
+    const float turns = frac(atan2(dot(v, cross(t, side)), dot(v, side) + 1e-9) / 6.2831853) * float(k_shaft_angles);
+    const uint at_a = beams + (uint(turns) % k_shaft_angles) * 32u, at_b = beams + ((uint(turns) + 1u) % k_shaft_angles) * 32u;
+    const float4 near_bends = lerp(asfloat(b.Load4(at_a)), asfloat(b.Load4(at_b)), frac(turns));
+    const float4 far_bends = lerp(asfloat(b.Load4(at_a + 16u)), asfloat(b.Load4(at_b + 16u)), frac(turns));
+    float3 sum = float3(0.0, 0.0, 0.0);
+    float lit = 1.0;
+    [loop]
+    for (uint i = 0u; i < k_shaft_wall_count; ++i) {
+        const float s = k_shaft_walls[i] / across;
+        const float3 q = v * s;
+        const float depth = start_depth - q.y;
+        // (Coming in over a third of its distance before what is seen there, and at the surface.)
+        const float there = saturate((length - s) / (0.35 * s)) * saturate(depth / 0.3);
+        const float3 dimmed = exp(-sigma * (s + max(depth, 0.0)));
+        const float left = max(dimmed.x, max(dimmed.y, dimmed.z));
+        if (there <= 0.0 || left < 0.01) {
+            break; // (the walls after it lie farther, or over the surface too)
+        }
+        // (Every other wall's shade stands for the next one's.)
+        if (shadows_on != 0u && (i & 1u) == 0u) {
+            lit = sun_in_air(e.shadows, q, max(0.05 * s, 0.1)); // (a point in the water, no surface of its own)
+        }
+        const float bend = i < 4u ? near_bends[i] : far_bends[i - 4u];
+        const float gathered = min(1.0 / max(abs(1.0 - min(depth, 3.0) * (1.0 - 1.0 / 1.33) * k_caustic_ripples * bend), 0.35), 2.8) - 1.0;
+        sum += dimmed * (gathered * there * lit * saturate(left / 0.01 - 1.0) * exp(-depth / k_shaft_fade) * k_shaft_walls[i] * k_shaft_thick / across);
+    }
+    // Water throws the sun's light on ahead far more than back (Henyey-Greenstein, 0.7).
+    const float ahead = 0.51 / pow(max(1.49 - 1.4 * mu, 1e-3), 1.5) * 0.25;
+    // (None right at the sun, where no wall is near enough to be under the water: a disc with a hard edge.)
+    return source * sigma * sum * ((1.0 + 12.0 * ahead) * saturate(look.waves) * saturate(3.0 * across - 0.35));
+}
+
+// What drifts in any water: specks of silt and life, each a point the light catches. They hang in cells of the
+// world about shells round the eye (k_speck_shells), each shell's fading in and out as the eye moves, swaying a
+// hand's breadth with the surf's clock. `light`: what falls on them at the surface. A pixel never shows less
+// than its own width of one, so much fainter.
+static const float k_speck_shells[6] = {0.45, 0.8, 1.4, 2.3, 3.6, 5.5};
+static const float k_speck_cells[6] = {0.125, 0.25, 0.25, 0.5, 0.5, 1.0}; // (powers of two: they go into the place's wrap)
+float3 drifting_specks(float3 place, float3 light, float3 sigma, float start_depth, float length, float3 v, float pixel, float amount) {
+    float3 sum = float3(0.0, 0.0, 0.0);
+    [loop]
+    for (uint i = 0u; i < 6u; ++i) {
+        const float cell = k_speck_cells[i];
+        const float3 in_cells = (v * k_speck_shells[i] + place) / cell;
+        const float3 id = floor(in_cells);
+        const uint3 key = uint3(int3(id)) & (uint(k_weather_wrap / cell) - 1u);
+        const float3 h = float3(weather_unit(uint3(key.xy, key.z * 8u + 1u)), weather_unit(uint3(key.xy, key.z * 8u + 2u)),
+                                weather_unit(uint3(key.xy, key.z * 8u + 3u)));
+        const float2 g = float2(weather_unit(uint3(key.xy, key.z * 8u + 4u)), weather_unit(uint3(key.xy, key.z * 8u + 5u)));
+        if (g.x >= amount) {
+            continue;
+        }
+        const float turn = 6.2831853 * (push.surf_clock / k_surf_period + h.x);
+        const float3 sway = float3(sin(turn), 0.5 * cos(turn + 6.2831853 * h.y), cos(turn)) * (0.06 * cell);
+        const float3 to = (id * cell - place) + (0.2 + 0.6 * h) * cell + sway; // (in this order: 4 km from the wrap's start a float is as coarse as a speck)
+        const float along = dot(to, v);
+        const float off = sqrt(max(dot(to - v * along, to - v * along), 0.0));
+        const float size = 0.0008 + 0.0022 * g.y * g.y * g.y; // metres
+        const float wide = max(size, 0.75 * pixel * along);
+        // (Gone by where the shell passes on into the next cell, too: or one vanished whole as the eye moved.)
+        const float3 inside = min(in_cells - id, 1.0 - (in_cells - id));
+        const float shown = saturate(1.5 - off / wide) * saturate(7.0 * min(inside.x, min(inside.y, inside.z))) * (size / wide) * saturate(2.0 - 2.0 * abs(along - k_speck_shells[i]) / (0.45 * cell)) *
+                            saturate((length - along) * 20.0) * saturate((start_depth - to.y) * 20.0);
+        if (along > 0.0 && shown > 0.0) {
+            sum += exp(-sigma * (along + max(start_depth - to.y, 0.0))) * shown;
+        }
+    }
+    return light * sum;
+}
+
 // The water between the camera and a point `distance` metres out along
 // `v` (from the camera), over `color` there: where this pixel's near plane
 // is under the camera's water (FrameInput::underwater), from the near
@@ -1879,8 +2072,36 @@ float3 under_camera_water(Frame f, float3 color, float3 v, float distance, float
     const float3 sigma = water_extinction(look);
     const float start = f.near_plane * length(ray);
     const float length_through = max(distance - start, 0.0);
-    return color * exp(-sigma * length_through) +
-           water_glow(water_source(f, look, 1.0), sigma, level - v.y * start, length_through, v.y);
+    float3 through = water_glow(water_source(f, look, 1.0), sigma, level - v.y * start, length_through, v.y);
+    const WaterChop c = load_chop();
+    const float3 l = f.sun_direction.xyz;
+    const float start_depth = level; // (over the eye: the near plane is centimetres from it)
+    if (push.extras_on != 0u && (c.shafts > 0.0 || c.specks > 0.0)) {
+        const Extras e = load_extras(push.extras, push.extras_offset);
+        const float3 sun = f.sun_light.rgb * (saturate(l.y) * 0.31830989);
+        float open = l.y > 0.02 ? 1.0 : 0.0;
+        if (open > 0.0 && e.sky_on != 0u) {
+            open = cloud_shadow(load_sky(e.sky_params, e.sky_params_offset), float3(0.0, 0.0, 0.0));
+        }
+        if (c.shafts > 0.0 && c.shaft_beams != 0u && open > 0.0) {
+            const float3 shafts = sun_shafts(look, look.color * sun * open, sigma, start_depth, distance, v, l, c.shaft_beams, 1u, e) * c.shafts;
+            // (The brightest beam nears so many times the haze it stands in, the darkest gap 0.6 under it, both
+            // gently: cut off there, the gaps were flat patches with hard edges.)
+            const float3 most = through * select(shafts > 0.0, 2.5 * max(c.shafts, 1.0), 0.6) + 1e-6;
+            through += shafts / (1.0 + abs(shafts) / most);
+        }
+        if (c.specks > 0.0) {
+            const float pixel = 2.0 / max(f.p11 * f.height, 1e-6);
+            const float mu = dot(v, l);
+            if (open > 0.0) {
+                open *= sun_in_air(e.shadows, v * min(1.5, 0.5 * distance), 0.3); // (as shaded as the water before the eye)
+            }
+            const float3 falls = ambient_light(f, float3(0.0, 1.0, 0.0)) * 0.2 + sun * (open * (0.12 + 0.36 / pow(max(1.36 - 1.2 * mu, 1e-3), 1.5)));
+            // (The murkier the water, the more hangs in it.)
+            through += drifting_specks(e.grime_place, falls, sigma, start_depth, distance, v, pixel, saturate(c.specks * (0.35 + 3.0 * look.turbidity)));
+        }
+    }
+    return color * exp(-sigma * length_through) + through;
 }
 
 // The surface seen from below (`v` heading up, `n` the waves' normal, up).
@@ -2803,10 +3024,11 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         foam_shade = lerp(drawn.y, drop.y, course_face);
     }
     // Foam lines: on any river that runs, a few thin lines of foam carried down its course (none on slow
-    // water, none where it is white already). Past where a pixel is as wide as a line they are told from the
+    // water; in rapids they run on into the white until that covers them: ended where a rapid began, they stopped at
+    // a line across the river, PC water_place12). Past where a pixel is as wide as a line they are told from the
     // water no more: there the river carries their share evenly (and no more is read for them).
     float line_foam = 0.0;
-    if (coursed && weather && rapids < 0.05 && speed > k_line_from) {
+    if (coursed && weather && rapids < k_line_rapids && speed > k_line_from) {
         const float running = saturate((speed - k_line_from) / (k_line_full - k_line_from));
         const float seen = saturate(2.0 - footprint / k_line_width);
         float drawn = 0.0;
@@ -2822,7 +3044,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                 drawn = 0.75 * strand * patch * torn * (0.35 + 0.7 * bubbles);
             }
         }
-        line_foam = lerp(k_line_share, drawn, seen) * running * saturate(1.0 - rapids / 0.05);
+        line_foam = lerp(k_line_share, drawn, seen) * running * saturate(1.0 - rapids / k_line_rapids);
     }
     const float foam = max(max(max(max(max(shore_foam, surf_foam), caps) * edge, white_all * run_out), parted_foam), line_foam) * (1.0 - frozen) * (1.0 - slush);
     // (Falls and their plunge pools only, where the rapids are whole, and a face whose own surface leans past
@@ -3144,10 +3366,47 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         own = lerp(own, k_slush_albedo * lit, 0.8 * slush);
         hidden = max(0.8 * slush, foot);
     }
+    // Leaves and twigs afloat: carried down a river's course at its own speed, turning slowly, gathered in loose
+    // patches; on still water at rest, in wide drifts. White water swallows them; ice lies over them.
+    // (Where a river's course lies on still water, a mouth's plume and what is drawn under it, there are none: the
+    // look there is the still water's, which does not carry them.)
+    float littered = 0.0;
+    const float litter_away = min(footprint, pixel_width * 20.0);
+    if (look.litter > 0.0 && weather && frozen < 1.0 && !sheet && !lip_drawn && pixel_width < 0.04) {
+        const bool runs = coursed && course_speed > 0.05;
+        float share = look.litter * k_litter_most;
+        float swallowed = saturate(rapids * 5.0);
+        float2 place = at;
+        float2 ahead = float2(1.0, 0.0);
+        if (runs) {
+            place = float2(i.course.y - look.carried, i.course.x);
+            share *= look.carried >= 0.0 && i.course.z - 1.0 < k_litter_wide ? 1.0 : 0.0;
+            ahead = i.flow / course_speed;
+        } else {
+            share *= k_litter_still;
+            swallowed = max(swallowed, saturate((speed - 0.1) / 0.1));
+        }
+        if (share > 0.0 && swallowed < 1.0) {
+            const float2 seen_way = v.xz / max(length(v.xz), 1e-4);
+            const float2 view = float2(dot(seen_way, ahead), dot(seen_way, float2(-ahead.y, ahead.x)));
+            const float4 leaf = litter_here(place, runs ? k_course_period : k_weather_wrap, runs ? 0.0 : k_weather_wrap, share,
+                                            runs ? float2(8.0, 4.0) : float2(32.0, 32.0), view,
+                                            pixel_width, litter_away, runs ? 6.2831853 * 14.0 * look.carried / k_course_period : 0.0);
+            littered = leaf.w * edge * (1.0 - frozen) * saturate(2.0 - pixel_width / 0.02) * (1.0 - 0.8 * saturate(foam)) * (1.0 - swallowed);
+            if (littered > 0.0) {
+                float3 lit = sky_up + f.sun_light.rgb * (saturate(l.y) * sun * 0.31830989);
+                if (have) {
+                    lit += lamp_diffuse(e, f, i.position.xy, p, own_view_z, float3(0.0, 1.0, 0.0));
+                }
+                own = lerp(own, leaf.rgb * lit, littered);
+                hidden = max(hidden, littered);
+            }
+        }
+    }
     // Ice over it: lit as a rough surface (clear ice darker: the light goes
     // on into the water), a mirror where no snow lies, the sun's glint a
     // little spread; `hidden`: how much it hides what lies under it.
-    float mirror_share = fresnel_e * (1.0 - 0.8 * slush); // how much of the mirror shows (the water's, the ice's where frozen)
+    float mirror_share = fresnel_e * (1.0 - 0.8 * slush) * (1.0 - littered); // how much of the mirror shows (the water's, the ice's where frozen)
     if (frozen > 0.0) {
         const float3 albedo = lerp(sea_iced ? k_floe_albedo : k_ice_albedo, k_ice_snow, snowed / max(frozen, 1e-4));
         // (The sky's light a little shut out by the hollow it lies in, and the light its
@@ -3294,4 +3553,58 @@ float4 ps_copy(float4 position : SV_Position) : SV_Target {
     c.rgb = min(under_camera_water(f, c.rgb, v, distance, ray), float3(60000.0, 60000.0, 60000.0));
     c.a = 1.0; // (the sky behind is water now: exposed as everything drawn is)
     return c;
+}
+
+// The waterline: half under, the water climbs the lens a little by its surface tension, and the band where it
+// clings is itself a lens: what is seen through it is upside down and gathered, dark along its upper edge (the
+// light there is bent away) with a thin bright line under it. It laps at the glass in low waves, never so far that
+// the hard line where the surface itself is cut shows beside it (k_line_lap within its solid part). Over all the
+// water, blended; drawn only where the near plane is part above the surface and part under it.
+static const float k_line_broad = 0.013; // the band to each side, of the picture's height (renderer.cpp's k_water_line_broad)
+static const float k_line_solid = 0.6;   // of it that hides all behind it
+static const float k_line_lap = 0.5;     // of it that it laps up and down by
+[shader("pixel")]
+float4 ps_line(float4 position : SV_Position) : SV_Target {
+    const Frame f = load_frame(push.frame, push.frame_offset);
+    const float3 ray = pixel_ray(f, position.xy);
+    const float over = ray.y * f.near_plane - under_level_at(ray.xz * f.near_plane); // metres over the surface, at the near plane
+    const float2 rise = float2(ddx(over), ddy(over));
+    const float steep = length(rise);
+    if (push.under_on == 0u || !(steep > 1e-9)) {
+        discard;
+    }
+    const WaterChop c = load_chop();
+    const Look look = load_look(push.under_look);
+    // (In pixels from the line, upwards over it.)
+    const float broad = max(max(k_line_broad * c.line * f.height, 1.5 * saturate(c.line)), 1e-3);
+    const float clock = push.surf_clock * (6.2831853 / k_surf_period);
+    const float lap = 0.7 * sin(dot(ray.xz, float2(3.1, 2.3)) + 2.0 * clock) + 0.3 * sin(dot(ray.xz, float2(-6.7, 8.9)) + 5.0 * clock);
+    const float from = over / steep;
+    const float t = from / broad - k_line_lap * lap * saturate(look.waves);
+    if (abs(t) >= 1.0) {
+        discard;
+    }
+    // What it shows: from the other side of the line, five times as far off.
+    const float2 q = clamp(position.xy - rise / steep * (6.0 * t * broad), float2(0.5, 0.5), float2(f.width, f.height) - 0.5);
+    float4 seen = read_texture(push.light).Load(int3(int2(q), 0));
+    const float3 sky = ambient_light(f, float3(0.0, 1.0, 0.0)) * 0.31830989;
+    // (The sky behind everything is no light of the scene's here: its light from overhead in its place.)
+    seen.rgb = lerp(sky, seen.rgb, saturate(seen.a));
+    // (Below the line: through the water there, as ps_copy has it.)
+    const float3 seen_ray = pixel_ray(f, q);
+    const float seen_length = length(seen_ray);
+    const float d = read_texture_float(push.depth).Load(int3(int2(q), 0));
+    float seen_distance = d > 0.0 ? f.near_plane / d * seen_length : 1.0e6;
+    if (seen_ray.y > 1e-5 && push.under_level > 0.0) {
+        seen_distance = min(seen_distance, push.under_level * seen_length / seen_ray.y);
+    }
+    seen.rgb = under_camera_water(f, seen.rgb, seen_ray / seen_length, seen_distance, seen_ray);
+    const float3 tint = exp(-water_extinction(look) * 0.8);
+    float3 light = seen.rgb * tint * 0.7 + water_source(f, look, 1.0) * (1.0 - tint);
+    light *= lerp(1.0, 0.35, smoothstep(0.0, 0.7, t)); // its upper edge
+    // (The bright line, brighter and fainter along it: the water does not cling evenly.)
+    const float bright = (t + 0.3) / 0.16;
+    light += sky * ((0.38 + 0.2 * sin(dot(ray.xz, float2(9.7, -7.3)) + 3.0 * clock)) * exp(-bright * bright));
+    const float shown = 1.0 - smoothstep(k_line_solid, 1.0, abs(t));
+    return float4(min(light, float3(60000.0, 60000.0, 60000.0)), shown * min(c.line * 4.0, 1.0));
 }

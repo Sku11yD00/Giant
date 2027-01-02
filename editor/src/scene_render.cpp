@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstring>
 #include <iterator>
+#include <map>
 #include <tuple>
 #include <utility>
 
@@ -43,10 +44,10 @@ constexpr usize k_eye_key_words = 12 + k_eye_more_words;
 // Skin's transmission map's ref (then the grime's words, k_grime_word).
 constexpr usize k_skin_through_word = k_eye_more_word + k_eye_more_words;
 // The material's grime (world::Grime: its copy tone, noise and its size, dirt from the ground and its height, its seam,
-// glass's smudges, prints, dust and spots, rain streaks and algae), from here to the key's end.
+// glass's smudges, prints, dust and spots, rain streaks, algae and how abandoned), from here to the key's end.
 constexpr usize k_skin_masks_word = k_skin_through_word + 1; // skin's masks' ref
 constexpr usize k_grime_word = k_skin_masks_word + 1;
-constexpr usize k_grime_words = 12;
+constexpr usize k_grime_words = 13;
 // Its glow and light-through maps' refs, 1 if it has a through_color, and that colour.
 constexpr usize k_glow_word = k_grime_word + k_grime_words;
 constexpr usize k_glow_words = 6;
@@ -274,8 +275,10 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     // is the entity's material there. Parts shaded by looks of their own, skin, eyes, hair cards and
     // glass, take none: the renderer leaves them out by what they are drawn as.)
     // (Glass's wear is the look's own, as glass is: a window in a house's file takes the window's.)
+    // (But how abandoned it is, it is as the thing it is in.)
+    const std::optional<float> stood_empty = m.glass && bends.grime.abandoned ? bends.grime.abandoned : out.abandoned;
     const world::GrimeValues grime = terrain ? world::GrimeValues{0.0f, 0.0f}
-                                             : world::grime_of(m.glass ? m : bends);
+                                             : world::grime_of(m.glass ? m : bends, stood_empty);
     std::memcpy(&key.bits[k_grime_word], &grime.copy_tone, 4);
     std::memcpy(&key.bits[k_grime_word + 1], &grime.noise, 4);
     std::memcpy(&key.bits[k_grime_word + 2], &grime.noise_size, 4);
@@ -288,6 +291,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     std::memcpy(&key.bits[k_grime_word + 9], &grime.spots, 4);
     std::memcpy(&key.bits[k_grime_word + 10], &grime.streaks, 4);
     std::memcpy(&key.bits[k_grime_word + 11], &grime.algae, 4);
+    std::memcpy(&key.bits[k_grime_word + 12], &grime.abandoned, 4);
     // Its glow map and its own colour of the light through it (none on the ground: its layers').
     const bool through_tinted = m.through_color.has_value() && !terrain;
     const Vec3 through_color = through_tinted ? *m.through_color : Vec3{1.0f, 1.0f, 1.0f};
@@ -439,6 +443,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.grime_seam = grime.seam;
         r.grime_streaks = grime.streaks;
         r.grime_algae = grime.algae;
+        r.grime_abandoned = grime.abandoned;
         r.glass_smudges = grime.smudges;
         r.glass_prints = grime.prints;
         r.glass_dust = grime.dust;
@@ -1560,11 +1565,15 @@ struct KitMade {
     bool glass = false; // some piece of it is a pane of glass that mirrors (emit_glass): looked for per placement only then
 };
 
-const KitMade& kit_made(const world::Kit& kit, std::unordered_map<const world::Kit*, KitMade>& made,
+// (A kit's placements that stood empty for different times are made apart: the materials differ.)
+using KitsMade = std::map<std::pair<const world::Kit*, float>, KitMade>;
+
+const KitMade& kit_made(const world::Kit& kit, std::optional<float> abandoned, KitsMade& made,
                         const render::Renderer& renderer, const MeshLibrary& meshes, SceneFrame& out) {
-    const auto [it, added] = made.try_emplace(&kit);
+    const auto [it, added] = made.try_emplace(std::pair(&kit, abandoned.value_or(-1.0f)));
     KitMade& k = it->second;
     if (!added) return k;
+    out.abandoned = abandoned;
     SceneFrame::Cell scratch;
     k.pieces.resize(kit.pieces.size());
     const bool whole_kit = world::has_whole(kit);
@@ -1582,6 +1591,7 @@ const KitMade& kit_made(const world::Kit& kit, std::unordered_map<const world::K
         m.decals = static_cast<u32>(scratch.decals.size()) - m.first_decal;
         k.glass = k.glass || glass_any(p.shape, p.mesh, p.material, meshes);
     }
+    out.abandoned.reset();
     // What its cut faces show is asked for now, whole as it stands, to be there when it breaks.
     if (whole_kit && kit.breakable && out.textures != nullptr) {
         std::vector<std::string_view> asked;
@@ -1778,7 +1788,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
     cell.slots.clear();
     cell.moved.clear();
     std::sort(cell.ids.begin(), cell.ids.end());
-    std::unordered_map<const world::Kit*, KitMade> made_kits;
+    KitsMade made_kits;
     // (Broken roadside props, whose ids are past every other's, are drawn last of all.)
     const usize entities = static_cast<usize>(std::lower_bound(cell.ids.begin(), cell.ids.end(), world::k_guest_entity_base) - cell.ids.begin());
     const auto draw = [&](world::EntityId id) {
@@ -1845,7 +1855,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
         if (loose == nullptr || loose->empty()) {
             if (kit->breakable) emit_mirror(e->mirror, at, cell); // (one made breakable: it shows its image till it breaks)
             // Whole: as made once this rebuild, placed (a tower's floors are one kit many times over).
-            const KitMade& made = kit_made(*kit, made_kits, renderer, meshes, out);
+            const KitMade& made = kit_made(*kit, e->material.grime.abandoned, made_kits, renderer, meshes, out);
             for (u32 i = 0; i < kit->pieces.size(); ++i) {
                 const world::KitPiece& p = kit->pieces[i];
                 const KitMade::Piece& m = made.pieces[i];
@@ -1889,9 +1899,11 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             if (!world::piece_drawn(p, whole_kit, broken, fell, fell && (*loose)[next].split)) continue;
             const world::Transform t = fell ? (*loose)[next].at : place(at, p.transform);
             out.carries_night_lamp = p.lamp.on && p.lamp.at_night;
+            out.abandoned = e->material.grime.abandoned;
             emit(p.shape, p.mesh, t, p.material, p.decal, renderer, meshes, out, cell, render::k_no_mesh,
                  moves || (guest && slight(p)) || (fell && (*loose)[next].moving()), nullptr, nullptr, 0, copy_seed(id, i + 1),
                  fell ? render::Blotches::own : blotches);
+            out.abandoned.reset();
             out.carries_night_lamp = false;
             emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1), p.shape);
             glassy = glassy || (e->mirror.glass && !(e->mirror.on && kit->breakable) && glass_any(p.shape, p.mesh, p.material, meshes));

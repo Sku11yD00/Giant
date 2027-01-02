@@ -7,6 +7,7 @@
 #include "../src/water_falls.h"
 #include "../src/weather_effects.h"
 #include "../src/physics_state.h"
+#include "../src/footfall_state.h"
 #include "../src/mesh_library.h"
 
 #include "giant_test.h"
@@ -573,6 +574,8 @@ GIANT_TEST("effects from events: shots' hits, splashes and dust thrown up spawn 
     EditorState state;
     state.physics = &physics;
     state.effects = &fx;
+    FootfallState footfalls;
+    state.footfalls = &footfalls;
     int heard = 0;
     physics.on_hits = [&heard](std::span<const PhysicsState::ShotHit>) { ++heard; }; // the sounds', chained
     connect_event_effects(state);
@@ -608,11 +611,76 @@ GIANT_TEST("effects from events: shots' hits, splashes and dust thrown up spawn 
     const sim::WaterEntry in[] = {jump};
     physics.on_splashes(in);
     tick(fx, state.scene, {}, 1.0 / 60.0, k_flat);
-    GIANT_CHECK(fx.events.splashes == 1 && born(fx) == 60);
+    event_splashes(fx, {});
+    GIANT_CHECK(fx.events.splashes == 1 && born(fx) == k_splash_places * (1 + 3));
+    tick(fx, state.scene, {}, 1.0 / 60.0, k_flat);
+    event_splashes(fx, {});
+    GIANT_CHECK(born(fx) == 0); // (once)
     const sim::WaterEntry big[] = {boulder};
     physics.on_splashes(big);
     tick(fx, state.scene, {}, 1.0 / 60.0, k_flat);
-    GIANT_CHECK(born(fx) == 240); // four times, at most
+    event_splashes(fx, {});
+    GIANT_CHECK(born(fx) == 2 * k_splash_places * (1 + 3)); // twice the places
+    // Too far off to see: none.
+    physics.on_splashes(big);
+    tick(fx, state.scene, {}, 1.0 / 60.0, k_flat);
+    event_splashes(fx, {0.0, 0.0, 2.0 * fx.reach});
+    GIANT_CHECK(born(fx) == 0 && fx.went_in.empty());
+    // A giant's foot put down in shallow water splashes, in deep or on dry ground it does not.
+    {
+        const u64 splashes = fx.events.splashes;
+        FootfallState::Footfall foot;
+        foot.size = 30.0f;
+        foot.at = {0.0, -1.0, 0.0};
+        footfalls.on_footfall(foot);
+        GIANT_CHECK(fx.went_in.empty()); // (no water there)
+        world::Water pool;
+        pool.kind = world::WaterKind::lake;
+        pool.level = 0.0f;
+        pool.outline = {{-20.0, -20.0}, {20.0, -20.0}, {20.0, 20.0}, {-20.0, 20.0}};
+        const std::vector<world::Water> pools{pool};
+        physics.world().set_water(pools);
+        footfalls.on_footfall(foot);
+        GIANT_CHECK(fx.events.splashes == splashes + 1 && fx.went_in.size() == 1 && std::fabs(fx.went_in[0].at.y) < 1e-6 &&
+                    fx.went_in[0].size > 3.0f && fx.went_in[0].size < 8.0f && fx.went_in[0].speed > 8.0f);
+        foot.at.y = -15.0;
+        footfalls.on_footfall(foot);
+        foot.at.y = 0.5;
+        footfalls.on_footfall(foot);
+        GIANT_CHECK(fx.went_in.size() == 1);
+        fx.went_in.clear();
+        physics.world().set_water({});
+    }
+    // A pile of things going in at once: as many splashes as its share of the births allows, the rest counted.
+    {
+        const u64 refused = fx.events.refused;
+        const std::vector<sim::WaterEntry> pile(100, boulder);
+        physics.on_splashes(pile);
+        GIANT_CHECK(fx.went_in.size() == EffectsState::k_max_went_in && fx.events.refused == refused + 68);
+        tick(fx, state.scene, {}, 1.0 / 60.0, k_flat);
+        event_splashes(fx, {});
+        GIANT_CHECK(fx.went_in.empty() && born(fx) <= fx.water_grounded_per_frame && fx.events.refused > refused + 68);
+        fx.events.refused = refused;
+    }
+    // Seen from under the water, bubbles alone: the crown would show through it.
+    world::Water pond;
+    pond.kind = world::WaterKind::lake;
+    pond.level = 0.0f;
+    pond.outline = {{-20.0, -20.0}, {20.0, -20.0}, {20.0, 20.0}, {-20.0, 20.0}};
+    const std::vector<world::Water> ponds{pond};
+    physics.world().set_water(ponds);
+    const DVec3 eyes = state.camera.position;
+    state.camera.position = {4.0, 1.0, 0.0};
+    physics.on_splashes(in);
+    tick(fx, state.scene, {}, 1.0 / 60.0, k_flat);
+    GIANT_CHECK(born(fx) == 0 && fx.went_in.size() == std::size(in));
+    fx.went_in.clear();
+    state.camera.position.y = -1.0;
+    physics.on_splashes(in);
+    tick(fx, state.scene, {}, 1.0 / 60.0, k_flat);
+    GIANT_CHECK(born(fx) == 220 && fx.went_in.empty());
+    state.camera.position = eyes;
+    physics.world().set_water({});
 
     // A crater throws up earth: dust and chips, once (the events taken).
     world::Terrain& t = state.scene.terrain;
@@ -645,6 +713,55 @@ GIANT_TEST("effects from events: shots' hits, splashes and dust thrown up spawn 
     physics.on_splashes(in);
     event_effects_frame(state, 1.0 / 60.0);
     GIANT_CHECK(heard == 3);
+}
+
+GIANT_TEST("effects from events: what goes into water throws a crown round it, higher the faster, no higher than its size allows") {
+    const auto top = [](const std::vector<SplashBurst>& all, bool crown) { // metres, at most
+        double most = 0.0;
+        for (const SplashBurst& b : all)
+            if (b.crown == crown) most = std::max(most, static_cast<double>(b.burst.speed_max * b.burst.speed_max) / (2.0 * 9.81));
+        return most;
+    };
+    const DVec3 at{100000.5, 3.0, -2.0};
+    const std::vector<SplashBurst> person = splash_bursts(at, 1.0f, 4.0f, 7);
+    GIANT_CHECK(person.size() == 2 * k_splash_places);
+    for (const SplashBurst& b : person) {
+        const double x = b.burst.position.x - at.x, z = b.burst.position.z - at.z;
+        GIANT_CHECK(std::fabs(std::hypot(x, z) - 0.5) < 1e-3); // (round its rim)
+        GIANT_CHECK(static_cast<double>(b.burst.direction.x) * x + static_cast<double>(b.burst.direction.z) * z > 0.0 && b.burst.direction.y > 0.7f); // (up, and out)
+        GIANT_CHECK(b.burst.ground < at.y && b.burst.ground > at.y - 0.1);
+    }
+    const double slow = top(person, false), fast = top(splash_bursts(at, 1.0f, 8.0f, 7), false);
+    GIANT_CHECK(slow > 0.3 && fast > 2.0 * slow && top(person, true) < slow);
+    GIANT_CHECK(top(splash_bursts(at, 1.0f, 50.0f, 7), false) < 4.5); // (a shell's: not the 127 m it fell from)
+    // None is born under the surface, and the highest drop is down again before it is gone.
+    const world::ParticleLook* const drops = world::find_particle_look({}, "splash_drops");
+    GIANT_CHECK(drops != nullptr);
+    for (const float size : {0.05f, 1.0f, 5.0f, 16.0f, 60.0f})
+        for (const float speed : {1.0f, 10.0f, 60.0f})
+            for (const SplashBurst& b : splash_bursts(at, size, speed, 7)) {
+                GIANT_CHECK(b.burst.position.y - static_cast<double>(b.burst.spread) > b.burst.ground);
+                if (!b.crown && drops != nullptr) GIANT_CHECK(2.0f * b.burst.speed_max / 9.81f + 0.15f < drops->life_min);
+            }
+    // A pebble's is small, a giant's foot's great, and its drops bigger but not in step with it.
+    const std::vector<SplashBurst> pebble = splash_bursts(at, 0.05f, 4.0f, 7), foot = splash_bursts(at, 16.0f, 12.0f, 7);
+    GIANT_CHECK(pebble.size() == k_splash_places && foot.size() == 4 * k_splash_places && top(pebble, false) < 0.25 && top(foot, false) > 4.0);
+    GIANT_CHECK(foot[1].burst.size_scale > 2.0f * person[1].burst.size_scale && foot[1].burst.size_scale < 8.0f * person[1].burst.size_scale);
+    for (const float bad : {std::nanf(""), std::numeric_limits<float>::infinity()}) GIANT_CHECK(splash_bursts(at, bad, 4.0f, 7).empty() && splash_bursts(at, 1.0f, bad, 7).empty());
+    GIANT_CHECK(splash_bursts(at, 1.0f, 0.0f, 7).empty() && splash_bursts(at, 1.0f, -3.0f, 7).empty());
+    // Another seed, another crown.
+    GIANT_CHECK(splash_bursts(at, 1.0f, 4.0f, 8)[0].burst.seed != person[0].burst.seed && splash_bursts(at, 1.0f, 4.0f, 8)[0].burst.position.x != person[0].burst.position.x);
+}
+
+GIANT_TEST("effects from events: a diver breathes out every few seconds, not at the surface") {
+    double breath = 0.0;
+    int out = 0;
+    for (int i = 0; i < 60 * 11; ++i) out += breath_out(breath, 2.0, 1.0 / 60.0) ? 1 : 0; // eleven seconds
+    GIANT_CHECK(out == 3);
+    // Up for air: from the start again.
+    GIANT_CHECK(breath > 0.0 && !breath_out(breath, 0.2, 1.0 / 60.0) && breath == 0.0);
+    GIANT_CHECK(!breath_out(breath, std::nan(""), 10.0) && !breath_out(breath, 2.0, std::nan("")) && breath == 0.0);
+    GIANT_CHECK(breath_out(breath, 2.0, 100.0) && breath == 0.0); // one, however long the frame
 }
 
 GIANT_TEST("effects from events: running on dry bare ground kicks dust each stride; walking, wet, snow or off it none") {
