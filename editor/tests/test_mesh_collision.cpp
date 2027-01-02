@@ -1803,6 +1803,8 @@ GIANT_TEST("mesh keeper: save_world marks plain meshes to read later; open_world
     GIANT_CHECK(h.commands.execute("save_world").ok);
     const std::vector<std::string>& kept = again.index().meshes_later;
     GIANT_CHECK(std::find(kept.begin(), kept.end(), rock) != kept.end());
+}
+
 GIANT_TEST("mesh collision: a modelled block collides as it is after each edit, and after an undo") {
     Fixture f;
     register_blockout_commands(f.commands, f.state);
