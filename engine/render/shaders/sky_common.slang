@@ -62,6 +62,8 @@ static const uint k_high_cloud_at = k_cold_at + 16u;
 static const uint k_zones_at = k_high_cloud_at + 16u;
 static const uint k_max_sky_zones = 8u;
 static const uint k_under_at = k_zones_at + 48u + k_max_sky_zones * 80u; // (past the zones)
+static const uint k_cover_middle_at = k_under_at + 64u; // the cover map's middle square: xy: its corner, z: metres to add to its heights (open_sky_for alone)
+static const uint k_high_sun_at = k_under_at + 48u; // the light that falls on the high clouds (water.slang alone: in Sky it cost every pixel of the scene)
 // A zone's clouds reach this many metres past its rim (seen from under them they are kilometres
 // up: no wider than the zone, it rained out of a blue sky with one cloud in it), thinning out over
 // so many more than its edge.
@@ -1206,7 +1208,7 @@ float4 cloud_pattern(Sky s, float2 xz, float scale) {
 // cloud lit after sunset; by the moon's light at night, as faint as that
 // is), brightest round the sun (ice scatters forward), plus a little of the
 // sky's light; seen through the air between, so it pales into the horizon's
-// haze. Sky pixels only: the sky's light tables and the far reflections go
+// haze. Sky pixels and water's mirror only: the sky's light tables and the other far reflections go
 // without (it is thin), a planar mirror and the screen's reflections show it.
 static const float k_high_cloud_height = 9000.0;   // metres above y = 0
 static const float k_high_cloud_most = 0.8;        // of what is behind, hidden where it is thickest
@@ -1217,13 +1219,15 @@ static const float k_high_cloud_across = 256000.0; // and across them (at 64 km 
 // One kind's ice at `at` (repeats of its texture, `side` metres each), a pixel `metres` of the layer
 // wide: the texture keeps square roots, its smaller copies the roots of the mean, so far off there is
 // as much ice as near and nothing finer than a pixel is read (no shimmer as the wind carries it).
-// With `body`, the same ice spread some six pixels wide under it as well: the threads lie in a soft
+// `reads`: 2, the same ice spread some six pixels wide under it as well: the threads lie in a soft
 // haze of their own, as real ones do (alone they were scratches of white chalk: seen on the owner's card).
-float high_cloud_kind(uint kind, float2 at, float side, float metres, bool body) {
+// 1: the ice as fine as the pixel alone (one that water spreads hundreds of metres wide: the two are one
+// there); 0: that soft haze alone.
+float high_cloud_kind(uint kind, float2 at, float side, float metres, uint reads) {
     const Texture2D<float4> ice = read_texture(kind);
     const float level = log2(max(metres * 2048.0 / side, 1.0));
-    const float soft = ice.SampleLevel(get_sampler(k_sampler_linear_wrap), at, level + 2.5).r;
-    if (!body) {
+    const float soft = ice.SampleLevel(get_sampler(k_sampler_linear_wrap), at, reads == 1u ? level : level + 2.5).r;
+    if (reads != 2u) {
         return soft * soft;
     }
     const float root = ice.SampleLevel(get_sampler(k_sampler_linear_wrap), at, level).r;
@@ -1236,7 +1240,7 @@ float high_cloud_kind(uint kind, float2 at, float side, float metres, bool body)
 // 15.8 km and 9.3 km), of about one mean (the round kind a fifth less: full, its fields were the brightest thing in the sky). `here`: the map there, read once
 // for the place and again used for the place toward the sun (the map's cells are 5 km, that step
 // under 2). Two reads of a kind (fine and soft), of two kinds where they meet.
-float high_cloud_dense(Sky s, float4 here, float2 bent, float metres, bool body) {
+float high_cloud_dense(Sky s, float4 here, float2 bent, float metres, uint reads) {
     const float round = smoothstep(0.56, 0.66, here.r);
     const float streaks = 1.0 - smoothstep(0.36, 0.46, here.r);
     const float feathers = 1.0 - round - streaks;
@@ -1244,48 +1248,39 @@ float high_cloud_dense(Sky s, float4 here, float2 bent, float metres, bool body)
     float dense = 0.0;
     // (Under a thirtieth of a kind is not read: nearly half the sky read two kinds for a trace of one.)
     if (feathers > 0.03) {
-        dense += feathers * 1.37 * high_cloud_kind(s.high_cloud_kinds.x, float2(p.x * 15.0 + p.y * 6.0, p.y * 15.0 - p.x * 6.0), 15846.0, metres, body);
+        dense += feathers * 1.37 * high_cloud_kind(s.high_cloud_kinds.x, float2(p.x * 15.0 + p.y * 6.0, p.y * 15.0 - p.x * 6.0), 15846.0, metres, reads);
     }
     if (streaks > 0.03) {
-        dense += streaks * 1.07 * high_cloud_kind(s.high_cloud_kinds.y, p * float2(12.0, 14.0) + float2(0.3, 0.6), 18286.0, metres, body);
+        dense += streaks * 1.07 * high_cloud_kind(s.high_cloud_kinds.y, p * float2(12.0, 14.0) + float2(0.3, 0.6), 18286.0, metres, reads);
     }
     if (round > 0.03) {
-        dense += round * 1.2 * high_cloud_kind(s.high_cloud_kinds.z, float2(p.x * 26.0 + p.y * 9.0, p.y * 26.0 - p.x * 9.0), 9305.0, metres, body);
+        dense += round * 1.2 * high_cloud_kind(s.high_cloud_kinds.z, float2(p.x * 26.0 + p.y * 9.0, p.y * 26.0 - p.x * 9.0), 9305.0, metres, reads);
     }
     return dense * lerp(0.35, 1.0, smoothstep(0.3, 0.6, here.g));
 }
 
-float4 high_clouds(Sky s, float3 dir, float mu) {
-    // (Under a shut deck nothing of it shows: not looked up.)
-    if (s.high_clouds <= 0.0 || dir.y <= 0.0 || s.cam_alt >= k_high_cloud_height ||
-        ((s.flags & 1u) != 0u && s.zone_count == 0u && s.cloud_cover > 0.85)) {
-        return float4(0.0, 0.0, 0.0, 0.0);
-    }
-    // (With weather zones, a deck where the ray meets it; going as the cover closes: cut off at one
-    // cover, a zone's cloud had a hard outline in them.)
-    float under_deck = 1.0;
-    if (s.zone_count > 0u && (s.flags & 1u) != 0u && s.cam_alt < s.cloud_base) {
-        under_deck = 1.0 - smoothstep(0.55, 0.9, cloud_here(s, dir.xz * sphere_hits(s.cam_alt, s.cloud_base, dir.y).y).x);
-        if (under_deck <= 0.0) {
-            return float4(0.0, 0.0, 0.0, 0.0);
-        }
-    }
-    const float t = sphere_hits(s.cam_alt, k_high_cloud_height, dir.y).y;
-    if (t <= 0.0) {
-        return float4(0.0, 0.0, 0.0, 0.0);
-    }
-    const float2 at = dir.xz * t;
-    const float2 uv = s.high_at + float2(dot(at, k_high_cloud_way) / k_high_cloud_along,
-                                         dot(at, float2(-k_high_cloud_way.y, k_high_cloud_way.x)) / k_high_cloud_across);
-    const Texture2D<float4> map = read_texture(s.cloud_map);
-    const Texture2D<float4> ice = read_texture(s.high_cloud_map);
-    const SamplerState wrap = get_sampler(k_sampler_linear_wrap);
-    // Metres of the layer a pixel is wide: the mean of its two ways (toward the horizon it is long and
-    // narrow; by its length the streaks were one flat haze under ten degrees: review).
-    const float spans = t * s.pixel_angle / sqrt(max(dir.y, 0.02));
+// The steps below are shared with water's mirror of them (water.slang high_clouds_mirrored).
+// Where a camera-relative place of the layer lies in its frame.
+float2 high_cloud_place(Sky s, float2 at) {
+    return s.high_at + float2(dot(at, k_high_cloud_way) / k_high_cloud_along,
+                              dot(at, float2(-k_high_cloud_way.y, k_high_cloud_way.x)) / k_high_cloud_across);
+}
+
+// And in its pattern, bent.
+float2 high_cloud_bent(float2 uv) {
     // (Whole multiples of the frame each, so every read wraps where the frame does.)
     const float2 bends = sin((2.0 * k_pi_sky) * (float2(3.0, 7.0) * uv.x + float2(4.0, -9.0) * uv.y + float2(0.1, 0.4)));
-    const float2 bent = float2(uv.x, uv.y + dot(bends, float2(0.003, 0.0015)));
+    return float2(uv.x, uv.y + dot(bends, float2(0.003, 0.0015)));
+}
+
+// The map of their kinds there (cs_high_cloud_map).
+float4 high_cloud_kinds_at(Sky s, float2 bent) {
+    return read_texture(s.high_cloud_map).SampleLevel(get_sampler(k_sampler_linear_wrap), bent * float2(8.0, 7.0) + float2(0.1, 0.3), 0.0);
+}
+
+float high_cloud_field(Sky s, float2 uv) {
+    const Texture2D<float4> map = read_texture(s.cloud_map);
+    const SamplerState wrap = get_sampler(k_sampler_linear_wrap);
     // Fields tens of kilometres wide. More of it: they widen, then thicken, and the thin veils between
     // the heads, which go first, come back. Of the sky a thirtieth plainly at 0.15, an eighth at 0.3, over
     // a quarter at 0.5 (separate feathers on clear blue), and all of it veiled at 1: modelled. (The first little of it comes in
@@ -1293,12 +1288,11 @@ float4 high_clouds(Sky s, float3 dir, float mu) {
     const float broad = map.SampleLevel(wrap, uv * float2(3.0, 5.0) + float2(0.77, 0.45), 0.0).a * 0.55 +
                         map.SampleLevel(wrap, uv * float2(4.0, 3.0) + float2(0.2, 0.9), 0.0).r * 0.45;
     const float level = lerp(0.86, 0.06, pow(s.high_clouds, 0.7));
-    const float field = saturate(s.high_clouds * 6.5) * smoothstep(level - 0.2, level + 0.4, broad);
-    if (field <= 0.0) {
-        return float4(0.0, 0.0, 0.0, 0.0);
-    }
-    const float4 here = ice.SampleLevel(wrap, bent * float2(8.0, 7.0) + float2(0.1, 0.3), 0.0);
-    const float raw = high_cloud_dense(s, here, bent, spans, true);
+    return saturate(s.high_clouds * 6.5) * smoothstep(level - 0.2, level + 0.4, broad);
+}
+
+// How much of what is behind it the ice hides (before k_high_cloud_most).
+float high_cloud_cover(Sky s, float raw, float field, float spans) {
     // Less of it erodes it softly, the thin ice first (no cut edge: a floor taken off left the
     // feathers' frayed ends hard); near all of it a veil comes in between them (cirrostratus: at 1
     // the feathers alone left half the sky bare, review). (Erosion by the amount, as Horizon
@@ -1308,14 +1302,57 @@ float4 high_clouds(Sky s, float3 dir, float mu) {
     // thin 0.12: 1.5 over 0.2 ate the soft fringes that make them wisps. Less of it the wider the
     // pixel: what is read there is already spread thin, and far cloud was a quarter fainter than near: review.)
     const float dense = raw * pow(max(saturate(raw / 0.12), 1e-4), 0.8 * (1.0 - s.high_clouds) / (1.0 + spans / 300.0)) + 0.06 * smoothstep(0.6, 1.0, s.high_clouds);
-    const float cover = 1.0 - exp(-dense * field * 2.0 * (0.8 + 0.9 * s.high_clouds)); // (thin: 3.2 was solid white)
+    return 1.0 - exp(-dense * field * 2.0 * (0.8 + 0.9 * s.high_clouds)); // (thin: 3.2 was solid white)
+}
+
+float high_cloud_seen(Sky s, float3 dir, float t) {
+    // The air between: beyond some 150 km of it the cloud is the horizon's haze; nothing of
+    // it cut off on the horizon's line or as the camera climbs to it.
+    return exp(-t * (1.0 + 0.5 * s.haze) / 150000.0) * smoothstep(0.0, 0.04, dir.y) *
+                       saturate((k_high_cloud_height - s.cam_alt) / 1500.0);
+}
+
+// How open the sky under them is that way: 0, and nothing of them is looked up.
+float high_cloud_open(Sky s, float3 dir) {
+    // (Under a shut deck nothing of it shows: not looked up.)
+    if (s.high_clouds <= 0.0 || dir.y <= 0.0 || s.cam_alt >= k_high_cloud_height ||
+        ((s.flags & 1u) != 0u && s.zone_count == 0u && s.cloud_cover > 0.85)) {
+        return 0.0;
+    }
+    // (With weather zones, a deck where the ray meets it; going as the cover closes: cut off at one
+    // cover, a zone's cloud had a hard outline in them.)
+    float under_deck = 1.0;
+    if (s.zone_count > 0u && (s.flags & 1u) != 0u && s.cam_alt < s.cloud_base) {
+        under_deck = 1.0 - smoothstep(0.55, 0.9, cloud_here(s, dir.xz * sphere_hits(s.cam_alt, s.cloud_base, dir.y).y).x);
+    }
+    return under_deck;
+}
+
+float4 high_clouds(Sky s, float3 dir, float mu) {
+    const float under_deck = high_cloud_open(s, dir);
+    if (under_deck <= 0.0) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    const float t = sphere_hits(s.cam_alt, k_high_cloud_height, dir.y).y;
+    if (t <= 0.0) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    const float2 uv = high_cloud_place(s, dir.xz * t);
+    // Metres of the layer a pixel is wide: the mean of its two ways (toward the horizon it is long and
+    // narrow; by its length the streaks were one flat haze under ten degrees: review).
+    const float spans = t * s.pixel_angle / sqrt(max(dir.y, 0.02));
+    const float2 bent = high_cloud_bent(uv);
+    const float field = high_cloud_field(s, uv);
+    if (field <= 0.0) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    const float4 here = high_cloud_kinds_at(s, bent);
+    const float raw = high_cloud_dense(s, here, bent, spans, 2u);
+    const float cover = high_cloud_cover(s, raw, field, spans);
     if (cover <= 0.0) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
-    // The air between: beyond some 150 km of it the cloud is the horizon's haze; nothing of
-    // it cut off on the horizon's line or as the camera climbs to it.
-    const float seen = exp(-t * (1.0 + 0.5 * s.haze) / 150000.0) * smoothstep(0.0, 0.04, dir.y) *
-                       saturate((k_high_cloud_height - s.cam_alt) / 1500.0);
+    const float seen = high_cloud_seen(s, dir, t);
     // (The moon's `sun_top` is its colour alone: its light at the ground is the measure.)
     const float3 sun = s.moon > 0.5 ? s.sun_light : s.sun_top * sun_transmittance(k_high_cloud_height, s.sun_direction, s.haze);
     // Its own shade: the sun's light comes through the ice that lies toward the sun (the layer some
@@ -1329,7 +1366,7 @@ float4 high_clouds(Sky s, float3 dir, float mu) {
     const float2 toward = s.sun_direction.xz * (min(300.0 / low, 3000.0) * saturate(level_sun * 4.0) / max(level_sun, 1e-4));
     const float2 step_uv = float2(dot(toward, k_high_cloud_way) / k_high_cloud_along,
                                   dot(toward, float2(-k_high_cloud_way.y, k_high_cloud_way.x)) / k_high_cloud_across);
-    const float between = high_cloud_dense(s, here, bent + step_uv * 0.6, spans, false);
+    const float between = high_cloud_dense(s, here, bent + step_uv * 0.6, spans, 0u);
     const float shade = lerp(0.55, 1.0, exp(-between * field * min(1.0 / low, 6.0) * 1.2 * saturate(level_sun * 4.0)));
     const float3 lit = sun * ((0.2 + 0.35 * min(hg_phase(mu, 0.75), 2.0)) * shade) + sky_light_of(s) * 0.15;
     // (By night as the rods see it, as the low clouds are: the moon's warm light drew them tan.)
@@ -2148,7 +2185,7 @@ float3 fog_horizon(Sky s, float3 level) {
 }
 
 // A storm's sky through its rain: not one even grey. The deck's base shows through in darker and
-// paler patches a kilometre or two across (standing in the world, laid out along the wind), and the rain's haze is palest low
+// paler patches a kilometre or two across (carried by the wind as the clouds' billows are), and the rain's haze is palest low
 // down, where the light comes in under the deck from beyond the storm. 1 where there is no such
 // deck over the camera (shut, dense, raining) or `dir` is far from it.
 float storm_sky(Sky s, float3 dir) {
@@ -2160,17 +2197,12 @@ float storm_sky(Sky s, float3 dir) {
     }
     float patches = 1.0;
     [branch] if (dir.y > 0.02) {
-        const float wind = length(s.wind);
-        const float2 along = wind > 0.1 ? s.wind / wind : float2(1.0, 0.0);
         const float2 p = dir.xz * (max(s.cloud_base - s.cam_alt, 100.0) / dir.y);
-        // (Cells of 1280 and 640 m, the noise repeating after 32 and 64 of them: the 40960 m the
-        // drifting place wraps at, so nothing jumps there. Repeating only after its own 4096 cells,
-        // the whole sky's patches changed in a frame as the camera crossed the wrap.)
-        const float2 q = (s.drift_place + float2(dot(p, along), dot(p, float2(-along.y, along.x)))) * 0.1;
+        // (Cells of 1280 and 640 m; the noise starts again after 4096 units, and eight rounds of it
+        // are the 327600 m the billows' place wraps at, so nothing jumps there.)
+        const float2 q = (s.billow_xz + p) * (8.0 * k_weather_wrap / 327600.0);
         const float n = weather_noise(q, 128.0, 307u) * 0.6 + weather_noise(q + float2(1856.0, 704.0), 64.0, 311u) * 0.4;
-        const float far = dot(p, p);
-        // (None in still air: the place they are laid out in lies along the wind, and turns as it drops.)
-        const float even = max(max(smoothstep(6.0e3 * 6.0e3, 25.0e3 * 25.0e3, far), 1.0 - smoothstep(0.02, 0.1, dir.y)), 1.0 - smoothstep(0.2, 3.0, wind));
+        const float even = max(smoothstep(6.0e3 * 6.0e3, 25.0e3 * 25.0e3, dot(p, p)), 1.0 - smoothstep(0.02, 0.1, dir.y));
         patches = lerp(lerp(0.7, 1.2, smoothstep(0.25, 0.75, n)), 1.0, even);
     }
     const float low = 1.0 + 0.35 * exp(-abs(dir.y) * 9.0);
@@ -2392,16 +2424,17 @@ float drift_phase(float time, int layer, out uint fresh) {
     return frac(slides);
 }
 
-// The cover map holds two squares, one above the other: k_cover_size texels of a metre, and under
-// them as many of k_cover_near a side round the camera (a roof's edge near by is drawn where it is),
+// The cover map holds three squares, one above the other: k_cover_size texels of a metre, under
+// them as many of k_cover_near a side round the camera (a roof's edge near by is drawn where it is), and, under
+// the guides of these two, as many of twice k_cover_near (as fine as the voxels are out to there),
 // each on its own texels' grid in the world, so a texel stays in its place as the camera moves. One is
 // drawn a frame, in turns (renderer.cpp): Sky::cover_near has the near one's corner, and what to add
-// to each one's heights, which are from the camera's as it was then.
-// Under the two are their guides (sky.slang cs_weather_cover_guide): for each texel of both the highest
+// to each one's heights, which are from the camera's as it was then (the middle one's: k_cover_middle_at).
+// Under the first two, and under the third, are their guides (sky.slang cs_weather_cover_guide): for each texel of both the highest
 // height in the texels round it that a point in it asks (cover_round), then the same with the lowest.
 // Most points on flat ground and floors are over the one or well under the other: one read, or two, is
 // their answer. (A slope climbs in its own texels, so there the wide square is often read as well.)
-static const uint k_cover_rows = 6u * k_cover_size; // the map's rows (gpu: renderer.cpp k_cover_rows)
+static const uint k_cover_rows = 9u * k_cover_size; // the map's rows (gpu: renderer.cpp k_cover_rows)
 int cover_round(bool near) { return near ? 2 : 1; } // texels either side: near by four places a texel aside are asked
 
 // How open to the sky `q` (camera-relative x, z) is for a surface at `p`, facing `n`, by one of the cover
@@ -2476,48 +2509,63 @@ float open_sky_for(Sky s, float3 p, float3 n, bool falling, bool plain = false) 
         // At (or above) what is on top (the map is a voxel low already): open.
         return saturate((p.y + max(n.y, 0.0) * 0.25 - h + 0.25) / 0.5);
     }
-    // For the surfaces: the guide first. Over all there is round the point, or well under it: the answer
-    // the rest would give.
-    const float by_near = saturate((reach - 4.0 - aside) / 6.0); // (the finest voxels end up to two bricks short of the near square's rim)
+    // For the surfaces: by the near square, past it by the middle one, past that by the wide one, each fading
+    // into the next. (The voxels of each's size end up to two bricks short of its rim.)
+    const float by_near = saturate((reach - 4.0 - aside) / 6.0);
+    const float by_middle = saturate((2.0 * reach - 8.0 - aside) / 8.0);
+    const float side = s.cover_size / float(k_cover_size);
+    const float4 near_at = float4(s.cover_near.xyz, k_cover_near);
+    const float4 middle_at = by_near < 1.0 ? float4(load4(read_buffer(s.bolt_buffer), s.bolt_offset - 16u - k_bolt_at + k_cover_middle_at).xyz, 2.0 * k_cover_near)
+                                           : near_at;
+    const float4 wide_at = float4(s.cover_origin, s.cover_near.w, side);
+    // The guide first. Over all there is round the point, or well under it: the answer the rest would give.
     {
         const bool near = by_near >= 1.0;
-        const float2 texel = near ? (q - s.cover_near.xy) / k_cover_near : uv * float(k_cover_size);
+        const bool middle = !near && by_middle >= 1.0;
+        const float4 at = near ? near_at : (middle ? middle_at : wide_at); // xy: its corner; z: to add to its heights; w: metres a texel
+        const float2 texel = (q - at.xy) / at.w;
         const int2 t = clamp(int2(texel), int2(0, 0), int2(int(k_cover_size) - 1, int(k_cover_size) - 1));
-        const int row = t.y + int(k_cover_size) * (near ? 3 : 2);
-        const float level = p.y + max(n.y, 0.0) * 0.25 - (near ? s.cover_near.z : s.cover_near.w);
+        const int row = t.y + int(k_cover_size) * (near ? 3 : (middle ? 7 : 2));
+        const float level = p.y + max(n.y, 0.0) * 0.25 - at.z;
         Texture2D<float> cover = read_texture_float(s.cover);
         if (cover.Load(int3(t.x, row, 0)) - level <= -0.24995) { // (as the sum below takes 0.9999 for all)
             return 1.0;
         }
-        if (near || by_near <= 0.0) {
+        if (near || (by_near <= 0.0 && (middle || by_middle <= 0.0))) {
             // (Not what a leaning surface may climb in its own texels, cover_open's `own` at its most.)
-            const float across = near ? k_cover_near : s.cover_size / float(k_cover_size);
-            const float climbs = n.y > 0.0 ? min((abs(n.x) + abs(n.z)) / max(n.y, 0.1) * (2.0 * across + 1.0), k_cover_own) : 0.0;
-            if (cover.Load(int3(t.x, row + 2 * int(k_cover_size), 0)) - level - climbs >= 0.25) {
+            const float climbs = n.y > 0.0 ? min((abs(n.x) + abs(n.z)) / max(n.y, 0.1) * (2.0 * at.w + 1.0), k_cover_own) : 0.0;
+            if (cover.Load(int3(t.x, row + int(k_cover_size) * (middle ? 1 : 2), 0)) - level - climbs >= 0.25) {
                 return 0.0;
             }
         }
     }
-    // Then the wide square. All open round the point is the answer.
-    const float2 wide = cover_open(s, q, p, n, s.cover_origin, s.cover_size / float(k_cover_size), 0u, s.cover_near.w);
-    // (All open but for the sum's rounding. All shut is not the answer near by: the first texel under a roof
+    // Near by, all open round the point in the wide square is the answer. (All shut is not: the first texel under a roof
     // may be a hand in from its edge, where the near square still says open, and the edge between the two
     // was a straight line along the metres.)
-    if (wide.x >= 0.9999 || (wide.x <= 0.0 && by_near <= 0.0)) {
-        return wide.x >= 0.9999 ? 1.0 : 0.0;
+    if (by_near > 0.0 && cover_open(s, q, p, n, wide_at.xy, side, 0u, wide_at.z).x >= 0.9999) {
+        return 1.0;
     }
-    // Near by: how much of the metre round the point is open, from four places in the near square. A
-    // roof's edge has half of it open whichever way it runs, and so has a wall's foot, a little less for
-    // the voxels being fatter than the wall: shut only where most of it is covered, a hand or two in.
-    float2 close = float2(0.0, 0.0);
-    if (by_near > 0.0) {
+    // How much of the metre (past the near square, of the texel and a half) round the point is open, from four
+    // places in the square. A roof's edge has half of it open whichever way it runs, and so has a wall's foot, a
+    // little less for the voxels being fatter than the wall: shut only where most of it is covered, a hand or two in.
+    // (Asked at one place alone, a turned house's foot had a tooth of bare ground for each of the texels' steps.)
+    const float3 shares = float3(by_near, (1.0 - by_near) * by_middle, (1.0 - by_near) * (1.0 - by_middle));
+    float2 open_by[3] = { float2(0.0, 0.0), float2(0.0, 0.0), float2(0.0, 0.0) };
+    float all_open = 0.0;
+    [loop] for (int k = 0; k < 3; ++k) {
+        if (shares[k] <= 0.0) {
+            continue;
+        }
+        const float4 at = k == 0 ? near_at : (k == 1 ? middle_at : wide_at);
+        const float out_by = k == 0 ? 0.25 : 0.5 * at.w;
         [loop] for (int i = 0; i < 4; ++i) {
-            const float2 aside_by = float2((i & 1) != 0 ? 0.25 : -0.25, (i & 2) != 0 ? 0.25 : -0.25);
-            close += 0.25 * cover_open(s, q + aside_by, p, n, s.cover_near.xy, k_cover_near, k_cover_size, s.cover_near.z);
+            const float2 aside_by = float2((i & 1) != 0 ? out_by : -out_by, (i & 2) != 0 ? out_by : -out_by);
+            open_by[k] += 0.25 * cover_open(s, q + aside_by, p, n, at.xy, at.w, k == 0 ? k_cover_size : (k == 1 ? 6u * k_cover_size : 0u), at.z);
         }
-        if (by_near >= 1.0 && (close.x <= 0.0 || close.x >= 0.9999)) {
-            return close.x <= 0.0 ? 0.0 : 1.0; // (well under a roof, or out from under it)
-        }
+        all_open += shares[k] * open_by[k].x;
+    }
+    if (all_open <= 0.0 || all_open >= 0.9999) {
+        return all_open <= 0.0 ? 0.0 : 1.0; // (well under a roof, or out from under it)
     }
     // Rain and snow blow a little way in under an edge, further here than there: two sizes of noise,
     // 0.5 m and 0.125 m, that wrap with the weather's; each its mean where it is too far off to
@@ -2529,16 +2577,11 @@ float open_sky_for(Sky s, float3 p, float3 n, bool falling, bool plain = false) 
         ragged += (weather_noise(at, 0.5, 79u) - 0.5) * 0.7 * keep.x;
         if (keep.y > 0.0) ragged += (weather_noise(at, 0.125, 73u) - 0.5) * 0.3 * keep.y;
     }
-    // By the wide square alone: where a roof's edge falls between two texels a metre apart is not known,
-    // so only what is well under it is shut (or a wall's foot was bare to its texel's middle).
-    const float far_open = smoothstep(0.04, 0.2, cover_past_things(wide) * (1.0 + 1.2 * ragged));
-    if (by_near <= 0.0) {
-        return far_open;
-    }
-    // (By a share, as the far one: a turned roof's edge has the texels' own even waves, a hand deep and half a
-    // metre long, and they were plain to see until these were as deep.)
-    const float near_open = smoothstep(0.1, 0.24, cover_past_things(close) * (1.0 + ragged));
-    return lerp(far_open, near_open, by_near);
+    // (By a share: a turned roof's edge has the texels' own even waves, a hand deep and half a
+    // metre long, and they were plain to see until these were as deep. Where one square fades into the next
+    // it is what they say that is blended, not each one's line: those lay side by side, a grey band between.)
+    const float2 said = open_by[0] * shares.x + open_by[1] * shares.y + open_by[2] * shares.z;
+    return smoothstep(0.1, 0.24, cover_past_things(said) * (1.0 + ragged));
 }
 
 float open_sky(Sky s, float3 p, float3 n) {

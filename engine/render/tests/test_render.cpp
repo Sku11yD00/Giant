@@ -7892,32 +7892,38 @@ GIANT_TEST("render: d3d12 a storm's sky through its rain is no even grey: the de
     const std::vector<u8> dull_even = draw();
     frame.sky.rain = 1.0f;
     frame.sky.cloud_density = 1.0f;
-    // The patches stand in the world: no other picture a step across where the camera's place wraps
-    // (the world's origin along the wind), and another one 600 m on.
+    // No other picture a step across where the camera's place among the patches wraps (the world's
+    // origin), and another one 600 m on.
     frame.view.position = {-0.05, 2.0, 0.0};
     const std::vector<u8> before = draw();
     frame.view.position = {0.05, 2.0, 0.0};
     const std::vector<u8> after = draw();
     frame.view.position = {600.0, 2.0, 0.0};
     const std::vector<u8> moved = draw();
-    // And none in still air.
+    // The wind carries them, as it does the clouds: 600 m against the camera's way, they are the
+    // ones it met 600 m on.
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.sky.cloud_offset = {-600.0, 0.0, 0.0};
+    frame.sky.billow_offset = {-600.0, 0.0, 0.0};
+    const std::vector<u8> carried = draw();
+    frame.sky.cloud_offset = {};
+    frame.sky.billow_offset = {};
+    // And the wind turning or dropping changes none of them where they are.
+    frame.sky.wind = {0.0f, 0.0f, 21.0f};
+    const std::vector<u8> turned = draw();
     frame.sky.wind = {};
-    long calm_darker = 0;
-    {
-        const std::vector<u8> calm = draw();
-        for (u32 y = 0; y < k_h / 2; ++y)
-            for (u32 x = 0; x < k_w; ++x) calm_darker += (calm[(y * k_w + x) * 4 + 1] + 1.0) / (even[(y * k_w + x) * 4 + 1] + 1.0) < 0.94 ? 1 : 0;
-    }
+    const std::vector<u8> calm = draw();
     std::printf("storm sky: %ld darker, %ld paler of %ld high pixels; low rows %.2f, high %.2f of the even sky; %ld other under a dull deck, %ld across the wrap, "
-                "%ld 600 m on, %ld drawn again, %ld darker in still air\n",
-                darker, paler, pixels / 2, low, high, apart(dull, dull_even), apart(before, after), apart(moved, after), apart(storm, again), calm_darker);
+                "%ld 600 m on, %ld carried there, %ld drawn again, %ld as the wind turns, %ld as it drops\n",
+                darker, paler, pixels / 2, low, high, apart(dull, dull_even), apart(before, after), apart(moved, after), apart(carried, moved), apart(storm, again), apart(turned, storm), apart(calm, storm));
     GIANT_CHECK(darker * 20 > pixels / 2 && paler * 20 > pixels / 2);
     GIANT_CHECK(low > high * 1.06);
     GIANT_CHECK(apart(dull, dull_even) == 0);
     GIANT_CHECK(apart(before, after) * 50 < pixels);
     GIANT_CHECK(apart(moved, after) * 20 > pixels);
     GIANT_CHECK(apart(storm, again) == 0);
-    GIANT_CHECK(calm_darker == 0);
+    GIANT_CHECK(apart(carried, moved) * 50 < pixels);
+    GIANT_CHECK(apart(turned, storm) * 50 < pixels && apart(calm, storm) * 50 < pixels);
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
@@ -13018,9 +13024,9 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
     GIANT_CHECK(share[1] < share[2] && share[2] < share[3] && share[1] < 0.5 && share[3] > 0.6);
     GIANT_CHECK(whole > 0.05 && bare > 0.05); // (see-through snow: neither)
     const usize size = usize{k_w} * k_h * 4;
-    // The roof from 40 m off, past the near square of the map (28 m): the ground under it is bare by the wide
+    // The roof from 40 m off, past the near square of the map (28 m): the ground under it is bare by the middle
     // square's guide, white without the roof, and bare still in the one frame after a step aside, when one
-    // of the two squares is held from before it.
+    // of the three squares is held from before it.
     {
         const View was = frame.view;
         frame.view.position = origin + DVec3{0.0, 2.6, 40.0};
@@ -13145,6 +13151,154 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+// Past the cover map's near square (28 m): the line snow ends in at a turned house's eaves, on the ground, is as
+// straight as its rag (metre squares asked at one place gave it a tooth of bare ground a texel, nearly a metre deep).
+GIANT_TEST("render: d3d12 snow ends in an even line at a turned roof 42 m off, no teeth") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    RendererDesc rd; // (the finest voxels to 32 m, half metre ones to 64, as an editor's)
+    rd.voxel_clipmap.levels = 5;
+    rd.voxel_clipmap.bricks_per_axis = 32;
+    rd.voxel_bricks = 16384;
+    auto renderer = Renderer::create(*device, rd);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 96, k_h = 48;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    const DVec3 origin{12'000.3, 40.0, -9'000.6};
+    constexpr float k_turn = 20.0f * k_pi / 180.0f;
+    const DVec3 out{std::sin(double{k_turn}), 0.0, std::cos(double{k_turn})}; // the way the roof's edge faces
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = origin;
+    instances[0].scale = {160.0f, 1.0f, 160.0f};
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].scale = {30.0f, 0.3f, 8.0f};
+    instances[1].rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, k_turn);
+    instances[1].position = origin + DVec3{-4.0 * out.x, 3.0, -4.0 * out.z}; // (its edge over the origin)
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.35f, 0.35f, 0.35f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame = measured_frame();
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.physical_sky = false;
+    frame.settings.antialiasing = false;
+    frame.settings.gi = false;
+    frame.settings.shadows = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.air_light = false;
+    frame.settings.voxel_ms_per_frame = 1000.0f;
+    // From 45 m up and 42 aside, in under the eaves: some 16 m of the edge, 0.16 m a pixel across, 0.21 up the ground.
+    const double tilt = std::atan(45.0 / 42.0);
+    const double fov = 7.0;
+    frame.view.position = origin + DVec3{0.0, 45.0, 42.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, static_cast<float>(-tilt));
+    frame.view.vertical_fov_degrees = static_cast<float>(fov);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.9f, 0.2f});
+    frame.lighting.sun_light = {2.5f, 2.5f, 2.5f};
+    frame.lighting.sky_light = {0.4f, 0.4f, 0.45f};
+    frame.lighting.ground_light = {0.2f, 0.2f, 0.2f};
+    frame.sky.on = true;
+    frame.sky.snow_cover = 1.0f;
+    for (int i = 0; i < 20; ++i) {
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd != nullptr) {
+            renderer->render(*cmd, target, frame);
+            device->end_frame();
+        }
+    }
+    device->wait_idle();
+    GIANT_CHECK(renderer->last_stats().weather_cover && renderer->last_stats().voxel_pending == 0);
+    const std::vector<u8> p = device->read_texture(target);
+    GIANT_CHECK(p.size() == usize{k_w} * k_h * 4);
+    if (p.size() != usize{k_w} * k_h * 4) return;
+    const auto at = [&](u32 x, u32 y) { return int{p[(usize{y} * k_w + x) * 4 + 1]}; };
+    // Up each column from the snow at its foot to the first bare pixel; and where on the ground that is: metres
+    // out from the roof's edge (`d`) and along it (`a`).
+    const int snow = at(k_w / 2, k_h - 1);
+    std::vector<std::array<double, 2>> ends;
+    for (u32 x = 0; x < k_w; ++x) {
+        for (u32 y = k_h; y-- > 0;) {
+            if (at(x, y) > snow * 5 / 6) continue; // (snow some 240, bare ground 160 to 175)
+            const double up = std::tan(fov * 0.5 * 3.14159265358979 / 180.0) * (1.0 - 2.0 * (y + 1.0) / k_h);
+            const double aside = std::tan(fov * 0.5 * 3.14159265358979 / 180.0) * (2.0 * (x + 0.5) / k_w - 1.0) * k_w / k_h;
+            const double fall = std::sin(tilt) - up * std::cos(tilt), ahead = std::cos(tilt) + up * std::sin(tilt);
+            const double t = 45.0 / fall;
+            const double gx = aside * t, gz = 42.0 - ahead * t;
+            ends.push_back({gx * out.z - gz * out.x, gx * out.x + gz * out.z});
+            break;
+        }
+    }
+    const double n = std::max<double>(static_cast<double>(ends.size()), 1.0);
+    double sa = 0.0, sd = 0.0, saa = 0.0, sad = 0.0;
+    for (const auto& [a, d] : ends) sa += a, sd += d, saa += a * a, sad += a * d;
+    const double lean = (n * sad - sa * sd) / std::max(n * saa - sa * sa, 1e-6);
+    double off2 = 0.0, furthest = 0.0;
+    for (const auto& [a, d] : ends) {
+        const double off = d - sd / n - lean * (a - sa / n);
+        off2 += off * off;
+        furthest = std::max(furthest, std::abs(off));
+    }
+    const double spread = std::sqrt(off2 / n);
+    std::printf("    snow at a turned roof 42 m off: ends in %zu of %u columns, %.2f m out from the edge, leaning %.3f, %.3f m from a line (at most %.2f)\n",
+                ends.size(), k_w, sd / n, lean, spread, furthest);
+    GIANT_CHECK(ends.size() > k_w * 9 / 10);
+    GIANT_CHECK(std::abs(lean) < 0.05 && std::abs(sd / n) < 1.0);
+    GIANT_CHECK(spread < 0.15); // (a model of both: 0.07 to 0.10 so, 0.21 to 0.25 with the teeth)
+
+    // 52 m off, half way through the band where the half metre square hands over to the metre one: one line still, not
+    // each square's own beside the other's with half bare ground between. Counted: the part bare pixels a column.
+    frame.view.position = origin + DVec3{0.0, 45.0, 52.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, static_cast<float>(-std::atan(45.0 / 52.0)));
+    for (int i = 0; i < 20; ++i) {
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd != nullptr) {
+            renderer->render(*cmd, target, frame);
+            device->end_frame();
+        }
+    }
+    device->wait_idle();
+    const std::vector<u8> further = device->read_texture(target);
+    GIANT_CHECK(further.size() == p.size());
+    if (further.size() != p.size()) return;
+    const auto far_at = [&](u32 x, u32 y) { return static_cast<double>(further[(usize{y} * k_w + x) * 4 + 1]); };
+    constexpr u32 k_bare_rows = 8; // (the bare strip is some 14 rows deep before the roof hides it)
+    u32 lines = 0, between = 0;
+    for (u32 x = 0; x < k_w; ++x) {
+        const double white = far_at(x, k_h - 1);
+        u32 y = k_h - 1;
+        while (y > k_bare_rows && far_at(x, y) > white * 0.95) --y;
+        if (y <= k_bare_rows) continue;
+        const double bare = far_at(x, y - k_bare_rows);
+        if (bare > white * 5.0 / 6.0) continue;
+        ++lines;
+        for (u32 up = 0; up < k_bare_rows; ++up) {
+            const double share = (far_at(x, y - up) - bare) / (white - bare);
+            between += share > 0.15 && share < 0.85 ? 1u : 0u;
+        }
+    }
+    const double wide = static_cast<double>(between) / std::max(lines, 1u);
+    std::printf("    and 52 m off, where two squares meet: in %u of %u columns, %.2f part bare pixels a column\n", lines, k_w, wide);
+    GIANT_CHECK(lines > k_w * 9 / 10);
+    GIANT_CHECK(wide < 1.8); // (a model of both: 0.8 to 1.0 so, 2.4 to 2.7 with two lines)
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }
 

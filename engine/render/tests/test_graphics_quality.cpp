@@ -218,7 +218,7 @@ std::vector<double> costs(const RenderSettings& s) {
             s.planar_reflection_distance, s.planar_water_distance, s.planar_water_foliage,
             s.far_field_distance,     s.wind_shadow_pages_per_frame, s.planar_water, s.skin_relief,
             s.multisampling, s.glossy_reflections, s.glass_reflections, s.glass_back_walls, s.screen_space_reflections, s.smooth_reflections, s.gi_smooth_cones,
-            s.contact_shadows, s.shadow_softness, s.near_light);
+            s.contact_shadows, s.shadow_softness, s.near_light, s.water_high_clouds);
 }
 // Where more is cheaper (bigger error allowed, smaller shadow tiles sooner).
 std::vector<double> cheaper_when_more(const RenderSettings& s) { return numbers(s.lod_error_pixels, s.local_shadow_small_texels, s.shadow_edge_pixels); }
@@ -264,6 +264,7 @@ GIANT_TEST("graphics: High is the world as authored; Medium and Low only lower c
     GIANT_CHECK(!medium.glossy_reflections && medium.smooth_reflections && medium.contact_shadows);
     GIANT_CHECK(!medium.glass_reflections && !low.glass_reflections);
     GIANT_CHECK(!medium.glass_back_walls && !low.glass_back_walls);
+    GIANT_CHECK(world.water_high_clouds && !medium.water_high_clouds && !low.water_high_clouds);
     GIANT_CHECK(!low.glossy_reflections && !low.contact_shadows && std::abs(low.foliage_distance - 0.4f) < 1e-5f);
     const std::vector<double> lm = cheaper_when_more(low), mm = cheaper_when_more(medium);
     for (usize i = 0; i < lm.size(); ++i) GIANT_CHECK(lm[i] >= mm[i]);

@@ -1824,10 +1824,12 @@ void cs_weather_cover(uint3 id : SV_DispatchThreadID) {
         return;
     }
     const Sky s = load_sky(push.params, push.params_offset);
-    // (One of its two squares: the wide one, or the near one under it, by its first row.)
+    // (One of its three squares, by its first row: the wide one, the near one under it, the middle one.)
     const uint first_row = push.frame_offset;
     const uint2 pixel = uint2(id.x, id.y + first_row);
-    const float2 column = first_row != 0u ? s.cover_near.xy + (float2(id.xy) + 0.5) * k_cover_near
+    const bool middle = first_row == 6u * k_cover_size;
+    const float2 column = middle ? load4(read_buffer(push.params), push.params_offset + k_cover_middle_at).xy + (float2(id.xy) + 0.5) * (2.0 * k_cover_near)
+                        : first_row != 0u ? s.cover_near.xy + (float2(id.xy) + 0.5) * k_cover_near
                                           : s.cover_origin + (float2(id.xy) + 0.5) * (s.cover_size / float(k_cover_size));
     VoxelWorld w;
     w.pool = s.voxel_pool;
@@ -1888,7 +1890,8 @@ void cs_weather_cover(uint3 id : SV_DispatchThreadID) {
     // in a map of its own (`target_b`: surfaces stay as wet and snowy under her as beside
     // her): under a capsule's axis, within its radius of it across the ground. (The axis's
     // height where it passes over the column: the higher end of that stretch.)
-    if (s.cover_bodies != 0u) {
+    // (What falls goes by the other two squares alone.)
+    if (s.cover_bodies != 0u && !middle) {
         const float2 q = column;
         ByteAddressBuffer bodies = read_buffer(push.bodies);
         const uint count = min(s.cover_bodies, k_cover_bodies);
@@ -1932,7 +1935,8 @@ void cs_weather_cover_guide(uint3 id : SV_DispatchThreadID) {
     }
     RWTexture2D<float> cover = write_texture_float(push.target);
     const uint first_row = push.frame_offset;
-    const int round = cover_round(first_row != 0u);
+    const int round = cover_round(first_row == k_cover_size);
+    const uint apart = first_row == 6u * k_cover_size ? 1u : 2u; // (squares from it to each of its guides)
     float highest = -1.0e9;
     float lowest = 1.0e9;
     for (int y = -round; y <= round; ++y) {
@@ -1943,6 +1947,6 @@ void cs_weather_cover_guide(uint3 id : SV_DispatchThreadID) {
             lowest = min(lowest, h);
         }
     }
-    cover[id.xy + uint2(0u, first_row + 2u * k_cover_size)] = highest;
-    cover[id.xy + uint2(0u, first_row + 4u * k_cover_size)] = lowest;
+    cover[id.xy + uint2(0u, first_row + apart * k_cover_size)] = highest;
+    cover[id.xy + uint2(0u, first_row + 2u * apart * k_cover_size)] = lowest;
 }

@@ -21,6 +21,7 @@
 #include "sea_ice.h"
 #include "water.h"
 #include "aurora_map.h"
+#include "high_sun.h"
 #include "bolt_shape.h"
 #include "brdf.h"
 #include "exposure.h"
@@ -496,14 +497,15 @@ static_assert(k_cloud_noise_slices_across * k_cloud_noise_slices_across == k_clo
 constexpr u32 k_cloud_shadow_size = 256;
 constexpr double k_cloud_shadow_metres = 32000.0; // the square the cloud shadow map covers
 // Metres the clouds' billows wrap at: a whole number of each of their repeats (sky_common.slang
-// k_billow_metres 2600, k_billow_detail_metres 420; sky.slang's storms 1800, 900, 720).
+// k_billow_metres 2600, k_billow_detail_metres 420; sky.slang's storms 1800, 900, 720), and of
+// storm_sky's patches (sky_common.slang has the same number).
 constexpr double k_billow_period = 327600.0;
 // Metres blown snow's streaks wrap at along and across the wind: their noises (sky_common.slang
 // weather_surface: their scales are whole tenths of a cell a metre) repeat a whole number of times.
 constexpr double k_drift_period = 40960.0;
 constexpr u32 k_cover_size = 256;        // the cover map (sky_common.slang has the same)
 constexpr double k_cover_near = 0.25;    // metres a texel of its near square (sky_common.slang has the same)
-constexpr u32 k_cover_rows = 6 * k_cover_size; // its two squares, then the highest round each texel of both, then the lowest (sky_common.slang)
+constexpr u32 k_cover_rows = 9 * k_cover_size; // its wide and near squares, the highest round each texel of both, the lowest; then the middle one and its two (sky_common.slang)
 constexpr double k_cover_metres = 256.0; // the square it covers: a metre a texel
 constexpr double k_weather_wrap = 4096.0; // ground patterns repeat this far (sky_common.slang)
 static_assert(k_weather_wrap == gpu::k_grime_wrap, "water.slang takes either wrapped place as the camera's");
@@ -8377,7 +8379,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.planar_depth = data.frame.descriptor;
     // (What the water pass sees of the water, for the choice of a reflector: water_seen.)
     extras.water_seen = m_water_seen.valid() ? m_device.write_descriptor(m_water_seen) : data.frame.descriptor;
-    extras.water_seen_on = (m_water_seen.valid() && frame.settings.water ? 1u : 0u) | ((frame.settings.water_parts_off & k_water_parts) << 8); // (bit 0: counted; from bit 8: the parts left out)
+    extras.water_seen_on = (m_water_seen.valid() && frame.settings.water ? 1u : 0u) | (frame.settings.water_high_clouds ? 2u : 0u) | ((frame.settings.water_parts_off & k_water_parts) << 8); // (bit 0: counted; bit 1: the high clouds mirrored; from bit 8: the parts left out)
     // The shore map: a new one written into the texture not in use (three frames after the last at
     // the soonest: the frames still on the GPU read the other), then that one in use.
     extras.shore = data.frame.descriptor;
@@ -11197,26 +11199,27 @@ bool Renderer::ensure_sky_targets() {
     return true;
 }
 
-// The cover map's two squares round the camera, each snapped to its own texels, and which of them this frame draws.
-void Renderer::place_cover(const DVec3& cam, CoverSquare (&now)[2], bool (&draw)[2]) const {
-    // One of the two is drawn a frame, in turns, so both cost what the wide one alone did; both when there is
-    // none yet, or when the camera has gone past where the one held serves (a jump, a fast flight).
-    const double texels[2] = {k_cover_metres / k_cover_size, k_cover_near};
+// The cover map's squares round the camera, each snapped to its own texels, and which of them this frame draws.
+void Renderer::place_cover(const DVec3& cam, CoverSquare (&now)[k_cover_squares], bool (&draw)[k_cover_squares]) const {
+    // One of them is drawn a frame, in turns (the near one every other), so all cost what the wide one alone did; more when
+    // there is none yet, or when the camera has gone past where the one held serves (a jump, a fast flight).
+    const double texels[k_cover_squares] = {k_cover_metres / k_cover_size, k_cover_near, 2.0 * k_cover_near};
+    const int turn = m_cover_turn % 2 == 1 ? 1 : (m_cover_turn == 2 ? 2 : 0);
     const auto corner = [](double at, double metres) {
         return std::floor((at - 0.5 * metres * k_cover_size) / metres) * metres;
     };
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < k_cover_squares; ++i) {
         now[i] = {corner(cam.x, texels[i]), cam.y, corner(cam.z, texels[i]), true};
-        draw[i] = (i == 1) == m_cover_next;
+        draw[i] = i == turn;
         const CoverSquare& held = m_cover_square[i];
-        const double slack = i == 0 ? 4.0 : 1.0; // metres
+        const double slack = i == 1 ? 1.0 : 4.0; // metres (the middle one is asked to 56 of its 64)
         if (!held.drawn || !(std::abs(held.x - now[i].x) <= slack) || !(std::abs(held.z - now[i].z) <= slack)) draw[i] = true;
     }
 }
 
 // Those drawn are held from now on, and `p` told where both lie.
-void Renderer::hold_cover(gpu::SkyParams& p, const DVec3& cam, const CoverSquare (&now)[2], const bool (&draw)[2]) {
-    for (int i = 0; i < 2; ++i) {
+void Renderer::hold_cover(gpu::SkyParams& p, const DVec3& cam, const CoverSquare (&now)[k_cover_squares], const bool (&draw)[k_cover_squares]) {
+    for (int i = 0; i < k_cover_squares; ++i) {
         if (draw[i]) m_cover_square[i] = now[i];
     }
     p.cover_origin[0] = static_cast<float>(m_cover_square[0].x - cam.x);
@@ -11225,11 +11228,18 @@ void Renderer::hold_cover(gpu::SkyParams& p, const DVec3& cam, const CoverSquare
     p.cover_near[1] = static_cast<float>(m_cover_square[1].z - cam.z);
     p.cover_near[2] = static_cast<float>(m_cover_square[1].y - cam.y);
     p.cover_near[3] = static_cast<float>(m_cover_square[0].y - cam.y);
-    m_cover_next = !m_cover_next;
+    p.cover_middle[0] = static_cast<float>(m_cover_square[2].x - cam.x);
+    p.cover_middle[1] = static_cast<float>(m_cover_square[2].z - cam.z);
+    p.cover_middle[2] = static_cast<float>(m_cover_square[2].y - cam.y);
+    m_cover_turn = (m_cover_turn + 1) % 4;
+}
+
+void Renderer::forget_cover() {
+    for (CoverSquare& c : m_cover_square) c.drawn = false;
 }
 
 // Draws them, and their guides. `to`: the params (and the big bodies, with `bodies`).
-void Renderer::draw_cover(rhi::CommandList& cmd, const gpu::SkyPush& to, const bool (&draw)[2], bool bodies) {
+void Renderer::draw_cover(rhi::CommandList& cmd, const gpu::SkyPush& to, const bool (&draw)[k_cover_squares], bool bodies) {
     gpu::SkyPush push = to;
     const u32 groups = (k_cover_size + 7) / 8;
     cmd.barrier(m_cover, rhi::ResourceState::shader_write);
@@ -11238,9 +11248,9 @@ void Renderer::draw_cover(rhi::CommandList& cmd, const gpu::SkyPush& to, const b
     push.target_b = m_device.write_descriptor(m_cover_falling); // (written only with bodies)
     for (const rhi::PipelineHandle pass : {m_cover_pass, m_cover_guide_pass}) {
         cmd.set_pipeline(pass);
-        for (u32 i = 0; i < 2; ++i) {
+        for (int i = 0; i < k_cover_squares; ++i) {
             if (!draw[i]) continue;
-            push.frame_offset = i * k_cover_size; // (these passes read no frame: the square's first row)
+            push.frame_offset = (i == 2 ? 6u : static_cast<u32>(i)) * k_cover_size; // (these passes read no frame: the square's first row)
             cmd.push(push);
             cmd.dispatch(groups, groups);
         }
@@ -11257,12 +11267,12 @@ bool Renderer::draw_cover_alone(rhi::CommandList& cmd, const FrameData& data, co
     const bool voxels = m_voxels != nullptr && data.voxel_levels.data != nullptr && m_voxels->levels() > 0;
     const bool worn = settings.grime && (data.grime_streaks || (data.grime_ground && m_foliage_heights->tiles() > 0));
     if (!settings.weather_cover || !worn || !voxels || !ensure_sky_targets()) {
-        m_cover_square[0].drawn = m_cover_square[1].drawn = false; // (what it holds goes stale unseen)
+        forget_cover();
         return false;
     }
     gpu::SkyParams p{};
-    CoverSquare now[2];
-    bool draw[2];
+    CoverSquare now[k_cover_squares];
+    bool draw[k_cover_squares];
     place_cover(frame.view.position, now, draw);
     if (m_cover_bodied) draw[0] = draw[1] = true;
     m_cover_bodied = false;
@@ -11279,7 +11289,7 @@ bool Renderer::draw_cover_alone(rhi::CommandList& cmd, const FrameData& data, co
     p.voxel_bricks_per_axis = static_cast<u32>(m_voxels->clipmap().desc().bricks_per_axis);
     params = cmd.upload(bytes_of_one(p));
     if (params.data == nullptr) {
-        m_cover_square[0].drawn = m_cover_square[1].drawn = false; // (not drawn after all)
+        forget_cover(); // (not drawn after all)
         return false;
     }
     gpu::SkyPush push{};
@@ -11626,6 +11636,11 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
                                          : m_high_cloud_rows == 0 ? k_high_cloud_map_size
                                                                   : k_high_cloud_map_hurry);
     p.high_cloud[0] = m_high_cloud_rows + high_cloud_rows == k_high_cloud_map_size ? high_clouds : 0.0f;
+    {
+        // (The moon's `sun_top` is its colour alone: its light at the ground is the measure.)
+        const std::array<float, 3> through = sun_transmittance(k_high_cloud_height, p.sun_direction[1], p.haze);
+        for (u32 c = 0; c < 3; ++c) p.high_sun[c] = p.moon > 0.5f ? p.sun_light[c] : p.sun_top[c] * through[c];
+    }
     // (The northern lights, seen with the stars: read out of their map.)
     AuroraMap aurora_next = m_aurora_kept != nullptr ? *m_aurora_kept : AuroraMap{}; // (kept once this frame draws it)
     AuroraRows aurora_draw;
@@ -11660,10 +11675,10 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     const bool falling = settings.precipitation && (p.rain > 0.0f || p.snow > 0.0f);
     const bool surfaces = settings.wet_surfaces && (p.wetness > 0.0f || p.snow_cover > 0.0f || (p.dust_look >> 24u) > 0u || zone_ground);
     const bool voxels = m_voxels != nullptr && data.voxel_levels.data != nullptr && m_voxels->levels() > 0;
-    // The cover map: a square on the camera snapped to its metre texels. Made from the voxel
+    // The cover map: three squares on the camera, each snapped to its own texels. Made from the voxel
     // world, and from big bodies over it (a giant: not in the voxel world), which shelter too.
-    CoverSquare cover_now[2];
-    bool cover_draw[2];
+    CoverSquare cover_now[k_cover_squares];
+    bool cover_draw[k_cover_squares];
     place_cover(cam, cover_now, cover_draw);
     p.cover_origin[0] = static_cast<float>(cover_now[0].x - cam.x); // (for the bodies' pick: set below by the square held)
     p.cover_origin[1] = static_cast<float>(cover_now[0].z - cam.z);
@@ -11684,11 +11699,11 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     const bool worn = settings.grime && (data.grime_streaks || (data.grime_ground && m_foliage_heights->tiles() > 0));
     const bool cover = settings.weather_cover && (falling || surfaces || weathered || worn || sand) && (voxels || p.cover_bodies != 0);
     if (cover) {
-        if ((p.cover_bodies != 0) != m_cover_bodied) cover_draw[0] = cover_draw[1] = true; // (their map: not kept without them)
+        if ((p.cover_bodies != 0) != m_cover_bodied) cover_draw[0] = cover_draw[1] = true; // (their map: not kept without them; the middle square has none)
         m_cover_bodied = p.cover_bodies != 0;
         hold_cover(p, cam, cover_now, cover_draw);
     } else {
-        m_cover_square[0].drawn = m_cover_square[1].drawn = false; // (what it holds goes stale unseen)
+        forget_cover();
     }
     p.weather_flags = (falling ? 1u : 0u) | (surfaces ? 2u : 0u) | (cover ? 4u : 0u) | (sand ? 8u : 0u) |
                       (static_cast<u32>(fallen_of(frame) * 255.0f + 0.5f) << 24u);
@@ -11742,6 +11757,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     params = cmd.upload(bytes_of_one(p));
     if (params.data == nullptr) {
         m_air_light_on = false;
+        forget_cover(); // (not drawn after all)
         return false; // out of memory: the flat sky this frame
     }
     if (stir) {

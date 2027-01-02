@@ -3645,7 +3645,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   sky_common.slang; a zone's bank by the zone the ray comes to). `weather_light` takes the sun down and
   reddens it by the dust above; dry ground in a wind has streaks of it (as blown snow does: two layers of noise stretched along the wind,
   bent aside by slower noise so they snake, thicker in gusts, their mean where a pixel is too wide for them). In the sky passes a cover map (256^2, a metre a
-  texel round the camera, and the near square below it, r32) marches the voxel world straight down per
+  texel round the camera, the finer near and middle ones below it, r32) marches the voxel world straight down per
   column (from 800 m above, or the coarsest window's top, window by window
   to the finest holding it, so a tower's top is met in the finest voxels
   there: one march from up there stays 8 m wide) and stores the height of what
@@ -3675,8 +3675,9 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   snow on a lake's ice is left out.) The map
   holds a second square under the first, a quarter metre a texel over
   64 m (`k_cover_near`), each on its own grid in the world and drawn
-  every other frame in turns (`Renderer::CoverSquare`; both after a
-  jump), so the two cost what one did. Under them in the same
+  every other frame; a third, half a metre a texel over 128 m, takes turns with
+  the wide one between (`Renderer::CoverSquare`; all after a
+  jump), so they cost what one did. Under them in the same
   texture is their guide (`cs_weather_cover_guide`): the highest and the
   lowest height round each texel, so on flat ground a point over all of
   it is open and one well under it shut after a read or two; only edges
@@ -3684,11 +3685,13 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   texel alone, glass by one gather, `open_sky_glass`.) For surfaces the
   wide square is then read (`open_sky_for`, one gather: how open each of the four
   texels round the point is, blended); all open is the answer.
-  Otherwise, within 28 m the near square is asked at four places
+  (That gather near by only.) Otherwise, within 28 m the near square, to 56 m the middle and then the
+  wide one (each fading into the next over its last metres) is asked at four places
   round the point, and what has most of the metre round it covered is
   shut, so rain and snow end a hand or two inside a roof's edge
-  whichever way it runs, and a wall's foot is not bare; farther off the
-  wide square alone. The edge is ragged by two sizes of noise. What is
+  whichever way it runs, and a wall's foot is not bare. (Farther off one
+  place in the metre squares was asked: a turned house's foot had teeth of bare
+  ground nearly a metre long.) The edge is ragged by two sizes of noise. What is
   low over the point (`k_cover_low` 1.5 m, fading out a metre higher: a
   crate, a car, crates stacked) counts as a thing standing there where
   there is open sky close by; under a ceiling there is none and a table
@@ -3713,7 +3716,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   places let through is taken as cloud light (no sun's disc through them). High clouds
   (`Weather::high_clouds`, 0.3 by default) are one flat
   layer at `k_high_cloud_height` (9 km) behind everything else in the sky
-  (`high_clouds` in sky_common.slang, sky pixels only) of three kinds, as
+  (`high_clouds` in sky_common.slang, sky pixels only; water's mirror has its own short form) of three kinds, as
   cirrus is: feathers (mares' tails), long narrow streaks, and fields of small
   round clouds. Each kind is a texture made from a picture of the real thing
   seen from below (`engine/render/assets/cirrus_*.bc4`, 2048 a side, BC4 with
@@ -8950,7 +8953,12 @@ mirrored is the sky view's table, which holds no clouds: under a cloud
 deck it gives way, by the deck's cover, to a grey as bright as the
 ambient table's light from overhead (which has the deck in it; by night
 the 0.33 of it the clouds are drawn at), so overcast water is grey, not
-the blue of the clear sky behind the clouds (`clouded_sky`, water.slang). Seen from below: W3.
+the blue of the clear sky behind the clouds (`clouded_sky`, water.slang). The
+high clouds are mirrored themselves, each where it stands (`open_sky`,
+`high_clouds_mirrored`: one read a kind and the frame's own sun on them,
+`SkyParams::high_sun`), where the mirror is a fortieth of the pixel or more
+(`RenderSettings::water_high_clouds`, default on, off on Medium and Low: 0.2 ms
+at 4K on an RTX 5090, a lake over half the view). Seen from below: W3.
 
 Lit as the scene is (W2b): the pass reads shading's own extras (the same
 `gpu::ResolveExtras` upload, shading_extras.slang shared with
@@ -14915,7 +14923,8 @@ and load, settings), which also route the real mouse and keys to screens.
   hair's detail and reach, swaying's reach, the far field's start, the LOD
   error) and leave out what costs most for what it shows, priced one by
   one with `tools/graphics_cost_probe.py`: Medium multisampling (edges are
-  smoothed from the finished image alone) and blurred screen reflections;
+  smoothed from the finished image alone), blurred screen reflections, the
+  near light, windows' mirrored views and the high clouds in water;
   Low also reflections of the screen (the voxels' and mirrors' stay; a
   world without the voxels' keeps them), the
   smooth sampling of bounce light and voxel reflections, contact shadows,

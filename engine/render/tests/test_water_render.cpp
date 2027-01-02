@@ -385,6 +385,131 @@ GIANT_TEST("water render: d3d12 shallow water shows its bed, deep water its own 
     device->destroy(target);
 }
 
+GIANT_TEST("water render: d3d12 a still lake mirrors the high clouds over it, each where it stands") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 96, k_h = 96;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A lake 50 m deep to the horizon, looked at level: the sky over the picture's middle, its mirror under it.
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = DVec3{0.0, -50.0, 0.0};
+    instances[0].scale = {40000.0f, 1.0f, 40000.0f};
+    instances[0].always_mesh = true;
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.1f, 0.1f, 0.1f};
+    std::vector<WaterVertex> v;
+    std::vector<u32> idx;
+    square(v, idx, {0.0, 0.0, 0.0}, 5000.0);
+    std::vector<WaterLook> looks(1);
+    looks[0].waves = 0.0f;
+    FrameInput frame = measured_frame();
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.air_light = false;
+    frame.settings.planar_water = false;
+    frame.view.position = {0.0, 3.0, 0.0};
+    frame.view.orientation = Quat{};
+    frame.view.vertical_fov_degrees = 60.0f;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.water_vertices = v;
+    frame.water_indices = idx;
+    frame.water_looks = looks;
+    // (The sun high and behind: no glint in view.)
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.7f, 0.6f});
+    frame.lighting.sun_light = {2.0f, 1.9f, 1.8f};
+    frame.lighting.sky_light = {0.5f, 0.6f, 0.8f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    frame.sky.on = true;
+    frame.sky.sun_top = {3.0f, 3.0f, 3.0f};
+    frame.sky.cloud_cover = 0.0f;
+    frame.sky.time = 10.0;
+    const auto draw = [&](float amount) {
+        frame.sky.high_clouds = amount;
+        for (int i = 0; i < 12; ++i) { // (their map is made in rows over the first frames)
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        std::vector<u8> p = device->read_texture(target);
+        GIANT_CHECK(p.size() == usize{k_w} * k_h * 4);
+        p.resize(usize{k_w} * k_h * 4);
+        return p;
+    };
+    draw(0.7f);
+    const std::vector<u8> bare = draw(0.0f);
+    const std::vector<u8> clouded = draw(0.7f);
+    frame.settings.water_high_clouds = false;
+    const std::vector<u8> left_out = draw(0.7f);
+    const auto added = [&](u32 x, u32 y) {
+        const usize i = (usize{y} * k_w + x) * 4;
+        return static_cast<double>(clouded[i] + clouded[i + 1] + clouded[i + 2] - bare[i] - bare[i + 1] - bare[i + 2]);
+    };
+    // From 4 to 20 degrees off the horizon, place by place against the sky as far over it, and against
+    // that same sky turned left to right: each row less its own mean (up the sky the clouds come out of
+    // the haze as the mirror gets fainter, and those two drowned the places: 0.39 alike in a model, 0.81 so).
+    double n = 0.0, sky = 0.0, lake = 0.0, sky2 = 0.0, lake2 = 0.0, both = 0.0, other = 0.0;
+    for (u32 up = 6; up < 30; ++up) {
+        double sky_row = 0.0, lake_row = 0.0;
+        for (u32 x = 0; x < k_w; ++x) {
+            sky_row += added(x, k_h / 2 - 1 - up) / k_w;
+            lake_row += added(x, k_h / 2 + up) / k_w;
+        }
+        sky += sky_row * k_w;
+        lake += lake_row * k_w;
+        n += k_w;
+        for (u32 x = 0; x < k_w; ++x) {
+            const double a = added(x, k_h / 2 - 1 - up) - sky_row, b = added(x, k_h / 2 + up) - lake_row;
+            sky2 += a * a;
+            lake2 += b * b;
+            both += a * b;
+            other += (added(k_w - 1 - x, k_h / 2 - 1 - up) - sky_row) * b;
+        }
+    }
+    const double spread = std::sqrt(std::max(sky2 * lake2, 1e-9));
+    const double alike = both / spread, turned = other / spread;
+    std::printf("    a still lake: the high clouds add %.1f levels to the sky, %.1f to the lake; alike place by place %.2f, turned left to right %.2f\n",
+                sky / n, lake / n, alike, turned);
+    GIANT_CHECK(sky / n > 6.0);
+    GIANT_CHECK(lake > 0.08 * sky);
+    GIANT_CHECK(alike > 0.5 && alike > turned + 0.2);
+    // Left out by the setting (Medium and Low graphics): the sky keeps them, the lake is the bare sky's.
+    long sky_off = 0, lake_off = 0, lake_on = 0;
+    for (u32 up = 6; up < 30; ++up) {
+        for (u32 x = 0; x < k_w; ++x) {
+            const usize s = (usize{k_h / 2 - 1 - up} * k_w + x) * 4, l = (usize{k_h / 2 + up} * k_w + x) * 4;
+            sky_off += std::abs(int{left_out[s + 1]} - int{clouded[s + 1]});
+            lake_off += std::abs(int{left_out[l + 1]} - int{bare[l + 1]});
+            lake_on += std::abs(int{clouded[l + 1]} - int{bare[l + 1]});
+        }
+    }
+    std::printf("    left out of the lake: the sky %ld levels off in all, the lake %ld from the bare one (%ld with them)\n", sky_off, lake_off, lake_on);
+    GIANT_CHECK(sky_off <= 24L * k_w && lake_on > 0 && lake_off * 4 < lake_on);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("water render: d3d12 far water fades into the fog as the ground does") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
