@@ -1139,7 +1139,7 @@ float3 eclipsed_sun(Sky s, float3 c, float3 dir, float mu, float plain, float ve
 float3 sky_background(Sky s, float3 dir) {
     float3 c = sample_sky(s, dir);
     const float mu = dot(dir, s.sun_direction);
-    const float4 high = high_clouds(s, dir, mu, s.pixel_angle, false);
+    const float4 high = high_clouds(s, dir, mu, s.pixel_angle, false, s.high_clouds > 0.0 ? sky_light_of(s) : float3(0.0, 0.0, 0.0));
     c = lerp(c, high.rgb, high.a);
     float disc = smoothstep(0.99996, 0.99999, mu); // about half a degree across
     if (s.moon > 0.5) {
@@ -1219,49 +1219,55 @@ static const float k_high_cloud_across = 256000.0; // and across them (at 64 km 
 // One kind's ice at `at` (repeats of its texture, `side` metres each), a pixel `metres` of the layer
 // wide: the texture keeps square roots, its smaller copies the roots of the mean, so far off there is
 // as much ice as near and nothing finer than a pixel is read (no shimmer as the wind carries it).
-// `reads`: 2, the same ice spread some six pixels wide under it as well: the threads lie in a soft
+// The same ice spread some six pixels wide lies under it as well: the threads lie in a soft
 // haze of their own, as real ones do (alone they were scratches of white chalk: seen on the owner's card).
-// 1: the ice as fine as the pixel alone (a pixel that water spreads hundreds of metres wide: the two
-// are one there); 0: that soft haze alone.
-float high_cloud_kind(uint kind, float2 at, float side, float metres, uint reads) {
+// x: there; y: that soft haze alone, `step` on, toward the sun. `mirrored` (a pixel that water spreads
+// hundreds of metres wide: the two are one there): one read, and y as x.
+float2 high_cloud_kind(uint kind, float2 at, float2 step, float side, float metres, bool mirrored) {
     const Texture2D<float4> ice = read_texture(kind);
+    const SamplerState wrap = get_sampler(k_sampler_linear_wrap);
     const float level = log2(max(metres * 2048.0 / side, 1.0));
-    const float soft = ice.SampleLevel(get_sampler(k_sampler_linear_wrap), at, reads == 1u ? level : level + 2.5).r;
-    if (reads != 2u) {
-        return soft * soft;
+    const float root = ice.SampleLevel(wrap, at, level).r;
+    if (mirrored) {
+        return root * root;
     }
-    const float root = ice.SampleLevel(get_sampler(k_sampler_linear_wrap), at, level).r;
-    return 0.55 * root * root + 0.45 * soft * soft;
+    const float soft = ice.SampleLevel(wrap, at, level + 2.5).r;
+    const float sunward = ice.SampleLevel(wrap, at + step, level + 2.5).r;
+    return float2(0.55 * root * root + 0.45 * soft * soft, sunward * sunward);
 }
 
 // The ice at a place of the high clouds' frame (`bent`; 256 km a repeat): long streaks, feathers or
 // fields of small round clouds by the map of their kind (`where`, 32 by 37 km), each a texture of its
 // own size turned its own way (whole numbers of the frame all, so they wrap with it; 21 by 18 km,
 // 15.8 km and 9.3 km), of about one mean (the round kind a fifth less: full, its fields were the brightest thing in the sky). `here`: the map there, read once
-// for the place and again used for the place toward the sun (the map's cells are 5 km, that step
-// under 2). Two reads of a kind (fine and soft), of two kinds where they meet.
-float high_cloud_dense(Sky s, float4 here, float2 bent, float metres, uint reads) {
+// for the place and the one `step` on toward the sun (the map's cells are 5 km, that step
+// under 2): x and y. Three reads of a kind, of two kinds where they meet, all asked for together: one
+// after the other, each waited for the last, and the waiting was their cost.
+float2 high_cloud_dense(Sky s, float4 here, float2 bent, float2 step, float metres, bool mirrored) {
     const float round = smoothstep(0.56, 0.66, here.r);
     const float streaks = 1.0 - smoothstep(0.36, 0.46, here.r);
     const float feathers = 1.0 - round - streaks;
     const float2 p = bent + (here.ba - 0.5) * 0.004;
-    float dense = 0.0;
+    float2 dense = float2(0.0, 0.0);
     // (Under a thirtieth of a kind is not read: nearly half the sky read two kinds for a trace of one.)
     if (feathers > 0.03) {
-        dense += feathers * 1.37 * high_cloud_kind(s.high_cloud_kinds.x, float2(p.x * 15.0 + p.y * 6.0, p.y * 15.0 - p.x * 6.0), 15846.0, metres, reads);
+        dense += feathers * 1.37 * high_cloud_kind(s.high_cloud_kinds.x, float2(p.x * 15.0 + p.y * 6.0, p.y * 15.0 - p.x * 6.0),
+                                                   float2(step.x * 15.0 + step.y * 6.0, step.y * 15.0 - step.x * 6.0), 15846.0, metres, mirrored);
     }
     if (streaks > 0.03) {
-        dense += streaks * 1.07 * high_cloud_kind(s.high_cloud_kinds.y, p * float2(12.0, 14.0) + float2(0.3, 0.6), 18286.0, metres, reads);
+        dense += streaks * 1.07 * high_cloud_kind(s.high_cloud_kinds.y, p * float2(12.0, 14.0) + float2(0.3, 0.6), step * float2(12.0, 14.0), 18286.0, metres, mirrored);
     }
     if (round > 0.03) {
-        dense += round * 1.2 * high_cloud_kind(s.high_cloud_kinds.z, float2(p.x * 26.0 + p.y * 9.0, p.y * 26.0 - p.x * 9.0), 9305.0, metres, reads);
+        dense += round * 1.2 * high_cloud_kind(s.high_cloud_kinds.z, float2(p.x * 26.0 + p.y * 9.0, p.y * 26.0 - p.x * 9.0),
+                                                float2(step.x * 26.0 + step.y * 9.0, step.y * 26.0 - step.x * 9.0), 9305.0, metres, mirrored);
     }
     return dense * lerp(0.35, 1.0, smoothstep(0.3, 0.6, here.g));
 }
 
 // (`pixel`: radians of the sky a pixel takes in: s.pixel_angle, more off a surface that spreads it.
-// `mirrored`: in water, faint and smeared: fewer reads, and their own shade as it is on the whole.)
-float4 high_clouds(Sky s, float3 dir, float mu, float pixel, bool mirrored) {
+// `mirrored`: in water, faint and smeared: fewer reads, and their own shade by the ice right there.
+// `overhead`: sky_light_of.)
+float4 high_clouds(Sky s, float3 dir, float mu, float pixel, bool mirrored, float3 overhead) {
     // (Under a shut deck nothing of it shows: not looked up.)
     if (s.high_clouds <= 0.0 || dir.y <= 0.0 || s.cam_alt >= k_high_cloud_height ||
         ((s.flags & 1u) != 0u && s.zone_count == 0u && s.cloud_cover > 0.85)) {
@@ -1298,13 +1304,25 @@ float4 high_clouds(Sky s, float3 dir, float mu, float pixel, bool mirrored) {
     // from nothing.)
     const float broad = map.SampleLevel(wrap, uv * float2(3.0, 5.0) + float2(0.77, 0.45), 0.0).a * 0.55 +
                         map.SampleLevel(wrap, uv * float2(4.0, 3.0) + float2(0.2, 0.9), 0.0).r * 0.45;
+    const float4 here = ice.SampleLevel(wrap, bent * float2(8.0, 7.0) + float2(0.1, 0.3), 0.0);
     const float level = lerp(0.86, 0.06, pow(s.high_clouds, 0.7));
     const float field = saturate(s.high_clouds * 6.5) * smoothstep(level - 0.2, level + 0.4, broad);
     if (field <= 0.0) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
-    const float4 here = ice.SampleLevel(wrap, bent * float2(8.0, 7.0) + float2(0.1, 0.3), 0.0);
-    const float raw = high_cloud_dense(s, here, bent, spans, mirrored ? 1u : 2u);
+    // Its own shade: the sun's light comes through the ice that lies toward the sun (the layer some
+    // 300 m deep: a low sun's light runs kilometres through it), so thick places are greyer and
+    // the edges turned to the sun bright, most at sunset. One more place of the kind's texture read, its soft copy. (A
+    // flat layer lit as a volume, as Horizon Forbidden West's is with four.)
+    const float low = max(s.sun_direction.y, 0.08);
+    const float level_sun = length(s.sun_direction.xz);
+    // (No cut at a sun overhead: the step goes to nothing there by itself; cut off at 0.02 the
+    // whole layer jumped a sixth as the sun passed the zenith: review. One place, 0.6 of the way.)
+    const float2 toward = s.sun_direction.xz * (min(300.0 / low, 3000.0) * saturate(level_sun * 4.0) / max(level_sun, 1e-4));
+    const float2 step_uv = float2(dot(toward, k_high_cloud_way) / k_high_cloud_along,
+                                  dot(toward, float2(-k_high_cloud_way.y, k_high_cloud_way.x)) / k_high_cloud_across);
+    const float2 ices = high_cloud_dense(s, here, bent, step_uv * 0.6, spans, mirrored);
+    const float raw = ices.x;
     // Less of it erodes it softly, the thin ice first (no cut edge: a floor taken off left the
     // feathers' frayed ends hard); near all of it a veil comes in between them (cirrostratus: at 1
     // the feathers alone left half the sky bare, review). (Erosion by the amount, as Horizon
@@ -1322,20 +1340,8 @@ float4 high_clouds(Sky s, float3 dir, float mu, float pixel, bool mirrored) {
     // it cut off on the horizon's line or as the camera climbs to it.
     const float seen = exp(-t * (1.0 + 0.5 * s.haze) / 150000.0) * smoothstep(0.0, 0.04, dir.y) *
                        saturate((k_high_cloud_height - s.cam_alt) / 1500.0);
-    // Its own shade: the sun's light comes through the ice that lies toward the sun (the layer some
-    // 300 m deep: a low sun's light runs kilometres through it), so thick places are greyer and
-    // the edges turned to the sun bright, most at sunset. One more place of the kind's texture read, its soft copy (of two kinds where they meet). (A
-    // flat layer lit as a volume, as Horizon Forbidden West's is with four.)
-    const float low = max(s.sun_direction.y, 0.08);
-    const float level_sun = length(s.sun_direction.xz);
-    // (No cut at a sun overhead: the step goes to nothing there by itself; cut off at 0.02 the
-    // whole layer jumped a sixth as the sun passed the zenith: review. One place, 0.6 of the way.)
-    const float2 toward = s.sun_direction.xz * (min(300.0 / low, 3000.0) * saturate(level_sun * 4.0) / max(level_sun, 1e-4));
-    const float2 step_uv = float2(dot(toward, k_high_cloud_way) / k_high_cloud_along,
-                                  dot(toward, float2(-k_high_cloud_way.y, k_high_cloud_way.x)) / k_high_cloud_across);
-    const float between = mirrored ? dense * 0.8 : high_cloud_dense(s, here, bent + step_uv * 0.6, spans, 0u);
-    const float shade = lerp(0.55, 1.0, exp(-between * field * min(1.0 / low, 6.0) * 1.2 * saturate(level_sun * 4.0)));
-    const float3 lit = s.high_sun * ((0.2 + 0.35 * min(hg_phase(mu, 0.75), 2.0)) * shade) + sky_light_of(s) * 0.15;
+    const float shade = lerp(0.55, 1.0, exp(-ices.y * field * min(1.0 / low, 6.0) * 1.2 * saturate(level_sun * 4.0)));
+    const float3 lit = s.high_sun * ((0.2 + 0.35 * min(hg_phase(mu, 0.75), 2.0)) * shade) + overhead * 0.15;
     // (By night as the rods see it, as the low clouds are: the moon's warm light drew them tan.)
     return float4(night_seen_by(s.night, lit), cover * seen * under_deck * k_high_cloud_most);
 }
