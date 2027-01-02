@@ -43,6 +43,7 @@
 #include "icons.h"
 #include "game_sections.h"
 #include "run_sections.h"
+#include "world_game.h"
 #include "light_sections.h"
 #include "look.h"
 #include "scatter_items.h"
@@ -138,8 +139,13 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_scatter(commands, state, m_scatter_graph), m_unreal(commands, state), m_timeline(commands, state), m_people_editors(commands, state), m_destruction(commands, state), m_assets(commands, state), m_quick(commands, state),
       m_leaks(commands), m_profiler(commands, state), m_weather(commands, state), m_building(commands, state), m_commands_panel(commands, state),
       m_file_menu(commands, state,
-                  {[this] { return work_unsaved(); }, [this] { return m_commands.execute("save_world", ai::Json::object(), {0, true}).ok; },
-                   [this] { return in_world(); }, [this] { m_save_as = true; }}) {
+                  {[this] { return work_unsaved(); }, [this] {
+                       // (A game being played that has changed the level ends first: what is saved is the level.)
+                       if (unsavable_while_played(m_state)) (void)m_commands.execute("play", {{"on", false}}, {0, false});
+                       return m_commands.execute("save_world", ai::Json::object(), {0, true}).ok;
+                   },
+                   [this] { return in_world(); }, [this] { m_save_as = true; }}),
+      m_export(commands, state, {[this] { return work_unsaved(); }, [this] { return in_world(); }, [this] { m_save_as = true; }}) {
     // Every panel, in one list (editor_layout.h): a new one is one more line here (or an add_panel from
     // its own file), and it is in the Window menu, the layouts and list_panels/show_panel by itself.
     add_foliage_card(m_state);
@@ -148,6 +154,7 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
         m_file_menu.add({"Import from Unreal project...", "Brings meshes, trees, materials and textures out of an Unreal project on this computer, ready to place.",
                          [this] { m_unreal.open(); }, {}});
     }
+    m_file_menu.add({"Export game...", "Makes the open world a game in a folder of its own, ready to start on any Windows PC without the editor.", [this] { m_export.open(); }, {}});
     EditorLayout& layout = m_state.layout;
     const auto add = [&layout](const char* name, const char* menu, DockSlot slot, const char* about, std::function<void()> draw,
                                bool open = true) {
@@ -253,6 +260,7 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     for (Placeable& p : default_placeables()) (void)layout.add_placeable(std::move(p));
     add_engine_sections(m_commands, m_state);
     add_game_sections(m_state);
+    add_world_game_sections(m_state);
     add_run_sections(m_state);
     add_water_things(m_state);
     add_light_sections(m_state);
@@ -494,6 +502,7 @@ void EditorPanels::draw(const FrameInfo& frame) {
     }
     draw_questions();
     m_file_menu.draw();
+    m_export.draw();
     draw_noted_tip();
 
     if (!ImGui::IsAnyItemActive()) {
@@ -601,8 +610,8 @@ void EditorPanels::draw_scripts_request() {
     const std::string key = "scripts\n" + file;
     const int pressed = question_window(
         "Load these scripts?", key, question_ready(key, k_scripts_ask_seconds),
-        [&file] {
-            ImGui::TextWrapped("A command asked the editor to load and run the scripts in");
+        [&file, by_world = m_state.scripts_asked_by_world] {
+            ImGui::TextWrapped("%s", by_world ? "The world you opened names these scripts as its game's, to be loaded and run:" : "A command asked the editor to load and run the scripts in");
             ImGui::TextWrapped("%s", file.c_str());
             ImGui::Spacing();
             ImGui::TextWrapped("%s Load it only if it is yours, or you trust who made it. Once you allow it, this file can be "
@@ -4306,6 +4315,10 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
             run("set_render_settings", {{"water", water}});
         }
         ImGui::SeparatorText("C# scripts");
+        if (!m_state.scripts_loaded.empty() && !worlds_own_scripts(m_state)) {
+            if (ImGui::Button("Keep with this world")) run("set_game_rules", {{"scripts", m_state.scripts_loaded}});
+            item_help("Keep with this world", "They load whenever this world is opened, and go along when it is exported as a game.");
+        }
         if (m_state.scripts_loaded.empty()) {
             ImGui::TextDisabled(m_state.dotnet_available ? "None loaded: Commands, load_scripts."
                                                          : ".NET 10 not found: see the log.");

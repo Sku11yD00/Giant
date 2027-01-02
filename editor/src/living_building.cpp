@@ -344,6 +344,21 @@ void note_cuts(const EditorState& state, const Step& step, std::unordered_set<st
     }
 }
 
+// A step of a living building. While a game is played it is done again as it was recorded (its pieces keep their
+// numbers) unless the game changed a living building too: then by its command, on the level's own.
+ai::Change building_change(EditorState& state, std::function<void()> undo, std::function<void()> redo) {
+    ai::Change change = again_change(state, std::move(undo), std::move(redo));
+    change.part = k_living_buildings;
+    return change;
+}
+// (Done again by its command, it waits for what it loads.)
+void again_at_once(const Json& args, CommandContext& context) {
+    if (!args.value("background", false)) return;
+    Json now = args;
+    now.erase("background");
+    context.again_with(std::move(now));
+}
+
 // Takes those of `maybe` away that nothing stands with now, its own part of the command's undo step: after the last
 // building is made, since each was planned with the kits the scene had.
 void drop_unused_cuts(EditorState& state, CommandContext& context, std::unordered_set<std::string> maybe) {
@@ -374,7 +389,7 @@ void drop_unused_cuts(EditorState& state, CommandContext& context, std::unordere
     const auto kept = std::make_shared<const std::vector<std::pair<usize, world::Kit>>>(std::move(out));
     const auto drop = [&state, names = std::move(maybe)] { std::erase_if(state.scene.kits, [&](const world::Kit& k) { return names.contains(k.name); }); };
     drop();
-    context.record(scene_change(
+    context.record(building_change(
         state,
         [&state, kept] {
             for (const auto& [place, kit] : *kept) {
@@ -442,7 +457,7 @@ bool make_step(EditorState& state, CommandContext& context, Step step_in, std::u
         kept->away = state.scene.remove_many(out);
         state.scene.restore_many(std::move(back));
     };
-    context.record(scene_change(
+    context.record(building_change(
         state,
         [&state, kept, put, put_building, swap_away] {
             const u64 was_picked = picked_id(state);
@@ -777,8 +792,16 @@ std::string outline_problem(const std::vector<BuildingPoint>& points) {
 void forget_building_pieces(EditorState& state, CommandContext& context, const std::vector<EntityId>& going) {
     std::optional<std::vector<Building>> before = forget_building_pieces(state.scene, going);
     if (!before) return;
-    context.record(scene_change(
-        state, [&state, was = std::move(*before)] { state.scene.buildings = was; }, [&state, after = state.scene.buildings] { state.scene.buildings = after; }));
+    // (Done again, it asks again: on the level as it is then, without what a game being played took from it.)
+    const auto was = std::make_shared<std::vector<Building>>(std::move(*before));
+    ai::Change change = scene_change(
+        state, [&state, was] { state.scene.buildings = *was; },
+        [&state, was, going] {
+            std::optional<std::vector<Building>> now = forget_building_pieces(state.scene, going);
+            *was = now ? std::move(*now) : state.scene.buildings;
+        });
+    change.part = k_living_buildings;
+    context.record(std::move(change));
 }
 
 std::optional<std::vector<Building>> forget_building_pieces(world::Scene& scene, const std::vector<EntityId>& going) {
@@ -838,6 +861,7 @@ void register_living_building_commands(ai::CommandRegistry& registry, EditorStat
                  b.points.push_back({points[i][0].get<double>() - b.position.x, points[i][2].get<double>() - b.position.z, static_cast<u32>(i + 1)});
              }
              Step step;
+             again_at_once(args, context);
              if (CommandResult r = plan_step(state, std::nullopt, b, false, false, args.value("background", false), step); !r.ok || r.value.contains("loading")) return r;
              const Json notes = step.notes;
              const EntityId picked_before = state.selected;
@@ -848,7 +872,7 @@ void register_living_building_commands(ai::CommandRegistry& registry, EditorStat
              state.building_part = 0;
              state.placed_pick.reset();
              // (Undone: what was picked before.)
-             context.record(scene_change(state, [&state, picked_before] { state.selected = state.scene.find(picked_before) != nullptr ? picked_before : 0; },
+             context.record(building_change(state, [&state, picked_before] { state.selected = state.scene.find(picked_before) != nullptr ? picked_before : 0; },
                                          [&state, id = b.id] {
                                              state.selected = 0;
                                              keep_picked(state, id);
@@ -927,6 +951,7 @@ void register_living_building_commands(ai::CommandRegistry& registry, EditorStat
              if (args.contains("position")) b.position = {args["position"][0].get<double>(), args["position"][1].get<double>(), args["position"][2].get<double>()};
              if (args.contains("yaw")) b.yaw = args["yaw"].get<float>();
              Step step;
+             again_at_once(args, context);
              const CommandResult r = plan_step(state, *had, b, args.value("again", false), args.value("forget", false), args.value("background", false), step);
              if (!r.ok || r.value.contains("loading")) return r;
              const Json notes = step.notes;
@@ -1005,6 +1030,7 @@ void register_living_building_commands(ai::CommandRegistry& registry, EditorStat
                  all.emplace_back(*to, *to);
                  all.back().second.look = from->look;
              }
+             again_at_once(args, context);
              return make_all(all, false, args.value("background", false), context);
          }});
 
@@ -1028,6 +1054,7 @@ void register_living_building_commands(ai::CommandRegistry& registry, EditorStat
                      if (!args.contains("set") || b.look.set == args["set"].get<std::string>()) all.emplace_back(b, b);
                  }
              }
+             again_at_once(args, context);
              return make_all(all, true, args.value("background", false), context);
          }});
 
@@ -1064,6 +1091,7 @@ void register_living_building_commands(ai::CommandRegistry& registry, EditorStat
                  b.position.x += std::ceil((hi - lo + 2.0) / w) * w; // (still on the module's grid)
              }
              Step step;
+             again_at_once(args, context);
              if (CommandResult r = plan_step(state, std::nullopt, b, false, false, args.value("background", false), step); !r.ok || r.value.contains("loading")) return r;
              const std::optional<float> abandoned = common_abandoned(pieces_of_building(state.scene, from->id));
              for (world::Entity& e : step.added) e.material.grime.abandoned = abandoned;
@@ -1075,7 +1103,7 @@ void register_living_building_commands(ai::CommandRegistry& registry, EditorStat
              keep_picked(state, b.id);
              state.building_part = 0;
              state.placed_pick.reset();
-             context.record(scene_change(state, [&state, picked_before] { state.selected = state.scene.find(picked_before) != nullptr ? picked_before : 0; },
+             context.record(building_change(state, [&state, picked_before] { state.selected = state.scene.find(picked_before) != nullptr ? picked_before : 0; },
                                          [&state, id = b.id] {
                                              state.selected = 0;
                                              keep_picked(state, id);

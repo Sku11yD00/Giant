@@ -112,8 +112,8 @@ Json report(const EditorState& state, const Json& args = Json::object()) {
 void put(EditorState& state, CommandContext& context, std::vector<world::TriggerZone> to) {
     std::vector<world::TriggerZone> before = state.scene.triggers;
     state.scene.triggers = to;
-    context.record(scene_change(
-        state, [&state, before = std::move(before)] { state.scene.triggers = before; },
+    context.record(whole_change(
+        state, "triggers", [&state, before = std::move(before)] { state.scene.triggers = before; },
         [&state, to = std::move(to)] { state.scene.triggers = to; }));
 }
 

@@ -1,5 +1,6 @@
 #include "game_menus.h"
 
+#include "audio_state.h"
 #include "checkpoint_state.h"
 
 #include "photo_mode.h"
@@ -132,6 +133,7 @@ const char* screen_of(GameMenus::Menu menu) {
     case GameMenus::Menu::controls: return "menu.controls";
     case GameMenus::Menu::access: return "menu.access";
     case GameMenus::Menu::graphics: return "menu.graphics";
+    case GameMenus::Menu::screen: // (GameMenus::screen_now)
     case GameMenus::Menu::none: break;
     }
     return "";
@@ -196,6 +198,7 @@ Json settings_screen() {
     return menu_screen("menu.settings", {title("{#menu.settings}"),
                                          {{"type", "panel"}, {"size", {0, 12}}},
                                          setting_row("ui_scale", "{#settings.ui_scale_label}", "{settings.ui_scale:2}"),
+                                         setting_row("volume", "{#settings.volume_label}", "{settings.volume}"),
                                          setting_row("fov", "{#settings.fov_label}", "{settings.fov:0}"),
                                          setting_row("look", "{#settings.look_label}", "{settings.look:2}"),
                                          setting_row("stick", "{#settings.stick_label}", "{settings.stick:2}"),
@@ -395,6 +398,7 @@ const char* GameMenus::to_string(Menu menu) {
     case Menu::controls: return "controls";
     case Menu::access: return "access";
     case Menu::graphics: return "graphics";
+    case Menu::screen: return "screen";
     }
     return "none";
 }
@@ -508,6 +512,7 @@ GameMenus::Settings GameMenus::clamped(const Settings& s) {
     Settings out = s;
     out.ui_scale = pick(s.ui_scale, 0.5f, 2.0f, 1.0f);
     out.fov_degrees = pick(s.fov_degrees, 40.0f, 110.0f, 70.0f);
+    out.volume = pick(s.volume, 0.0f, 1.0f, 1.0f);
     out.look_sensitivity = pick(s.look_sensitivity, 0.25f, 4.0f, 1.0f);
     out.stick_sensitivity = pick(s.stick_sensitivity, 0.25f, 4.0f, 1.0f);
     if (static_cast<u32>(s.colour_filter) >= render::k_colour_filter_count) out.colour_filter = render::ColourFilter::none;
@@ -559,6 +564,7 @@ void GameMenus::set_settings(const Settings& s) {
     }
     if (m_state.key_binds != nullptr) m_state.key_binds->keys = m_settings.keys;
     if (m_state.play != nullptr && m_state.play->playing()) m_state.camera.vertical_fov_degrees = m_settings.fov_degrees;
+    if (m_state.audio != nullptr) m_state.audio->set_player_volume(m_settings.volume);
     show_values();
     if (!(m_settings == m_written)) write_later();
 }
@@ -651,7 +657,7 @@ std::string settings_text(const GameMenus::Settings& s) {
     // By hand: a key a line in this order, numbers as a person would write them (1.1, not the float's 1.100000023841858).
     const auto number = [](float v) { return Json(std::round(static_cast<double>(v) * 1000.0) / 1000.0).dump(); };
     const auto flag = [](bool v) { return std::string(v ? "true" : "false"); };
-    return "{\n  \"ui_scale\": " + number(s.ui_scale) + ",\n  \"fov\": " + number(s.fov_degrees) + ",\n  \"look_sensitivity\": " +
+    return "{\n  \"ui_scale\": " + number(s.ui_scale) + ",\n  \"fov\": " + number(s.fov_degrees) + (s.volume == 1.0f ? std::string() : ",\n  \"volume\": " + number(s.volume)) + ",\n  \"look_sensitivity\": " +
            number(s.look_sensitivity) + ",\n  \"fullscreen\": " + flag(s.fullscreen) + ",\n  \"vsync\": " + flag(s.vsync) + ",\n  \"vibration\": " + flag(s.vibration) +
            (s.stick_sensitivity == 1.0f ? std::string() : ",\n  \"stick_sensitivity\": " + number(s.stick_sensitivity)) +
            (s.invert_stick_y ? std::string(",\n  \"invert_stick_y\": true") : std::string()) +
@@ -707,6 +713,7 @@ GameMenus::Settings settings_from_text(std::string_view text, std::vector<std::s
     };
     number("ui_scale", s.ui_scale);
     number("fov", s.fov_degrees);
+    number("volume", s.volume);
     number("look_sensitivity", s.look_sensitivity);
     boolean("fullscreen", s.fullscreen);
     boolean("vsync", s.vsync);
@@ -848,6 +855,8 @@ void GameMenus::open(Menu menu, bool saving) {
     if (menu == Menu::main && !m_state.game_mode) menu = Menu::none; // (the editor has none: its Quit would end the program)
     if (menu == Menu::loading && !m_arriving.on) menu = Menu::none;   // (the menus' own to show: nothing else would end it)
     if (menu != Menu::none && m_menu == Menu::none && m_state.play != nullptr) m_state.play->release_keys();
+    if (!m_own.empty() && m_state.game_ui != nullptr) m_state.game_ui->values.set("menu.open." + m_own, false);
+    m_own.clear();
     m_menu = menu;
     m_saving = saving;
     m_message_key.clear();
@@ -864,6 +873,24 @@ void GameMenus::open(Menu menu, bool saving) {
     if (m_state.game_ui != nullptr && menu != Menu::none) m_state.game_ui->focus(screen_of(menu), {});
     if (menu == Menu::saves || menu == Menu::main) read_slots(); // (the main menu's Continue is the newest of them)
     show_values(); // (shown from the next layout: Down or Tab then focuses its first button)
+}
+
+std::string GameMenus::screen_now() const { return m_menu == Menu::screen ? m_own : std::string(screen_of(m_menu)); }
+
+std::string GameMenus::open_screen(const std::string& screen, bool closable) {
+    if (m_state.game_ui == nullptr || m_state.game_ui->screen(screen) == nullptr) return "no screen \"" + screen + "\"";
+    if (screen.starts_with("menu.")) return "the engine's own menus are opened by `menu`";
+    if (m_arriving.on || m_menu == Menu::main || (m_state.game_mode && (m_state.play == nullptr || !m_state.play->playing())))
+        return "the game is not being played yet (the main menu or the loading screen stands)";
+    open(Menu::none);
+    if (m_state.play != nullptr) m_state.play->release_keys();
+    m_menu = Menu::screen;
+    m_own = screen;
+    m_own_closes = closable;
+    m_state.game_ui->values.set("menu.open." + screen, true);
+    m_state.game_ui->focus(screen, {});
+    show_values();
+    return {};
 }
 
 void GameMenus::read_slots() {
@@ -1004,13 +1031,15 @@ void GameMenus::show_values() {
                                    : std::string());
     }
     v.set("loading.progress", static_cast<double>(m_arriving.progress));
-    // The main menu: the world's name over it, Continue when a game of this world can be loaded, and
+    // The main menu: the game's name over it (else the world's), Continue when a game of this world can be loaded, and
     // what went wrong (not the saves' own "Reading saves...").
-    const std::string world = m_state.world != nullptr ? path_to_utf8(m_state.world->folder().filename()) : std::string();
+    const std::string world = !m_state.scene.game_rules.name.empty() ? m_state.scene.game_rules.name : m_state.world != nullptr ? path_to_utf8(m_state.world->folder().filename()) : std::string();
     v.set("menu.title", world.empty() ? std::string("Giant") : world);
     v.set("menu.continue", !m_reading && !m_newest.empty());
     if (!m_notice_says.empty()) m_notice = with_parts(said(&v, m_notice_says), {{"why", m_notice_why}}); // (in the language as it is now)
-    v.set("menu.message", m_notice);
+    // (A game whose rules do not run says so for as long as its main menu stands: it would play, and never end.)
+    m_problem_shown = m_state.game_problem;
+    v.set("menu.message", m_notice.empty() && !m_problem_shown.empty() ? with_parts(said(&v, "menu.no_scripts"), {{"why", m_problem_shown}}) : m_notice);
     v.set("menu.quit", said(&v, m_state.game_mode ? "menu.quit_to_menu" : "menu.quit_to_editor"));
     v.set("menu.open", m_menu != Menu::none);
     v.set("saves.title", said(&v, m_saving ? "menu.save_game" : "menu.load_game"));
@@ -1027,6 +1056,7 @@ void GameMenus::show_values() {
     }
     v.set("settings.ui_scale", static_cast<double>(m_settings.ui_scale));
     v.set("settings.fov", static_cast<double>(m_settings.fov_degrees));
+    v.set("settings.volume", std::to_string(std::lround(m_settings.volume * 100.0f)) + " %");
     v.set("settings.look", static_cast<double>(m_settings.look_sensitivity));
     v.set("settings.stick", static_cast<double>(m_settings.stick_sensitivity));
     v.set("settings.invert", said(&v, m_settings.invert_stick_y ? "menu.on" : "menu.off"));
@@ -1205,6 +1235,39 @@ void GameMenus::player_travelled() {
     if (m_menu != Menu::none) return; // (travel_player refuses under a menu; a screen standing stands on)
     play->release_keys(); // (no key stays held behind the screen; what set_player_input asked for goes on)
     show_loading();
+}
+
+std::string GameMenus::ask_new_game() {
+    if (m_state.play == nullptr) return "there is no play here";
+    if (m_loading || m_arriving.on) return "a game is being begun or loaded";
+    if (m_state.saves != nullptr && m_state.saves->loading()) return "a game is being loaded";
+    m_new_asked = true;
+    m_new_from = {m_state.scene_generation, m_state.play->playing() ? m_state.play->plays() : 0};
+    return {};
+}
+
+void GameMenus::new_game() {
+    PlayState* play = m_state.play;
+    if (play != nullptr && play->playing()) {
+        play->stop(m_state.camera);
+        m_was_playing = false; // (or the loading screen would be taken for a menu left from the play that ended)
+        // What follows the simulation (use points used, zones entered, people sent) forgets the game that ended
+        // in a frame in which none runs: the next one begins after it. (A game's loading screen is such a frame.)
+        if (!m_state.game_mode) {
+            m_new_view = std::make_unique<EditorCamera>(m_state.camera);
+            view_from_start();
+            m_new_asked = true;
+            m_new_from = {m_state.scene_generation, 0};
+            return;
+        }
+    }
+    const EditorCamera view = m_new_view != nullptr ? *m_new_view : m_state.camera;
+    m_new_view.reset();
+    if (m_state.saves != nullptr) m_state.saves->close(m_state); // the world as it is authored: nothing of a game played before
+    if (m_start != nullptr) m_state.camera = *m_start;
+    view_from_start(); // (the world's start as it is now)
+    if (begin_play() && !m_state.game_mode && play != nullptr) play->return_to(view);
+    else if (!m_state.game_mode) m_state.camera = view;
 }
 
 bool GameMenus::begin_play() {
@@ -1454,13 +1517,8 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
             if (m_state.saves == nullptr || m_reading || m_newest.empty()) return;
             if (!load(std::string(m_newest))) lead(m_message);
         } else if (id == "new") {
-            if (m_state.saves != nullptr) {
-                if (m_state.saves->busy()) return; // (a game still being saved or loaded: once it is done)
-                m_state.saves->close(m_state); // the world as it is authored: nothing of a game played before
-            }
-            if (m_start != nullptr) m_state.camera = *m_start;
-            view_from_start(); // (the world's start as it is now)
-            begin_play();
+            if (m_state.saves != nullptr && m_state.saves->busy()) return; // (a game still being saved or loaded: once it is done)
+            new_game();
         } else if (id == "load") open(Menu::saves, false);
         else if (id == "controls") open(Menu::controls);
         else if (id == "settings") open(Menu::settings);
@@ -1570,6 +1628,9 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
         if (id == "ui_scale.up") s.ui_scale += 0.1f;
         if (id == "fov.down") s.fov_degrees -= 5.0f;
         if (id == "fov.up") s.fov_degrees += 5.0f;
+        // (By tenths, exactly: ten presses from full are silence.)
+        if (id == "volume.down") s.volume = std::round(s.volume * 10.0f - 1.0f) / 10.0f;
+        if (id == "volume.up") s.volume = std::round(s.volume * 10.0f + 1.0f) / 10.0f;
         if (id == "look.down") s.look_sensitivity -= 0.25f;
         if (id == "look.up") s.look_sensitivity += 0.25f;
         if (id == "stick.down") s.stick_sensitivity -= 0.25f;
@@ -1625,11 +1686,22 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
 bool GameMenus::update(const std::vector<platform::InputEvent>& events, float pixels_per_point) {
     PlayState* play = m_state.play;
     GameUi* ui = m_state.game_ui;
+    if (m_new_asked && !(m_state.saves != nullptr && m_state.saves->busy())) { // (one being saved is written first)
+        m_new_asked = false;
+        // (Not one asked for in a game that was stopped since, nor in a scene that is gone.)
+        const std::pair<u64, u64> now{m_state.scene_generation, play != nullptr && play->playing() ? play->plays() : 0};
+        if (now == m_new_from) {
+            if (m_menu != Menu::none) close();
+            new_game();
+        } else {
+            m_new_view.reset();
+        }
+    }
     const bool playing = play != nullptr && play->playing();
     take_read();
     // The game's language changed (picked, or the world's languages): what the menus show in words again.
     if (ui != nullptr && (ui->values.strings() != m_strings_shown ||
-                          m_languages_shown != std::pair{m_state.scene_generation, m_state.scene.languages_revision}))
+                          m_problem_shown != m_state.game_problem || m_languages_shown != std::pair{m_state.scene_generation, m_state.scene.languages_revision}))
         show_values();
     // Play stopped (Quit, a load, a new scene, MCP) or started: a menu open goes.
     // (Not the loading screen over a game being loaded: the load itself stops the play there was and
@@ -1646,6 +1718,7 @@ bool GameMenus::update(const std::vector<platform::InputEvent>& events, float pi
     // Only drawn menus pause the game and take the input (the game UI hidden: Esc stops play).
     const bool can_show = ui != nullptr && ui->showing(m_state);
     if (!can_show && m_menu != Menu::none && playing) close();
+    if (m_menu == Menu::screen && (ui == nullptr || ui->screen(m_own) == nullptr)) close(); // (taken away)
     // The Controls page follows the binds while it is open (bind_key, undo, a load).
     if (m_menu == Menu::controls && m_state.scene.key_binds != m_controls_shown) show_values();
     // Esc in play: the pause menu.
@@ -1688,7 +1761,7 @@ bool GameMenus::update(const std::vector<platform::InputEvent>& events, float pi
 
     if (took) {
         if (!std::isfinite(pixels_per_point) || pixels_per_point <= 0.0f) pixels_per_point = 1.0f;
-        const char* screen = screen_of(m_menu);
+        std::string screen = screen_now();
         for (const platform::InputEvent& e : events) {
             const ui::Vec2 at{e.x * pixels_per_point, e.y * pixels_per_point};
             switch (e.type) {
@@ -1727,7 +1800,9 @@ bool GameMenus::update(const std::vector<platform::InputEvent>& events, float pi
                 case platform::Key::space: ui->activate(screen); break;
                 case platform::Key::pad_b:
                 case platform::Key::escape:
-                    if (m_menu == Menu::pause) close();
+                    if (m_menu == Menu::screen) {
+                        if (m_own_closes) close();
+                    } else if (m_menu == Menu::pause) close();
                     // (The main menu is left by its buttons only; the loading screen when the world is in.)
                     else if (m_menu == Menu::access || m_menu == Menu::graphics) open(Menu::settings); // (the page it was opened from)
                     else if (m_menu != Menu::main && m_menu != Menu::loading) open(before());
@@ -1735,7 +1810,7 @@ bool GameMenus::update(const std::vector<platform::InputEvent>& events, float pi
                 default: break;
                 }
                 if (m_menu == Menu::none) break; // (closed: the rest is play's, next frame)
-                screen = screen_of(m_menu);
+                screen = screen_now();
                 break;
             }
             default: break;

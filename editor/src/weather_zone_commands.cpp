@@ -90,8 +90,8 @@ Json zones_report(const EditorState& state, const std::string& only = {}) {
 void put_zones(EditorState& state, CommandContext& context, std::vector<world::WeatherZone> to) {
     std::vector<world::WeatherZone> before = state.scene.weather_zones;
     state.scene.weather_zones = to;
-    context.record(scene_change(
-        state, [&state, before = std::move(before)] { state.scene.weather_zones = before; },
+    context.record(whole_change(
+        state, "weather zones", [&state, before = std::move(before)] { state.scene.weather_zones = before; },
         [&state, to = std::move(to)] { state.scene.weather_zones = to; }));
 }
 
@@ -117,7 +117,7 @@ void rename_zone(EditorState& state, CommandContext& context, const std::string&
         if (state.weather != nullptr) state.weather->rename_zone(was, *one);
     };
     call(from, to);
-    context.record(scene_change(state, [call, from, to] { call(to, from); }, [call, from, to] { call(from, to); }));
+    context.record(again_change(state, [call, from, to] { call(to, from); }, [call, from, to] { call(from, to); }));
 }
 
 auto find_named(std::vector<world::WeatherZone>& list, const std::string& name) {
@@ -212,6 +212,7 @@ void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& 
              std::vector<world::WeatherZone> to = state.scene.weather_zones;
              auto at = find_named(to, name);
              const bool made = at == to.end();
+             if (made && args.contains("existing")) return CommandResult::failure("the zone is gone"); // (again_with below)
              if (made) {
                  if (to.size() >= world::k_max_weather_zones) {
                      return CommandResult::failure("there are " + std::to_string(world::k_max_weather_zones) +
@@ -282,6 +283,28 @@ void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& 
                      state.weather->change_zone_ground(name, given("wetness", w.wetness), given("snow_cover", w.snow_cover), given("ice", w.ice));
                  }
              }
+             if (made) {
+                 // (Begun where the view was, in the weather there.)
+                 Json filled = args;
+                 if (!args.contains("position")) {
+                     filled["x"] = set.x;
+                     filled["z"] = set.z;
+                 }
+                 if (!args.contains("preset")) {
+                     const world::LocalWeather& w0 = set.weather;
+                     for (const auto& [key, value] : {std::pair{"cloud_cover", w0.cloud_cover}, std::pair{"cloud_density", w0.cloud_density},
+                                                      std::pair{"wind_direction_degrees", w0.wind_direction_degrees}, std::pair{"wind_speed", w0.wind_speed},
+                                                      std::pair{"fog_density", w0.fog_density}, std::pair{"fog_height", w0.fog_height}, std::pair{"haze", w0.haze},
+                                                      std::pair{"dust", w0.dust}, std::pair{"precipitation", w0.precipitation}, std::pair{"temperature", w0.temperature},
+                                                      std::pair{"wetness", w0.wetness}, std::pair{"snow_cover", w0.snow_cover}, std::pair{"ice", w0.ice}})
+                         filled[key] = value;
+                 }
+                 context.again_with(std::move(filled));
+             } else {
+                 Json filled = args;
+                 filled["existing"] = true; // (the game's own goes with the game: none is made of it then)
+                 context.again_with(std::move(filled));
+             }
              if (to != state.scene.weather_zones) put_zones(state, context, std::move(to));
              return CommandResult::success(zone_json(state, set));
          }});
@@ -328,8 +351,8 @@ void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& 
              if (state.weather != nullptr) state.weather->transition_zones_on(args.value("over_seconds", 0.0));
              if (everywhere != before) {
                  state.scene.weather_everywhere = everywhere;
-                 context.record(scene_change(
-                     state, [&state, before] { state.scene.weather_everywhere = before; },
+                 context.record(whole_change(
+                     state, "weather everywhere", [&state, before] { state.scene.weather_everywhere = before; },
                      [&state, everywhere] { state.scene.weather_everywhere = everywhere; }));
              }
              return CommandResult::success(zones_report(state));

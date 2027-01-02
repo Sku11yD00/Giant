@@ -27,6 +27,7 @@
 
 #include "giant/world/scene.h"
 
+#include <functional>
 #include <array>
 #include <deque>
 #include <map>
@@ -49,6 +50,7 @@ std::shared_ptr<const ui::FontFace> read_ui_font(const std::string& path, std::s
 
 class GameUi {
 public:
+    std::function<void(const ui::UiEvent& e)> pressed; // told of each button pressed on a screen of the game's own
     // Its font's atlas uploaded to `device` (null: not drawn: tests).
     // `jobs` (outliving it): what text shows beyond Latin letters is made on them (ui::GlyphMaker), from the
     // engine's font and the system's; null: it draws as '?'.

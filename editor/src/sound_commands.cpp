@@ -112,8 +112,8 @@ Json emitters_report(const EditorState& state, const Json& args = Json::object()
 void put_emitters(EditorState& state, CommandContext& context, std::vector<world::SoundEmitter> to) {
     std::vector<world::SoundEmitter> before = state.scene.sound_emitters;
     state.scene.sound_emitters = to;
-    context.record(scene_change(
-        state, [&state, before = std::move(before)] { state.scene.sound_emitters = before; },
+    context.record(whole_change(
+        state, "sound emitters", [&state, before = std::move(before)] { state.scene.sound_emitters = before; },
         [&state, to = std::move(to)] { state.scene.sound_emitters = to; }));
 }
 
@@ -152,8 +152,8 @@ Json zones_report(const EditorState& state, const Json& args = Json::object()) {
 void put_zones(EditorState& state, CommandContext& context, std::vector<world::ReverbZone> to) {
     std::vector<world::ReverbZone> before = state.scene.reverb_zones;
     state.scene.reverb_zones = to;
-    context.record(scene_change(
-        state, [&state, before = std::move(before)] { state.scene.reverb_zones = before; },
+    context.record(whole_change(
+        state, "reverb zones", [&state, before = std::move(before)] { state.scene.reverb_zones = before; },
         [&state, to = std::move(to)] { state.scene.reverb_zones = to; }));
 }
 

@@ -26,8 +26,9 @@ struct Fixture {
                                       const int before = value;
                                       const int after = args["value"].get<int>();
                                       value = after;
-                                      context.record({[this, before] { value = before; },
-                                                      [this, after] { value = after; }});
+                                      Change change{[this, before] { value = before; }, [this, after] { value = after; }};
+                                      change.run_again = true;
+                                      context.record(std::move(change));
                                       return CommandResult::success({{"value", value}});
                                   }}));
         GIANT_CHECK(registry.add({"get_value", "Reads the value.",
@@ -278,4 +279,72 @@ GIANT_TEST("commands: the change count moves with each command that may change s
     // Recorded or not (game logic), a change is counted.
     GIANT_CHECK(f.registry.execute("set_value", {{"value", 4}}, {0, false}).ok);
     GIANT_CHECK(f.registry.changes() > after_undo + 1);
+}
+
+// What game logic does while a game is played is taken back after it; a person's steps meanwhile stay.
+GIANT_TEST("commands: a play's changes are taken back and a person's edits during it stay") {
+    Fixture f;
+    const ExecuteOptions game{0, false};
+    GIANT_CHECK(f.registry.execute("set_value", {{"value", 5}}).ok);
+    f.registry.keep_play({});
+    GIANT_CHECK(f.registry.execute("set_value", {{"value", 100}}, game).ok && f.registry.execute("set_value", {{"value", 101}}, game).ok);
+    GIANT_CHECK(f.registry.play_changes() == 2 && f.registry.keeping_play());
+    f.registry.take_back_play();
+    GIANT_CHECK(f.value == 5 && !f.registry.keeping_play() && f.registry.play_changes() == 0);
+    GIANT_CHECK(f.registry.undo() && f.value == 0 && f.registry.redo() && f.value == 5);
+    // Edited in the middle of it: the edit stays, and its undo gives the level as it was, not the game's.
+    f.registry.keep_play({});
+    GIANT_CHECK(f.registry.execute("set_value", {{"value", 100}}, game).ok && f.registry.execute("set_value", {{"value", 6}}).ok);
+    GIANT_CHECK(f.registry.execute("set_value", {{"value", 102}}, game).ok);
+    f.registry.take_back_play();
+    GIANT_CHECK(f.value == 6);
+    // A step from before the play undone during it stays undone, and can be redone.
+    f.registry.keep_play({});
+    GIANT_CHECK(f.registry.execute("set_value", {{"value", 100}}, game).ok && f.registry.undo());
+    GIANT_CHECK(f.registry.execute("set_value", {{"value", 103}}, game).ok);
+    f.registry.take_back_play();
+    GIANT_CHECK(f.registry.can_redo() && f.registry.redo() && f.value == 6);
+    // Forgotten: it stays. Without a play nothing is kept.
+    f.registry.keep_play({});
+    GIANT_CHECK(f.registry.execute("set_value", {{"value", 7}}, game).ok);
+    f.registry.forget_play();
+    f.registry.take_back_play();
+    GIANT_CHECK(f.value == 7 && f.registry.execute("set_value", {{"value", 8}}, game).ok && f.registry.play_changes() == 0);
+}
+
+// Thousands of random plays: after each the level is what the person alone would have made of it.
+GIANT_TEST("commands: random play, edits, undos and redos leave what the person's alone would") {
+    u32 seed = 12345;
+    const auto draw = [&seed](u32 n) {
+        seed = seed * 1664525u + 1013904223u;
+        return (seed >> 16) % n;
+    };
+    for (int round = 0; round < 3000; ++round) {
+        Fixture with, alone;
+        const auto step = [&](u32 what, int to, bool playing) {
+            if (what < 4) {
+                GIANT_CHECK(with.registry.execute("set_value", {{"value", to}}).ok && alone.registry.execute("set_value", {{"value", to}}).ok);
+            } else if (what < 6) {
+                (void)with.registry.undo();
+                (void)alone.registry.undo();
+            } else if (what < 7) {
+                (void)with.registry.redo();
+                (void)alone.registry.redo();
+            } else if (playing) {
+                GIANT_CHECK(with.registry.execute("set_value", {{"value", 1000 + to}}, {0, false}).ok);
+            }
+        };
+        for (u32 i = 0, n = draw(6); i < n; ++i) { const u32 what = draw(7); step(what, static_cast<int>(draw(100)), false); }
+        GIANT_CHECK(with.value == alone.value);
+        for (int play = 0; play < 2; ++play) {
+            with.registry.keep_play({});
+            for (u32 i = 0, n = draw(14); i < n; ++i) { const u32 what = draw(12); step(what, static_cast<int>(draw(100)), true); }
+            with.registry.take_back_play();
+            GIANT_CHECK(with.value == alone.value);
+        }
+        while (alone.registry.undo()) {
+            GIANT_CHECK(with.registry.undo() && with.value == alone.value);
+        }
+        GIANT_CHECK(!with.registry.undo());
+    }
 }

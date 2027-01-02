@@ -99,8 +99,8 @@ auto find_set(Sets& sets, const std::string& name) -> decltype(&sets.front()) {
 void put_sets(EditorState& state, CommandContext& context, std::vector<BuildingSet> to) {
     std::vector<BuildingSet> before = state.scene.building_sets;
     state.scene.building_sets = to;
-    context.record(scene_change(
-        state, [&state, before = std::move(before)] { state.scene.building_sets = before; },
+    context.record(whole_change(
+        state, "building sets", [&state, before = std::move(before)] { state.scene.building_sets = before; },
         [&state, to = std::move(to)] { state.scene.building_sets = to; }));
 }
 

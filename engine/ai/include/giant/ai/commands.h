@@ -12,6 +12,7 @@
 
 #include <deque>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -42,6 +43,24 @@ struct [[nodiscard]] CommandResult {
 struct Change {
     std::function<void()> undo;
     std::function<void()> redo;
+    // For what game logic does while a game is played (CommandRegistry::keep_play), when it is taken back:
+    // its undo puts back the whole of what this names ("weather"), however often changes of the same name
+    // came after it, so the first is enough to keep (a script sets the sky each frame). Null: each is kept.
+    const char* whole = nullptr;
+    // It changes entities through world::Scene only, which keeps them as they were itself.
+    bool entities_only = false;
+    // The command may be run again with the same arguments in place of its redo: only what it was told to
+    // change is changed (set_entity), on the thing as it is then.
+    bool run_again = false;
+    // Its undo and redo put another scene there: a game being played ends first (PlayKeeper::end).
+    bool ends_play = false;
+    // Its redo is right as recorded unless the game played changed this too ("ground"): only then is the
+    // command run again (run_again), which for a piece of land takes its time. Null: always run again.
+    const char* part = nullptr;
+    // What its undo puts back, and how that of a later change of the same part joins it: a game that digs all
+    // day keeps each piece of ground once. False: it does not fit, and is kept on its own. Null: never joined.
+    std::shared_ptr<void> kept{};
+    bool (*join)(void* earlier, void* later) = nullptr;
 };
 
 class CommandContext {
@@ -53,6 +72,10 @@ public:
 
     std::vector<Change>& changes() { return m_changes; }
 
+    // What a run again (Change::run_again) is given in place of the arguments: for a command that filled in
+    // what was left out from the view, the player or a tool, which are others by then.
+    void again_with(Json args) { m_again = std::move(args); }
+
     // The run's merge group (ExecuteOptions::merge_group; 0 for none).
     u64 merge_group() const { return m_merge_group; }
     // Whether what this run records joins the newest undo step (the same
@@ -60,12 +83,17 @@ public:
     // A command may then keep one copy of its state per step (a stroke)
     // instead of one per run.
     bool merging() const { return m_merging; }
+    // While a game is played: it changed something since that step's last run, so what this run keeps of how
+    // things were is not that step's (a brush drag begins another record; the step stays one).
+    bool game_between() const { return m_game_between; }
 
 private:
     friend class CommandRegistry;
     std::vector<Change> m_changes;
     u64 m_merge_group = 0;
     bool m_merging = false;
+    bool m_game_between = false;
+    Json m_again; // null: the arguments
 };
 
 struct CommandDesc {
@@ -148,15 +176,60 @@ public:
 
     static constexpr usize k_max_history = 256;
 
+    // Playing leaves the level as it was. From keep_play on, what commands change outside the history (C#
+    // scripts, keys, trigger zones: game logic) is kept, and so is the order of it and the steps a person
+    // does, undoes and redoes meanwhile. take_back_play winds all of it back to the level as the play began
+    // and then does the person's own again on that: an edit made while playing stays, and can be undone.
+    // `entities`, when given, keep themselves (Change::entities_only): told before each command and after it
+    // who changes them, and asked to put them all back once the changes here are undone.
+    enum class By : u8 { nobody, person, game };
+    struct PlayKeeper {
+        std::function<void(By by)> watch;
+        std::function<void()> take_back;
+        // Does again a person's step (entities_only, its command not run again) on the level as it is once the
+        // game's changes are gone: the step with an undo that puts that level back. Nothing: it had nothing
+        // left to change. Empty: its own redo and undo are used.
+        std::function<std::optional<Change>(const Change& step)> again;
+        // `args` of a run that failed on the level without the game's changes, less what is gone (entities of
+        // the game's in "ids"); null: nothing is left, or nothing in them is gone.
+        std::function<Json(const Json& args)> left;
+        // Whether the game has changed none of the entities; they are then forgotten, as they are.
+        std::function<bool()> untouched;
+        std::function<void()> end; // stops the play (Change::ends_play): take_back_play is called by it
+    };
+    void keep_play(PlayKeeper keeper);
+    void take_back_play();
+    // Told by PlayKeeper::take_back: the game changed this part (Change::part) by other commands than its own.
+    // `part`: a literal.
+    void game_changed(std::string_view part) { m_parts.push_back(part); }
+    // The play's changes stay (another scene came meanwhile: they were of the one before).
+    void forget_play();
+    bool keeping_play() const { return m_keeping; }
+    usize play_changes() const { return m_game_changes; } // the game's, kept now (the entities' aside)
+
 private:
     struct Entry {
         HistoryEntry what;
         std::vector<Change> changes;
         u64 merge_group = 0;
         u64 step = 0;
+        std::vector<Change> wound{}; // as the play is wound back: its later changes, undone already
+        std::vector<Json> runs{}; // done while a game is played: what each run of it is run again with (a drag has many)
     };
 
+    bool joins_earlier(const Change& change);  // one the game made before (Change::join)
+    void end_play_for(const Entry& entry); // before its undo or redo
     void drop_history();
+    // What happened while a game is played, in order: a change of its logic, or a person's step done
+    // (with the redo list it ended), undone or redone.
+    struct Happened {
+        enum class What : u8 { game, done, more, undone, redone } what = What::game;
+        Change change{};
+        std::deque<Entry> ended_redo{};
+        usize from = 0; // more: a run joined the newest step after the game changed something, its changes from here on
+    };
+    void happened(Happened::What what, std::deque<Entry> ended_redo = {});
+    void do_again(Entry& entry, const PlayKeeper& keeper); // as the play is wound back: its command run again, else its changes redone
 
     std::vector<CommandDesc> m_commands;
     std::deque<Entry> m_undo; // newest at the back
@@ -164,6 +237,12 @@ private:
     u64 m_steps = 0; // undo steps ever made
     std::deque<Entry> m_redo; // next to redo at the back
     bool m_running = false;   // a command is executing (no nesting)
+    bool m_keeping = false;   // a game is played (keep_play)
+    PlayKeeper m_keeper;
+    std::vector<Happened> m_happened;
+    std::vector<std::string_view> m_whole; // what the game's changes kept put back whole (Change::whole)
+    std::vector<std::string_view> m_parts; // what the game changed (Change::part)
+    usize m_game_changes = 0;
 };
 
 // True for names MCP clients accept: [A-Za-z][A-Za-z0-9_]{0,63}.

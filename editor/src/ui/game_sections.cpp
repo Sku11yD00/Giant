@@ -57,6 +57,9 @@ void player_start(EditorState& state, DetailsEdit& edit) {
     item_help("Start here", "A new game begins where the view is now, looking the way it looks. While playing: where the player stands.");
     if (!start) return;
     ImGui::SameLine();
+    if (ImGui::SmallButton(playing ? "Begin again" : "Play from it")) edit.run("new_game", Json::object());
+    item_help("Play from it", "A new game, as the player gets it: from the start, with nothing of a game played before.");
+    ImGui::SameLine();
     ImGui::BeginDisabled(playing);
     if (ImGui::SmallButton("Look from it")) {
         edit.run("set_camera", {{"position", {start->position.x, start->position.y, start->position.z}}, {"yaw", start->yaw_degrees}, {"pitch", 0.0}});

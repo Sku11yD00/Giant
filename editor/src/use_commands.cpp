@@ -94,8 +94,8 @@ Json report(const EditorState& state, const Json& args = Json::object()) {
 void put(EditorState& state, CommandContext& context, std::vector<world::UsePoint> to) {
     std::vector<world::UsePoint> before = state.scene.uses;
     state.scene.uses = to;
-    context.record(scene_change(
-        state, [&state, before = std::move(before)] { state.scene.uses = before; },
+    context.record(whole_change(
+        state, "use points", [&state, before = std::move(before)] { state.scene.uses = before; },
         [&state, to = std::move(to)] { state.scene.uses = to; }));
 }
 

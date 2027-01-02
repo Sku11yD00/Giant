@@ -56,6 +56,7 @@ bool PlayState::start(world::Scene& scene, EditorCamera& camera, u64 scene_gener
     m_player = m_physics.world().add_character(desc);
     if (m_player == sim::k_no_character) return false;
     ++m_plays;
+    if (begun) begun();
     m_shake = m_shake_coming = 0.0f;
     m_generation = scene_generation;
     m_saved_camera = at != nullptr ? at->returns_to : camera;
@@ -141,6 +142,7 @@ void PlayState::stop(EditorCamera& camera) {
     m_view_back = 0.0f;
     m_physics.set_simulating(m_was_simulating);
     camera = m_saved_camera;
+    if (ended) ended();
 }
 
 void PlayState::handle_input(const std::vector<InputEvent>& events, bool ui_has_keyboard) {
@@ -330,7 +332,7 @@ void PlayState::apply_input() {
     sim::CharacterInput in;
     in.velocity = move * (m_input.sprint ? m_settings.sprint_speed : m_settings.walk_speed);
     in.velocity.y = m_input.up * m_settings.body.swim_speed; // (swimming: up or down)
-    in.climb = m_input.climb;
+    in.climb = m_input.climb && m_climbs;
     m_physics.world().set_character_input(m_player, in);
 }
 

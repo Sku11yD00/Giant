@@ -512,6 +512,7 @@ void GameUi::set_image(const std::string& name, rhi::TextureId texture) {
 void GameUi::queue(const ui::UiEvent& e) {
     while (m_events.size() >= k_max_events) m_events.pop_front();
     m_events.push_back(e);
+    if (pressed && !e.screen.starts_with("menu.")) pressed(e);
 }
 
 std::optional<ui::UiEvent> GameUi::click(ui::Vec2 p) {

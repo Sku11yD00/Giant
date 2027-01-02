@@ -47,6 +47,9 @@ using PersonId = u32; // a person's id (Person, below); 0: none
 constexpr EntityId k_max_any_entity_id = (u64{1} << 53) - 1;
 constexpr EntityId k_person_entity_base = u64{1} << 52;
 constexpr EntityId k_max_entity_id = k_person_entity_base - 1;
+// Those a game makes while it is played (Scene::keep_entities) have ids from here: never one the level has or
+// will have, in cells that are not in as well, so a saved game's things are never taken for the level's own.
+constexpr EntityId k_made_entity_base = EntityId{1} << 51;
 constexpr EntityId person_entity_id(PersonId person) { return k_person_entity_base + person; }
 // The ids from here on are guests' (Scene::put_guest): past every person's.
 constexpr EntityId k_guest_entity_base = k_person_entity_base + (u64{1} << 51);
@@ -1413,6 +1416,29 @@ constexpr double k_min_load_distance = 64.0, k_max_load_distance = 8192.0;
 constexpr double k_min_plant_distance = 128.0, k_max_plant_distance = 16384.0;
 constexpr double k_max_far_distance = 131072.0;
 
+// The game a world is: what it is called when it is exported, the C# scripts that run it, the sounds loaded
+// with it, and how its player moves (set_game_rules). Empty and default: as a world has always been.
+struct GameRules {
+    std::string name;    // the exported game's (empty: asked for)
+    std::string version; // and its version (empty: "1")
+    std::string scripts; // the scripts' assembly, a path from the working folder (empty: none)
+    std::vector<std::string> include; // files and folders its scripts load by name, packed with it
+    struct Sound {
+        std::string name, path; // load_sound's, loaded as the world opens
+        bool operator==(const Sound&) const = default;
+    };
+    std::vector<Sound> sounds;
+    bool climb = true;         // the player climbs walls walked into
+    double walk_speed = 4.0;   // metres a second
+    double run_speed = 8.0;
+    double jump_height = 1.3;  // metres
+    bool operator==(const GameRules&) const = default;
+};
+constexpr double k_max_player_speed = 50.0, k_max_jump_height = 50.0;
+constexpr usize k_max_game_includes = 256, k_max_game_sounds = 256, k_max_game_path = 1024;
+// What is wrong with the rules (a number out of range, a text too long), or nothing.
+std::optional<std::string> game_rules_problem(const GameRules& rules);
+
 // A camera rig (Cinemachine's virtual cameras, s&box's camera components):
 // how the view is set while the world is played, once use_camera_rig turns
 // to it (a game's logic: a key, a trigger zone, a cutscene's event), in
@@ -1997,6 +2023,35 @@ public:
     usize authored() const;
     void clear(); // entities only; lighting, kits, terrain and scatter are kept
 
+    // What a game does to the entities while it is played, taken back after. keep_entities(true): each
+    // entity added, changed or removed from now on is kept as it was before the first time (false: what
+    // follows is not; what is kept stays; `by_game`: counted in entities_by_game). take_back_entities puts all of them as they were, in
+    // their places, and forgets them; forget_entities only forgets. Cost: one copy for each entity
+    // touched, however often. Not those standing for people or guests; a copied or assigned scene keeps none.
+    void keep_entities(bool on, bool by_game = true) {
+        m_keeping = on;
+        m_keeping_games = by_game;
+    }
+    void take_back_entities();
+    void forget_entities();
+    // What is kept, to put back another time (and again): the entities as they were before they were touched.
+    struct Kept {
+        std::optional<Entity> before; // none: it was not there
+        bool by_game = false;
+        bool taken = false;           // it was taken away (else one not here streamed out, as authored)
+    };
+    struct Journal {
+        std::unordered_map<EntityId, Kept> kept;
+        std::vector<EntityId> order; // the list's before the first was taken away
+    };
+    Journal take_journal(); // (and keeps no more)
+    void put_back(Journal journal);
+    usize entities_kept() const { return m_kept.size(); }
+    usize entities_by_game() const { return m_kept_by_game; } // of those, the ones the game itself touched
+    bool game_touched() const { return m_game_touched; }      // ever since keep_entities, also what is gone again
+    bool made_by_game(EntityId id) const; // it was not there before
+    std::vector<EntityId> ids_by_game() const; // them, by id (not in the scene: it took them away)
+
     // Hands over what changed since the last call (kits, lighting and the
     // meshes entities name are not tracked: compare those). A scene
     // made, copied or assigned starts as "all changed".
@@ -2040,6 +2095,7 @@ public:
     std::optional<FallLimit> fall_limit;
     Destruction destruction; // (not tracked: compare)
     RunSettings run;         // (not tracked: compare)
+    GameRules game_rules;    // (not tracked: compare)
     // Camera rigs, by name in the order made (not tracked: compare).
     std::vector<CameraRig> camera_rigs;
     // Keys that run commands while playing, by key (sorted), one a key, at
@@ -2159,12 +2215,22 @@ public:
 
     // The id the next new entity gets.
     EntityId next_id() const { return m_next_id; }
+    // A number for the next one's name ("Cube 12"): its id, or while a game makes things one that goes on from there.
+    u64 next_number() const { return m_keeping && m_keeping_games ? m_next_id + (m_next_made - k_made_entity_base) : m_next_id; }
     // New ids start at `next` or later (ids of deleted entities stay unused).
     void reserve_ids_below(EntityId next) { m_next_id = next > m_next_id ? next : m_next_id; }
 
 private:
     void reindex(usize from);
     void changed(EntityId id);
+    void used(EntityId id) { // (the next new one's is another)
+        // (A game's own put back by an undo is one handed out already; a file's own may have any number.)
+        const bool made = id >= k_made_entity_base && (id < m_next_made || (m_keeping && m_keeping_games));
+        EntityId& next = made ? m_next_made : m_next_id;
+        next = std::max(next, id + 1);
+    }
+    void keep(EntityId id); // before it is changed, added or removed
+    void keep_taken(EntityId id);
     void set_layer(Damage& layer, std::unordered_multimap<EntityId, CellCoord>& index, CellCoord cell,
                    CellDamage damage, bool hold_empty);
 
@@ -2182,6 +2248,7 @@ private:
     std::unordered_map<EntityId, usize> m_index; // id -> place in m_entities
     std::unordered_map<EntityId, Entity> m_guests;
     EntityId m_next_id = 1;
+    EntityId m_next_made = k_made_entity_base;
     Damage m_damage;
     std::unordered_multimap<EntityId, CellCoord> m_kept_kits; // the cells whose damage holds each kit's records
     Damage m_game;
@@ -2189,6 +2256,12 @@ private:
     u64 m_damage_edits = 0;
     u64 m_list_edits = 0;
     SceneChanges m_changes{{}, true};
+    bool m_keeping_games = false;
+    bool m_game_touched = false;
+    usize m_kept_by_game = 0;
+    bool m_keeping = false; // (not copied nor moved with the scene)
+    std::unordered_map<EntityId, Kept> m_kept;
+    std::vector<EntityId> m_kept_order; // the list's order before the first was taken away
     Identity m_identity;
 };
 
@@ -2252,6 +2325,7 @@ struct WorldIndex {
     std::optional<FallLimit> fall_limit;
     Destruction destruction; // (not tracked: compare)
     RunSettings run;         // (not tracked: compare)
+    GameRules game_rules;    // (not tracked: compare)
     std::vector<CameraRig> camera_rigs;
     std::vector<KeyBind> key_binds;
     std::vector<Language> languages;
@@ -2317,6 +2391,10 @@ std::string cell_file_name(CellCoord cell);
 std::string save_world_index(const WorldIndex& world);
 // Replaces `out` only on success; strict, like load_scene.
 std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out);
+
+// Entities alone, wherever they stand, as text and back (a game save's: what the game made of them). Strict.
+std::string save_entities(std::span<const Entity> entities);
+std::optional<LoadError> load_entities(std::string_view text, std::vector<Entity>& out);
 
 // One cell's entities, sorted by id, so an unchanged cell saves the same
 // text, and its terrain tile if it has one ("heights", rows of text as in

@@ -20,6 +20,8 @@ if(GIANT_DOTNET)
             ${PROJECT_SOURCE_DIR}/scripts/Giant.Scripting/Giant.Scripting.csproj
     COMMAND ${dotnet_build} -o ${managed}/samples/HelloGiant
             ${PROJECT_SOURCE_DIR}/scripts/samples/HelloGiant/HelloGiant.csproj
+    COMMAND ${dotnet_build} -o ${managed}/examples/ThreeLanterns
+            ${PROJECT_SOURCE_DIR}/examples/three_lanterns/ThreeLanterns.csproj
     COMMAND ${dotnet_build} -o ${managed}/tests/ScriptTests
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/managed/ScriptTests/ScriptTests.csproj
     COMMAND ${dotnet_build} -o ${managed}/tests/ReloadTests1

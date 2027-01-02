@@ -62,7 +62,7 @@ struct GameInfo {
 };
 inline constexpr std::string_view k_game_file = "game.json";
 // 1 to 64 of letters, digits, spaces, - and _, not starting or ending with a space, and not a name the
-// package's own folders have (world, managed, scripts, D3D12, giant_cache) or Windows keeps for a device.
+// package's own folders have (world, managed, scripts, D3D12, dotnet, giant_cache) or Windows keeps for a device.
 bool game_name_ok(std::string_view name);
 bool game_version_ok(std::string_view version);
 std::string game_info_text(const GameInfo& info);
@@ -96,6 +96,9 @@ struct PackageRequest {
     std::filesystem::path world;          // the world's folder
     std::filesystem::path working;        // the folder the world's paths are from
     std::filesystem::path scripts;        // the scripts' assembly, a .dll (empty: none)
+    std::string world_scripts;            // as the world names its own (normalized): packed as scripts, not as a file it names
+    std::filesystem::path dotnet;         // the .NET to take along with scripts (empty: left out, said) and its
+    std::vector<std::filesystem::path> dotnet_files; // files, from there (script::dotnet_runtime_files; none: not found, said)
     std::vector<std::string> include;     // more files and folders under `working` (a .gltf's files with it)
 };
 struct PackageResult {

@@ -113,6 +113,7 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
     register_audio_commands(registry, state);
     register_save_commands(registry, state);
     register_run_commands(registry, state);
+    register_game_rules_commands(registry, state);
     register_game_ui_commands(registry, state);
     register_package_commands(registry, state);
     register_chat_commands(registry, state);
@@ -254,7 +255,7 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
                               args["b"].get<float>()};
              state.scene.lighting.sky_color = after;
              context.record(
-                 scene_change(state, [&state, before] { state.scene.lighting.sky_color = before; },
+                 whole_change(state, "sky colour", [&state, before] { state.scene.lighting.sky_color = before; },
                               [&state, after] { state.scene.lighting.sky_color = after; }));
              return CommandResult::success(color_to_json(after));
          }});

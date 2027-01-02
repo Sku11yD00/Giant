@@ -16,6 +16,9 @@
 
 namespace giant::editor {
 
+// What a change of one is part of (ai::Change::part).
+inline constexpr const char* k_living_buildings = "living buildings";
+
 const world::Building* find_building(const world::Scene& scene, u64 id);
 // The living building an entity is a piece of (null: none, or one no longer there).
 const world::Building* building_of(const world::Scene& scene, const world::Entity& e);

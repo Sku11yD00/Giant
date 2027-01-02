@@ -18,6 +18,7 @@
 #include "placed_things.h"
 #include "editor_layout.h"
 #include "find_anything.h"
+#include "game_logic.h"
 #include "grid_snap.h"
 #include "mods.h"
 #include "panel_sections.h"
@@ -631,6 +632,8 @@ struct EditorState {
     // Walking the scene as the player (play mode, on the physics); set by
     // main (and tests). Null: play is not available.
     PlayState* play = nullptr;
+    std::function<usize()> play_changes; // how many of the scene's things the game played now has changed (null: none)
+    u64 play_scene_generation = 0; // the scene the play began in (leave_level_as_it_was)
     // Skinned entities playing their clips; set by main (and tests). Null:
     // animation is not available.
     AnimationState* animation = nullptr;
@@ -834,6 +837,17 @@ struct EditorState {
     // for watching the people's day from the editor's own camera. View state.
     bool simulate_clock = false;
     world::RunSettings run_followed; // what follow_run_settings last put in force
+    GameLogic logic;                 // the game's values and what happened in it (game_logic.h)
+    world::GameRules game_followed;  // what follow_game_rules last put in force
+    u64 game_scripts_asked = 0;      // the world session whose scripts were loaded or asked about
+    u64 game_scripts_scene = 0;      // the scene's generation then
+    bool scripts_by_world = false;   // the scripts loaded are so by the world's rules, not by a command
+    bool scripts_asked_by_world = false; // those loading or asked about are
+    struct ScriptsCompared {         // (worlds_own_scripts)
+        std::string loaded, named;
+        bool same = true;
+    } scripts_compared;
+    std::string game_problem;        // why a game's rules do not run, said on its main menu (empty: they do)
     // Whether the clock moves on this frame: in play, and while simulating when that was asked for.
     bool clock_runs(bool playing, bool simulating) const { return playing || (simulate_clock && simulating); }
     // A mod whose scripts a command asked to have allowed, until the person answers in the window (the panels').
@@ -857,6 +871,19 @@ struct EditorState {
 // is still the one they were recorded against (see scene_generation).
 ai::Change scene_change(EditorState& state, std::function<void()> undo,
                         std::function<void()> redo);
+// The same for one that changes entities through the scene only (ai::Change::entities_only), and for one
+// whose undo puts back the whole of what `whole` names (ai::Change::whole), by a command that may be run
+// again with its arguments (ai::Change::run_again).
+ai::Change entity_change(EditorState& state, std::function<void()> undo, std::function<void()> redo);
+ai::Change whole_change(EditorState& state, const char* whole, std::function<void()> undo, std::function<void()> redo);
+// And for one that only may be run again, its undo being of a part (one link, one language).
+ai::Change again_change(EditorState& state, std::function<void()> undo, std::function<void()> redo);
+// Playing leaves the level as it was: what scripts, keys, zones and use points changed in the scene while it
+// was played is taken back as play stops, and a person's own edits meanwhile stay (play_rollback.cpp). Called
+// once; follows PlayState::begun and ended.
+void leave_level_as_it_was(ai::CommandRegistry& registry, EditorState& state);
+// Why the level may not be saved now (a game being played has changed it: that would be saved too), or nothing.
+std::optional<std::string> unsavable_while_played(const EditorState& state);
 
 // Registers every editor command. Asserts on a bad registration (a bug).
 void register_editor_commands(ai::CommandRegistry& registry, EditorState& state);
@@ -875,6 +902,17 @@ void follow_destruction(EditorState& state);
 // a command changes them. Only what changed since the last time: a session's own (set_autosave,
 // set_world_streaming) stays till the scene's is another (run_commands.cpp).
 void follow_run_settings(EditorState& state);
+// The same for its game's rules (world::GameRules): how the player moves, the sounds loaded with it, and its
+// scripts, which are loaded as load_scripts would (asked about in the editor's window first).
+void follow_game_rules(EditorState& state);
+// The scripts loaded, or asked about, for a world that is no longer the one open: their question is withdrawn, and
+// they are asked to unload (true). Called before scripts hear or do anything in a frame.
+bool worlds_scripts_leave(EditorState& state);
+// Whether the scripts loaded are the file the world's rules name (or neither). Cheap each frame.
+bool worlds_own_scripts(EditorState& state);
+void register_game_rules_commands(ai::CommandRegistry& registry, EditorState& state);
+// load_scripts, for a path: what it answers.
+ai::CommandResult request_scripts(EditorState& state, const std::string& path, bool fresh);
 // set_run_settings, get_run_settings (run_commands.cpp).
 void register_run_commands(ai::CommandRegistry& registry, EditorState& state);
 // Glass shatters by itself (world::Destruction::glass_shatters): before simulating starts, every plain box of

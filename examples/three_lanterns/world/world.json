@@ -1,0 +1,347 @@
+{
+  "format": "giant-world",
+  "version": 1,
+  "next_id": 24,
+  "lighting": {
+    "sun_elevation_degrees": 50.0,
+    "sun_azimuth_degrees": 135.0,
+    "sun_color": [
+      1.0,
+      0.949999988079071,
+      0.8799999952316284
+    ],
+    "sun_intensity": 3.0,
+    "sky_color": [
+      0.15000000596046448,
+      0.3400000035762787,
+      0.7099999785423279
+    ],
+    "ground_color": [
+      0.2199999988079071,
+      0.20000000298023224,
+      0.18000000715255737
+    ],
+    "ambient_intensity": 0.6000000238418579,
+    "exposure": 1.0,
+    "eclipse": 0.0
+  },
+  "clock": {
+    "on": true,
+    "hours": 19.5,
+    "day": 172,
+    "latitude": 45.0,
+    "north_degrees": 0.0,
+    "speed": 0.0
+  },
+  "player_start": {
+    "position": [
+      0.0,
+      1.7,
+      16.0
+    ],
+    "yaw": 0.0
+  },
+  "fall_limit": {
+    "height": -5.0,
+    "fade": 0.6000000238418579
+  },
+  "game": {
+    "name": "Three Lanterns",
+    "version": "1",
+    "scripts": "scripts/ThreeLanterns.dll",
+    "sounds": [
+      {
+        "name": "alarm",
+        "path": "assets/alarm.wav"
+      }
+    ],
+    "climb": false
+  },
+  "triggers": [
+    {
+      "name": "goal",
+      "shape": "box",
+      "position": [
+        0.0,
+        1.0,
+        23.0
+      ],
+      "size": [
+        6.0,
+        3.0,
+        4.0
+      ],
+      "who": "player",
+      "on_enter": [
+        {
+          "command": "show_toast",
+          "args": {
+            "text": "The gate"
+          }
+        }
+      ]
+    }
+  ],
+  "uses": [
+    {
+      "name": "lantern-1",
+      "position": [
+        -15.0,
+        1.0,
+        -15.0
+      ],
+      "reach": 2.5,
+      "label": "take the lantern",
+      "actions": [
+        {
+          "command": "play_sound",
+          "args": {
+            "at": [
+              -15,
+              1,
+              -15
+            ],
+            "loudness": 2,
+            "sound": "tone"
+          }
+        }
+      ],
+      "once": true
+    },
+    {
+      "name": "lantern-2",
+      "position": [
+        14.0,
+        3.0,
+        4.0
+      ],
+      "reach": 2.5,
+      "label": "take the lantern",
+      "actions": [
+        {
+          "command": "play_sound",
+          "args": {
+            "at": [
+              14,
+              3,
+              4
+            ],
+            "loudness": 2,
+            "sound": "tone"
+          }
+        }
+      ],
+      "once": true
+    },
+    {
+      "name": "lantern-3",
+      "position": [
+        15.0,
+        1.0,
+        -16.0
+      ],
+      "reach": 2.5,
+      "label": "take the lantern",
+      "actions": [
+        {
+          "command": "play_sound",
+          "args": {
+            "at": [
+              15,
+              1,
+              -16
+            ],
+            "loudness": 2,
+            "sound": "tone"
+          }
+        }
+      ],
+      "once": true
+    }
+  ],
+  "places": [
+    {
+      "name": "a",
+      "position": [
+        -12.0,
+        0.0,
+        -3.0
+      ],
+      "radius": 1.0,
+      "tags": [
+        "beat"
+      ]
+    },
+    {
+      "name": "c",
+      "position": [
+        3.0,
+        0.0,
+        -14.0
+      ],
+      "radius": 1.0,
+      "tags": [
+        "beat"
+      ]
+    }
+  ],
+  "person_looks": [
+    {
+      "name": "guard",
+      "mesh": "assets/guard.glb",
+      "height": 1.0,
+      "material": {
+        "base_color": [
+          0.2199999988079071,
+          0.25999999046325684,
+          0.3199999928474426
+        ],
+        "roughness": 0.8500000238418579,
+        "metallic": 0.0,
+        "emissive": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  ],
+  "people": {
+    "next_id": 3,
+    "list": [
+      [
+        1,
+        "Guard one",
+        "guard",
+        "",
+        -12.0,
+        0.0,
+        -3.0,
+        0.0,
+        2473152308,
+        "",
+        "guard"
+      ],
+      [
+        2,
+        "Guard two",
+        "guard",
+        "",
+        3.0,
+        0.0,
+        -14.0,
+        0.0,
+        1550994225,
+        "",
+        "guard"
+      ]
+    ]
+  },
+  "behaviours": [
+    {
+      "name": "guard",
+      "states": [
+        {
+          "name": "out",
+          "activity": "walk",
+          "at": "place",
+          "place": "a",
+          "speed": 1.600000023841858,
+          "transitions": [
+            {
+              "to": "chase",
+              "when": [
+                {
+                  "is": "sensed",
+                  "kind": "sight"
+                }
+              ]
+            },
+            {
+              "to": "back",
+              "when": [
+                {
+                  "is": "arrived"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "back",
+          "activity": "walk",
+          "at": "place",
+          "place": "c",
+          "speed": 1.600000023841858,
+          "transitions": [
+            {
+              "to": "chase",
+              "when": [
+                {
+                  "is": "sensed",
+                  "kind": "sight"
+                }
+              ]
+            },
+            {
+              "to": "out",
+              "when": [
+                {
+                  "is": "arrived"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "chase",
+          "activity": "hunt",
+          "transitions": [
+            {
+              "to": "out",
+              "when": [
+                {
+                  "is": "alarm_under",
+                  "value": 0.20000000298023224
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "sound_emitters": [
+    {
+      "name": "wind",
+      "sound": "wind",
+      "position": [
+        0.0,
+        3.0,
+        0.0
+      ],
+      "reach": 60.0
+    }
+  ],
+  "meshes": [
+    "assets/guard.glb"
+  ],
+  "cells": [
+    [
+      -1,
+      -1
+    ],
+    [
+      0,
+      -1
+    ],
+    [
+      -1,
+      0
+    ],
+    [
+      0,
+      0
+    ]
+  ]
+}

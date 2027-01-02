@@ -67,7 +67,7 @@ struct EditorState;
 
 class GameMenus {
 public:
-    enum class Menu : u8 { none, pause, saves, settings, main, loading, controls, access, graphics };
+    enum class Menu : u8 { none, pause, saves, settings, main, loading, controls, access, graphics, screen };
     static const char* to_string(Menu menu);
 
     // Its screens loaded on `state.game_ui` (none: nothing shown).
@@ -79,6 +79,7 @@ public:
     struct Settings {
         float ui_scale = 1.0f;          // 0.5 to 2
         float fov_degrees = 70.0f;      // vertical, while playing: 40 to 110
+        float volume = 1.0f;            // how loud all sound is: 0 to 1
         float look_sensitivity = 1.0f;  // 0.25 to 4
         bool fullscreen = false;        // the window borderless over the whole of its screen
         bool vsync = true;              // frames wait for the display (a game: taken up when it next starts)
@@ -164,7 +165,15 @@ public:
 
     // Opens `menu` (saves: `saving` true to save, false to load).
     void open(Menu menu, bool saving = false);
+    // One of the game's own screens as the menu (Menu::screen): the pointer and keys are its, the game stands
+    // still. Empty: it is open; else why not. Esc closes it if `closable`.
+    std::string open_screen(const std::string& screen, bool closable);
+    const std::string& own_screen() const { return m_own; } // (empty: none open)
     void close() { open(Menu::none); }
+    // A new game at the next update, as the main menu's New game: what is played now ends first, and the
+    // level is as it is authored again. In the editor too: play begins at the world's player start, and
+    // ends where the view was. Empty: it will; else why not.
+    std::string ask_new_game();
     Menu menu() const { return m_menu; }
     bool saving() const { return m_saving; }
     // A menu over play: the game stands still.
@@ -297,6 +306,10 @@ private:
 
     EditorState& m_state;
     Menu m_menu = Menu::none;
+    std::string m_own;         // Menu::screen's
+    bool m_own_closes = true;
+    std::string m_problem_shown; // EditorState::game_problem as the main menu says it
+    std::string screen_now() const; // the screen of the menu open now
     bool m_saving = false;
     Settings m_settings;
     // The loading screen (see Loading): what was to come last frame, what has come in since it
@@ -363,6 +376,10 @@ private:
     u64 m_failures_before = 0; // GameSaves::Status::failures when it began
     std::string m_notice;
     std::string m_notice_says, m_notice_why; // (as a string's key and its {why}: lead)
+    void new_game();
+    bool m_new_asked = false; // (ask_new_game)
+    std::pair<u64, u64> m_new_from; // the scene and the play (0: none) it was asked for in
+    std::unique_ptr<EditorCamera> m_new_view; // the editor's view, while a new game waits for the one played to be gone
     std::string m_newest;   // the slot Continue loads (the newest of this world that can be read); empty: none
     std::unique_ptr<EditorCamera> m_start; // a game: the view it opened with (a new game starts there, in a world that names no player start)
 

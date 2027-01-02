@@ -14,6 +14,7 @@
 #include "giant/core/math.h"
 #include "giant/core/types.h"
 
+#include <cmath>
 #include <span>
 #include <vector>
 
@@ -40,6 +41,10 @@ struct FollowSettings {
     // at: a swimmer is far over its way's bed): not come to, however near it is seen from above.
     float storey = 0.0f;
 };
+// How long (x, z) is across the ground. (std::hypot guards against numbers no world has, at twice the time, and a
+// walker among others measures hundreds a step.)
+inline double flat_length(double x, double z) { return std::sqrt(x * x + z * z); }
+inline float flat_length(float x, float z) { return std::sqrt(x * x + z * z); }
 inline constexpr float k_beside = 0.1f;        // metres clear of one standing a place beside it is
 inline constexpr float k_beside_arrive = 0.1f; // metres from such a place it stops (or `arrive`, if less)
 // Metres from the spot a crowd standing round it reaches once one more of `radius` has joined, each

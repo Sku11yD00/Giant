@@ -201,6 +201,7 @@ void register_checkpoint_commands(ai::CommandRegistry& registry, EditorState& st
                  if (args.contains("height")) {
                      f.height = args["height"].get<double>();
                  } else if (!state.scene.fall_limit) {
+                     if (args.contains("existing")) return CommandResult::failure("the limit is gone"); // (again_with below)
                      const bool playing = state.play != nullptr && state.play->playing();
                      const std::optional<sim::CharacterState> c = playing ? state.play->player() : std::nullopt;
                      f.height = (c ? c->position.y : state.camera.position.y) - 100.0;
@@ -218,7 +219,13 @@ void register_checkpoint_commands(ai::CommandRegistry& registry, EditorState& st
              if (to == before) return CommandResult::success(fall_limit_report(state)); // (nothing to undo)
              const auto put = [&state](const std::optional<world::FallLimit>& limit) { state.scene.fall_limit = limit; };
              put(to);
-             context.record(scene_change(state, [put, before] { put(before); }, [put, to] { put(to); }));
+             if (to && !args.contains("height")) {
+                 Json filled = args;
+                 if (before) filled["existing"] = true; // (the game's own goes with the game)
+                 else filled["height"] = to->height; // (from where the player was)
+                 context.again_with(std::move(filled));
+             }
+             context.record(whole_change(state, "fall limit", [put, before] { put(before); }, [put, to] { put(to); }));
              return CommandResult::success(fall_limit_report(state));
          }});
 

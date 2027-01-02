@@ -197,6 +197,30 @@ GIANT_TEST("script host: C# scripts run commands, survive a crash and unload") {
     }
     GIANT_CHECK(logged_fragile);
     GIANT_CHECK(host->load_scripts(scripts)); // (all running again for what follows)
+
+    // What happened in the game, in order, names and values whole; a position is given to a command as [x, y, z].
+    calls.clear();
+    {
+        const std::string longest(5000, 'v');
+        const GameEvent events[] = {{"zone.entered", "gate \xc3\xa9"}, {"game.started", ""}, {"a", longest}, {"b", "x\xff" "y"}};
+        host->game_events(events);
+        GIANT_CHECK(calls.size() == 4);
+        GIANT_CHECK(has("record {\"what\":\"event\",\"name\":\"zone.entered\",\"value\":\"gate \\u00E9\",\"at\":[1.5,2,1000000]}"));
+        GIANT_CHECK(has("\"name\":\"game.started\",\"value\":\"\"") && has("\"value\":\"" + longest + "\"") && has("x\\uFFFDy"));
+        calls.clear();
+        host->game_events({});
+        GIANT_CHECK(calls.empty());
+        std::vector<GameEvent> many(5000, GameEvent{"a", "b"});
+        host->game_events(many);
+        GIANT_CHECK(!calls.empty() && calls.size() <= 5000);
+        calls.clear();
+        const GameEvent bad[] = {{"throw", ""}, {"after", ""}};
+        set_console_logging(false);
+        host->game_events(bad);
+        set_console_logging(true);
+        GIANT_CHECK(calls.empty() && host->running_scripts() == 7); // (the one that threw is stopped: told no more)
+    }
+    GIANT_CHECK(host->load_scripts(scripts));
     calls.clear();
 
     // Assemblies added beside it (mods' scripts): each started, told and unloaded on its own.

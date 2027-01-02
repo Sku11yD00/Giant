@@ -19,6 +19,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace giant::script {
 
@@ -35,6 +36,12 @@ struct PersonEvent {
     std::string_view from;
     std::string_view to;
     double seconds = 0.0; // the simulation's, when it happened
+};
+
+// What happened in the game, told to scripts as Script.OnEvent.
+struct GameEvent {
+    std::string_view name;
+    std::string_view value;
 };
 
 // The C# scripts' memory, as .NET's collector counts it (ScriptHost::memory).
@@ -98,6 +105,9 @@ public:
     // k_most_person_events a call (the rest are not told).
     static constexpr usize k_most_person_events = 1024;
     void person_events(std::span<const PersonEvent> events);
+    // Calls OnEvent on every running script, for each event in order, as person_events does.
+    static constexpr usize k_most_game_events = 1024;
+    void game_events(std::span<const GameEvent> events);
     // Stops and unloads the loaded scripts, if any (not those added).
     void unload_scripts();
     // Loads another script assembly beside those loaded (a mod's scripts)
@@ -135,5 +145,12 @@ private:
 
 // Where .NET would be looked for, for messages and tests.
 std::filesystem::path find_dotnet_root();
+
+// The files of the .NET runtime in `root` that scripts need, each path from `root` (the newest of its host and the
+// newest runtime of version `major`, with its licence): copied into a folder in those places, the folder is a
+// dotnet_root of its own. Empty: that runtime is not there.
+std::vector<std::filesystem::path> dotnet_runtime_files(const std::filesystem::path& root, int major = 10);
+// Whether `root` holds a .NET host at all.
+bool has_dotnet(const std::filesystem::path& root);
 
 } // namespace giant::script

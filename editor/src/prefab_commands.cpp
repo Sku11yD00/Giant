@@ -154,7 +154,7 @@ bool run(EditorState& state, Edit& edit, std::span<const EntityId> remove) {
 }
 
 void record(EditorState& state, CommandContext& context, std::shared_ptr<const Edit> edit) {
-    context.record(scene_change(
+    ai::Change change = scene_change(
         state,
         [&state, edit] {
             std::vector<EntityId> added;
@@ -183,7 +183,9 @@ void record(EditorState& state, CommandContext& context, std::shared_ptr<const E
             }
             if (edit->prefabs_changed) state.scene.prefabs = edit->prefabs_after;
             if (state.scene.find(state.selected) == nullptr) state.selected = 0;
-        }));
+        });
+    change.entities_only = !edit->prefabs_changed;
+    context.record(std::move(change));
 }
 
 // Adds `update` to `edit` (entities to set, remove, add).

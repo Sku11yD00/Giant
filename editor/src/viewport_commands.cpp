@@ -287,7 +287,7 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
              state.placed_pick.reset();
              auto created_ids = std::make_shared<std::vector<EntityId>>();
              for (const Entity& c : *created) created_ids->push_back(c.id);
-             context.record(scene_change(
+             context.record(entity_change(
                  state,
                  [&state, created_ids, selected_before] {
                      state.scene.remove_many(*created_ids);
@@ -387,7 +387,14 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
                          if (Entity* e = state.scene.modify(id)) e->transform = t;
                      }
                  };
-                 context.record(scene_change(state, [put, was] { put(*was); }, [put, now] { put(*now); }));
+                 ai::Change step = entity_change(state, [put, was] { put(*was); }, [put, now] { put(*now); });
+                 step.run_again = true;
+                 Json filled = args; // (with the tool as it was)
+                 filled["step"] = tool.snap_position;
+                 filled["anchor"] = to_string(tool.grid_anchor);
+                 filled["pieces"] = tool.snap_pieces;
+                 context.again_with(std::move(filled));
+                 context.record(std::move(step));
              }
              return CommandResult::success({{"entities", std::move(out)}});
          }});

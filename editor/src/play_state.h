@@ -94,6 +94,7 @@ public:
     void land(const world::Scene& scene, EditorCamera& camera);
     // What stopping goes back to (a game save keeps them).
     const EditorCamera& returns_to() const { return m_saved_camera; }
+    void return_to(const EditorCamera& camera) { m_saved_camera = camera; }
     // A game save's start not put down yet (still placing), else none.
     const std::optional<SavedPlayer>& pending_start() const { return m_start; }
     // Carried again from `feet` (its carrier just put back where a save had
@@ -260,6 +261,18 @@ public:
     // The longest a player is held waiting for them (some never come).
     static constexpr double k_most_placing_seconds = 5.0;
 
+    // How the game's player moves (world::GameRules): metres a second walking, running and pushing off to jump, and
+    // whether walls are climbed at all (set_input's `climb` only within that).
+    void set_rules(float walk, float run, float jump, bool climb) {
+        m_settings.walk_speed = walk;
+        m_settings.sprint_speed = run;
+        m_settings.jump_speed = jump;
+        m_climbs = climb;
+    }
+    // Called as play begins (from start(), before the player is made) and as it ends (at the end of
+    // stop()): what follows a play from its first moment to its last (leave_level_as_it_was).
+    std::function<void()> begun, ended;
+
 private:
     void apply_input();
     // On what is under `eye` (within a kilometre), else hanging from it.
@@ -272,6 +285,7 @@ private:
 
     PhysicsState& m_physics;
     PlayerSettings m_settings;
+    bool m_climbs = true;
     sim::CharacterId m_player = sim::k_no_character;
     u64 m_generation = 0;
     EditorCamera m_saved_camera;

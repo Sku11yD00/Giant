@@ -10,6 +10,8 @@
 
 #include "giant/ai/commands.h"
 #include "giant/ai/json.h"
+#include "giant/script/script_host.h"
+
 #include "giant/core/assert.h"
 #include "giant/core/text.h"
 #include "giant/core/text_files.h"
@@ -269,7 +271,7 @@ bool game_name_ok(std::string_view name) {
         return false;
     // Not what the package's own folders are called, nor a name Windows keeps for a device.
     const std::string lower = ascii_lower(name);
-    for (const std::string_view taken : {"world", "managed", "scripts", "d3d12", "giant_cache", "con", "prn", "aux", "nul"})
+    for (const std::string_view taken : {"world", "managed", "scripts", "d3d12", "dotnet", "giant_cache", "con", "prn", "aux", "nul"})
         if (lower == taken) return false;
     const bool port = lower.size() == 4 && (lower.starts_with("com") || lower.starts_with("lpt")) && lower[3] >= '0' && lower[3] <= '9';
     return !port;
@@ -396,7 +398,7 @@ PackageResult package_game(const PackageRequest& request) {
         return result;
     };
     if (!game_name_ok(request.info.name))
-        return fail("the name is 1 to 64 letters, digits, spaces, - and _, and not world, managed, scripts, D3D12, giant_cache or a "
+        return fail("the name is 1 to 64 letters, digits, spaces, - and _, and not world, managed, scripts, D3D12, dotnet, giant_cache or a "
                     "device's (it names the program)");
     if (!game_version_ok(request.info.version)) return fail("the version is 1 to 32 printable characters");
     if (!fs::is_regular_file(request.world / "world.json", ec)) return fail("no world is saved in " + path_to_utf8(request.world));
@@ -492,6 +494,7 @@ PackageResult package_game(const PackageRequest& request) {
     std::vector<std::string> unread;
     follow_gltf(request.working, named, outside, unread); // (a .gltf asked for names its files too)
     unread.insert(unread.end(), used.unread.begin(), used.unread.end());
+    if (!request.world_scripts.empty()) outside.erase(request.world_scripts);
     if (!outside.empty()) {
         std::string list;
         usize listed = 0;
@@ -503,6 +506,8 @@ PackageResult package_game(const PackageRequest& request) {
                     " files that are not under the working folder, or whose names are not packaged, which a game's folder cannot hold at "
                     "their paths (" + list + (outside.size() > 8 ? ", ..." : "") + "): bring them under it and name them from there");
     }
+    // (The world names its scripts, which go to scripts/: not also to the place they are built in.)
+    if (!request.world_scripts.empty()) named.erase(request.world_scripts);
     for (const std::string& name : named)
         if (!add(request.working / path_from_utf8(name), name)) return fail(why);
     for (const std::string& file : unread) result.notes.push_back(file + " could not be read: the files it names may be missing");
@@ -531,7 +536,20 @@ PackageResult package_game(const PackageRequest& request) {
         result.info.scripts = "scripts/" + name_of(request.scripts);
         if (!plan.by_place.contains(ascii_lower(result.info.scripts))) return fail("the scripts are never part of a game (the chat's own)");
         result.notes.push_back(std::to_string(files.size()) + " files of the scripts' folder are in scripts/ (the assembly and the libraries beside it)");
-        result.notes.emplace_back("scripts need the .NET runtime on the machine the game runs on, and a game runs its scripts unasked");
+        // .NET itself, so that the game runs on a machine that never heard of it.
+        for (const fs::path& file : request.dotnet_files)
+            if (!add(request.dotnet / file, "dotnet/" + slashed(file))) return fail(why);
+        const auto has = [&request](const char* words) { return std::find(request.dotnet_files.begin(), request.dotnet_files.end(), fs::path(words)) != request.dotnet_files.end(); };
+        const bool licensed = has("LICENSE.txt") && has("ThirdPartyNotices.txt");
+        if (!request.dotnet_files.empty()) {
+            result.notes.push_back("the .NET runtime is in dotnet/ (" + std::to_string(request.dotnet_files.size()) +
+                                   (licensed ? " files, with its licence)" : " files; its LICENSE.txt and ThirdPartyNotices.txt were not beside it: add them before you hand the game out)") +
+                                   ": nothing is to be installed where the game runs");
+        } else {
+            result.notes.emplace_back(request.dotnet.empty() ? "the .NET runtime was left out: the game needs .NET 10 installed where it runs"
+                                                             : "no .NET 10 runtime was found to take along: the game needs it installed where it runs");
+        }
+        result.notes.emplace_back("a game runs its scripts unasked");
     }
     if (plan.by_place.contains(ascii_lower(std::string(k_game_file)))) return fail("a file would be the game's own " + std::string(k_game_file));
     if (std::string over = plan.file_as_folder(); !over.empty()) return fail(std::move(over));
@@ -560,24 +578,26 @@ void register_package_commands(ai::CommandRegistry& registry, EditorState& state
         {"package_game",
          "Writes the open world as a game into a new `folder` (it must not be there, or be empty; nothing is written "
          "over): the program under the game's `name` (1 to 64 letters, digits, spaces, - and _; not world, managed, "
-         "scripts, D3D12, giant_cache or a device's name), the files it runs "
+         "scripts, D3D12, dotnet, giant_cache or a device's name; default: the world's own, set_game_rules), the files it runs "
          "with, the C# API, the world as saved (its mods too, not its saves) under world/, every file the world's "
          "text names (meshes, the files a .gltf names, images, grooms) at the path it names it by, the `scripts` "
-         "assembly (a .dll; default: the one loaded) with its .deps.json, its .runtimeconfig.json and the libraries "
+         "assembly (a .dll; default: the world's own, set_game_rules, else the one loaded) with its .deps.json, its .runtimeconfig.json and the libraries "
          "beside it, under scripts/, and game.json (`name`, "
          "`version`, default \"1\", `world`, `scripts`). `include` adds files and folders under the working folder "
-         "that scripts load by name as they run (sounds, screens). That program, started, is the game: it opens "
+         "that scripts load by name as they run (sounds, screens), besides those set_game_rules names. With scripts, the .NET runtime of this machine goes along in dotnet/ "
+         "(unless `dotnet` is false), so the game runs where none is installed. That program, started, is the game: it opens "
          "the world as --game does, with the folder as its working folder, runs its scripts unasked, and keeps its "
          "saves and its textures' cache in the folder. Never packaged: the chat and its key (refused by name). Not "
          "taken along: the saves, the textures' cache, the editor's files. Fails, writing nothing, when two files "
          "would have one place in the folder, or the world has unsaved changes "
          "(save_world first; scripts at work in the editor may keep changing it: unload them and name them with `scripts`) or names a file by an absolute path or one outside the working folder (`error` names "
          "them). Waits on the disk; not while playing. Returns `folder`, `program`, `files`, `bytes`, `game` and `notes`.",
-         Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["folder", "name"],
+         Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["folder"],
              "properties": {"folder": {"type": "string", "minLength": 1, "maxLength": 1024},
                             "name": {"type": "string", "minLength": 1, "maxLength": 64},
                             "version": {"type": "string", "minLength": 1, "maxLength": 32},
                             "scripts": {"type": "string", "maxLength": 1024},
+                            "dotnet": {"type": "boolean", "description": "Take the .NET runtime along when there are scripts (about 75 MB). Default true."},
                             "include": {"type": "array", "maxItems": 256,
                                         "items": {"type": "string", "minLength": 1, "maxLength": 1024}}}})"),
          false,
@@ -595,14 +615,26 @@ void register_package_commands(ai::CommandRegistry& registry, EditorState& state
              std::error_code ec;
              try {
                  request.folder = path_from_utf8(args["folder"].get<std::string>());
-                 request.scripts = path_from_utf8(args.value("scripts", state.scripts_loaded));
+                 // (Those asked for, else those the world is kept with, else those at work in the editor.)
+                 const world::GameRules& kept = state.scene.game_rules;
+                 const std::string scripts = args.value("scripts", !kept.scripts.empty() ? kept.scripts : state.scripts_loaded);
+                 request.scripts = path_from_utf8(scripts);
+                 if (!kept.scripts.empty()) request.world_scripts = MeshLibrary::normalize(kept.scripts);
+                 if (!scripts.empty() && args.value("dotnet", true)) {
+                     request.dotnet = script::find_dotnet_root();
+                     if (request.dotnet.empty()) request.dotnet = "dotnet";
+                     else request.dotnet_files = script::dotnet_runtime_files(request.dotnet);
+                 }
                  request.program = path_from_utf8(state.program);
                  request.managed = path_from_utf8(state.managed_folder);
              } catch (const std::exception&) {
                  return CommandResult::failure("a path is not text");
              }
-             request.info.name = args["name"].get<std::string>();
-             request.info.version = args.value("version", std::string("1"));
+             const world::GameRules& rules = state.scene.game_rules;
+             request.info.name = args.value("name", rules.name);
+             if (request.info.name.empty()) return CommandResult::failure("the game has no name: give `name`, or keep one with the world (set_game_rules)");
+             request.info.version = args.value("version", rules.version.empty() ? std::string("1") : rules.version);
+             request.include = rules.include;
              request.world = w.folder();
              request.working = fs::current_path(ec);
              if (ec) return CommandResult::failure("the working folder cannot be told");

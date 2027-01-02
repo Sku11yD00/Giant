@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The example game's script. `dotnet build -c Release` in this folder makes
+       scripts/ThreeLanterns.dll, which the world names (set_game_rules). -->
+  <PropertyGroup>
+    <OutputPath>scripts/</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <!-- (What is built here is no source of the next build.) -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);scripts/**;exports/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Private=false: scripts use the engine's copy of the API. -->
+    <ProjectReference Include="../../scripts/Giant.Scripting/Giant.Scripting.csproj" Private="false" />
+  </ItemGroup>
+</Project>

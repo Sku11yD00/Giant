@@ -447,8 +447,10 @@ void apply(world::Scene& scene, const PeopleChange& change, bool forward) {
 void commit(EditorState& state, CommandContext& context, PeopleChange change) {
     apply(state.scene, change, true);
     const auto kept = std::make_shared<const PeopleChange>(std::move(change));
-    context.record(scene_change(
-        state, [&state, kept] { apply(state.scene, *kept, false); }, [&state, kept] { apply(state.scene, *kept, true); }));
+    ai::Change step = scene_change(
+        state, [&state, kept] { apply(state.scene, *kept, false); }, [&state, kept] { apply(state.scene, *kept, true); });
+    step.run_again = kept->in.size() == kept->out.size(); // (not where people are made: they would get other numbers)
+    context.record(std::move(step));
 }
 
 usize index_of_place(const std::vector<Place>& places, const std::string& name) {

@@ -120,7 +120,7 @@ void put_animation_files(EditorState& state, CommandContext& context, const std:
         if (state.meshes != nullptr) state.meshes->follow_animations(state.scene);
     };
     put(to);
-    context.record(scene_change(state, [put, before] { put(before); }, [put, to] { put(to); }));
+    context.record(whole_change(state, "animation files", [put, before] { put(before); }, [put, to] { put(to); }));
 }
 
 // The character a command names by `path` (imported if need be, and skinned), or why not.
@@ -519,7 +519,9 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
              set(after);
              // (The same again only starts it over: nothing to undo.)
              if (before != after) {
-                 context.record(scene_change(state, [set, before] { set(before); }, [set, after] { set(after); }));
+                 ai::Change step = entity_change(state, [set, before] { set(before); }, [set, after] { set(after); });
+                 step.run_again = true;
+                 context.record(std::move(step));
              }
              if (state.animation != nullptr && state.meshes != nullptr) {
                  state.animation->follow_now(state.scene, *state.meshes, state.scene.untaken_changes());

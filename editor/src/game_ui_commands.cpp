@@ -105,13 +105,14 @@ const char* type_name(ui::WidgetType t) {
 }
 
 // Every widget as last laid out, in the order written (depth first).
-void widgets_json(const ui::Widget& w, usize depth, Json& out) {
+void widgets_json(const ui::Widget& w, const ui::Values& values, usize depth, Json& out) {
     out.push_back({{"id", w.id},
                    {"type", type_name(w.type)},
                    {"depth", depth},
                    {"shown", w.shown},
                    {"rect", {w.rect.x, w.rect.y, w.rect.w, w.rect.h}}});
-    for (const ui::Widget& c : w.children) widgets_json(c, depth + 1, out);
+    if (!w.text.empty()) out.back()["text"] = ui::fill_text(w.text, values);
+    for (const ui::Widget& c : w.children) widgets_json(c, values, depth + 1, out);
 }
 
 constexpr const char* k_screen_help =
@@ -173,8 +174,8 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
         };
         std::vector<world::UiFont> before = state.scene.ui_fonts;
         apply(to);
-        context.record(scene_change(
-            state, [apply, before = std::move(before)] { apply(before); }, [apply, to = std::move(to)] { apply(to); }));
+        context.record(whole_change(
+            state, "fonts", [apply, before = std::move(before)] { apply(before); }, [apply, to = std::move(to)] { apply(to); }));
     };
     const auto fonts_json = [&state] {
         Json list = Json::array();
@@ -442,7 +443,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
     add(registry,
         {"get_ui_screen",
          "One screen of the game UI as last laid out: `widgets` in the order written (`id`, `type`, `depth`, "
-         "`shown`, `rect` [x, y, w, h] pixels), its `focused` button and `layer`. Laid out only while the game "
+         "`shown`, `rect` [x, y, w, h] pixels, `text` as it reads now), its `focused` button and `layer`. Laid out only while the game "
          "UI is shown (set_game_ui show \"always\" to see it in the editor).",
          Json{{"type", "object"},
               {"additionalProperties", false},
@@ -455,7 +456,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
              const ui::Screen* screen = state.game_ui->screen(name);
              if (screen == nullptr) return CommandResult::failure("no screen \"" + name + "\"");
              Json widgets = Json::array();
-             widgets_json(screen->root(), 0, widgets);
+             widgets_json(screen->root(), state.game_ui->values, 0, widgets);
              return CommandResult::success(
                  {{"name", name}, {"layer", state.game_ui->layer(name)}, {"focused", screen->focused()}, {"widgets", widgets}});
          }});
@@ -604,6 +605,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
             slots.push_back({{"name", slot.name}, {"info", slot.info}, {"of_this_world", slot.of_this_world}});
         const GameMenus::Settings& s = m.settings();
         return Json{{"menu", GameMenus::to_string(m.menu())},
+                    {"screen", m.own_screen()},
                     {"game", state.game_mode},
                     {"saving", m.saving()},
                     {"paused", m.paused()},
@@ -634,6 +636,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
                     {"settings",
                      {{"ui_scale", s.ui_scale},
                       {"fov", s.fov_degrees},
+                      {"volume", s.volume},
                       {"look_sensitivity", s.look_sensitivity},
                       {"fullscreen", s.fullscreen},
                       {"vsync", s.vsync},
@@ -696,7 +699,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
 
     add(registry,
         {"get_menu",
-         "The game's menus over play: `menu` open (none, pause, saves, settings, main, loading, controls, access, graphics; Esc in play opens pause), "
+         "The game's menus over play: `menu` open (none, pause, saves, settings, main, loading, controls, access, graphics, or screen: the game's own `screen`; Esc in play opens pause), "
          "`controls` (what the Controls page lists: the player's own keys, then the world's binds with a label, each `keys` and "
          "`what`, `move` the move's name for the player's moves, `bound` true and `bind` its key as authored for a bind's), "
          "`keys` (each move's keys, \"\" none: forward, back, left, right, run, jump, down), `moved_keys` (the binds the player moved: "
@@ -715,14 +718,14 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
          "back to it; no editor panels are drawn; `notice` is what the main menu says went wrong, as when a game "
          "could not be loaded), `saving` (the saves menu saves, else loads), `paused` (a menu over play: the game stands still), the "
          "saves menu's `slots` (newest first: `name`, `info` date and play time, `of_this_world`) and "
-         "`message`, and `settings` (`ui_scale`, `fov`, `look_sensitivity`, `fullscreen`, `vsync`, the `window`'s "
+         "`message`, and `settings` (`ui_scale`, `fov`, `volume`, `look_sensitivity`, `fullscreen`, `vsync`, the `window`'s "
          "[width, height] in points as last seen while a plain window, `language` the picked one (get_languages), the Accessibility page's "
          "`colour_filter`, `colour_filter_strength`, `subtitles`, `subtitle_size`, `subtitle_background`, `subtitle_names` and `run_toggle`, the Graphics page's "
          "`graphics` (auto or the level picked by hand) and `graphics_level` (the level in use: get_graphics), `kept_in` the file a game keeps them in, "
          "empty in the editor, and what the program has now: `fullscreen_now` its window's, `vsync_now` as it "
          "started). Its buttons are on the screens "
          "menu.pause (resume, save, load, respawn: back to the last checkpoint, photo, controls, settings, quit), menu.controls (key.<move>.0 and .1, bind.0 to bind.23, reset, back), menu.saves (slot.0 to slot.7, new, back) and "
-         "menu.settings (ui_scale.down/up, fov.down/up, look.down/up, fullscreen.toggle, vsync.toggle, language.toggle, graphics, access, back), "
+         "menu.settings (ui_scale.down/up, fov.down/up, volume.down/up, look.down/up, fullscreen.toggle, vsync.toggle, language.toggle, graphics, access, back), "
          "menu.graphics (quality.down/up: a level by hand, one step from the one in use; detect: Auto, picked anew; back; get_graphics) and "
          "menu.access (filter.toggle, strength.down/up, subtitles.toggle, subtitle_size.down/up, subtitle_back.down/up, names.toggle, run.toggle, back): press them with ui_click.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
@@ -738,17 +741,27 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
          "pause, saves (`saving` true to save, default false to load: the slots are read now), settings, controls (the player's keys and the world's labelled binds) "
          "or access (the settings' Accessibility page: colour-blind filter, subtitles, run pressed once; back goes to settings) "
          "or graphics (the settings' Graphics page: the quality level; back goes to settings). "
-         "Over play it pauses the game. Returns get_menu.",
+         "With `menu` \"screen\", a `screen` of the game's own (ui_set_screen) is the menu: the pointer and the keys are its (Up, Down, Tab, Enter, "
+         "a gamepad's), the game stands still, and its buttons are told to the scripts (ui.pressed, get_ui_events); Esc closes it unless `closable` is "
+         "false; the value menu.open.<screen> is true while it is open (for its `visible`). Over play it pauses the game. Returns get_menu.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", Json::array({"menu"})},
               {"properties",
-               {{"menu", {{"type", "string"}, {"enum", Json::array({"none", "pause", "saves", "settings", "controls", "access", "graphics"})}}},
-                {"saving", {{"type", "boolean"}}}}}},
+               {{"menu", {{"type", "string"}, {"enum", Json::array({"none", "pause", "saves", "settings", "controls", "access", "graphics", "screen"})}}},
+                {"saving", {{"type", "boolean"}}},
+                {"screen", {{"type", "string"}, {"minLength", 1}, {"maxLength", 64}}},
+                {"closable", {{"type", "boolean"}, {"description", "Esc closes the game's own screen. Default true."}}}}}},
          false,
          [&state, menu_json](const Json& args, CommandContext&) {
              if (state.menus == nullptr) return CommandResult::failure("the game's menus are not available");
              const std::string m = args["menu"].get<std::string>();
+             if ((m == "screen") != args.contains("screen")) return CommandResult::failure("menu \"screen\" goes with the `screen` to open, and no other does");
+             if (m == "screen") {
+                 if (std::string why = state.menus->open_screen(args["screen"].get<std::string>(), args.value("closable", true)); !why.empty())
+                     return CommandResult::failure(why);
+                 return CommandResult::success(menu_json());
+             }
              state.menus->open(m == "pause"      ? GameMenus::Menu::pause
                                : m == "saves"    ? GameMenus::Menu::saves
                                : m == "settings" ? GameMenus::Menu::settings
@@ -761,10 +774,21 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
          }});
 
     add(registry,
+        {"new_game",
+         "Begins the game anew with the next frame, as the main menu's New game: what is played now ends, the level is as it is authored again, "
+         "the game's values are forgotten, and play begins at the world's player start (set_player_start). For a script's \"Try again\", and to play "
+         "from the start in the editor (`play` begins under the view). The scripts are told game.stopped and game.started. Not undoable. Returns `asked`.",
+         Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}}, false,
+         [&state](const Json&, CommandContext&) {
+             if (state.menus == nullptr) return CommandResult::failure("the game's menus are not available");
+             if (std::string why = state.menus->ask_new_game(); !why.empty()) return CommandResult::failure(why);
+             return CommandResult::success({{"asked", true}});
+         }});
+    add(registry,
         {"set_game_settings",
          "The player's settings (as the settings menu sets them; they last while the program runs, and a "
          "game keeps them between runs as text: get_menu's `settings.kept_in`): `ui_scale` "
-         "(0.5 to 2, times the window's), `fov` (vertical degrees while playing, 40 to 110), "
+         "(0.5 to 2, times the window's), `fov` (vertical degrees while playing, 40 to 110), `volume` (how loud all sound is, 0 to 1), "
          "(`fullscreen` and `vsync` are a game's: the editor shows them and leaves its own window and frames as they are) "
          "`look_sensitivity` (mouse look speed, 0.25 to 4), `fullscreen` (the window borderless over its "
          "whole screen, at once), `vsync` (taken up when the program next starts) and `language` (a code of "
@@ -779,6 +803,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
               {"properties",
                {{"ui_scale", {{"type", "number"}, {"minimum", 0.5}, {"maximum", 2}}},
                 {"fov", {{"type", "number"}, {"minimum", 40}, {"maximum", 110}}},
+                {"volume", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
                 {"look_sensitivity", {{"type", "number"}, {"minimum", 0.25}, {"maximum", 4}}},
                 {"fullscreen", {{"type", "boolean"}}},
                 {"vsync", {{"type", "boolean"}}},
@@ -805,6 +830,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
              }
              s.ui_scale = args.value("ui_scale", s.ui_scale);
              s.fov_degrees = args.value("fov", s.fov_degrees);
+             s.volume = args.value("volume", s.volume);
              s.look_sensitivity = args.value("look_sensitivity", s.look_sensitivity);
              s.fullscreen = args.value("fullscreen", s.fullscreen);
              s.vsync = args.value("vsync", s.vsync);

@@ -155,8 +155,8 @@ std::string second_sea(const Waters& waters, const Water& w, const std::string& 
 }
 
 void record(EditorState& state, CommandContext& context, Waters before, Waters after) {
-    context.record(scene_change(
-        state, [&state, before = std::move(before)] { state.scene.water = before; },
+    context.record(whole_change(
+        state, "water", [&state, before = std::move(before)] { state.scene.water = before; },
         [&state, after = std::move(after)] { state.scene.water = after; }));
 }
 

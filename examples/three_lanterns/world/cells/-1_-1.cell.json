@@ -1,0 +1,104 @@
+{
+  "format": "giant-cell",
+  "version": 1,
+  "cell": [
+    -1,
+    -1
+  ],
+  "entities": [
+    {
+      "id": 8,
+      "name": "Inner wall 1",
+      "visible": true,
+      "shape": "cube",
+      "position": [
+        -8.0,
+        1.5,
+        -8.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        12.0,
+        3.0,
+        1.0
+      ],
+      "material": {
+        "base_color": [
+          0.47999998927116394,
+          0.5,
+          0.550000011920929
+        ],
+        "roughness": 0.5,
+        "metallic": 0.0,
+        "emissive": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": 20,
+      "name": "Lantern 1",
+      "visible": true,
+      "shape": "sphere",
+      "position": [
+        -15.0,
+        1.0,
+        -15.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        0.4000000059604645,
+        0.4000000059604645,
+        0.4000000059604645
+      ],
+      "material": {
+        "base_color": [
+          1.0,
+          0.699999988079071,
+          0.30000001192092896
+        ],
+        "roughness": 0.5,
+        "metallic": 0.0,
+        "emissive": [
+          1.0,
+          0.6000000238418579,
+          0.20000000298023224
+        ]
+      },
+      "lamp": {
+        "on": true,
+        "kind": "point",
+        "color": [
+          1.0,
+          0.699999988079071,
+          0.3499999940395355
+        ],
+        "intensity": 6.0,
+        "range": 10.0,
+        "offset": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "inner_degrees": 30.0,
+        "outer_degrees": 45.0,
+        "source_radius": 0.05000000074505806,
+        "shadows": true,
+        "shadow_near": 0.10000000149011612
+      },
+      "body": "none"
+    }
+  ]
+}

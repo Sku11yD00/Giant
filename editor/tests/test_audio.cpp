@@ -8,6 +8,8 @@
 
 #include "giant_test.h"
 
+#include "giant/core/text.h"
+
 #include "giant/audio/lipsync.h"
 #include "giant/audio/sounds.h"
 #include "giant/world/scene.h"
@@ -211,7 +213,26 @@ GIANT_TEST("editor audio: record_audio writes what arrives when; load_sound read
 
     r = f.run("load_sound", {{"name", "shot_in_valley"}, {"path", path}});
     GIANT_CHECK(r.ok && std::fabs(r.value["seconds"].get<double>() - 2.0) < 1e-6);
-    GIANT_CHECK(!f.run("load_sound", {{"name", "shot_in_valley"}, {"path", path}}).ok);
+    // (The same file by its name again is there; another file's is not taken for it.)
+    GIANT_CHECK(f.run("load_sound", {{"name", "shot_in_valley"}, {"path", path}}).ok);
+    GIANT_CHECK(!f.run("load_sound", {{"name", "shot_in_valley"}, {"path", path + ".other"}}).ok);
+    // (A world's sound takes its name over from another world's, and gives it back; not one made here.)
+    const std::string copy = path + ".copy.wav";
+    std::error_code copied;
+    std::filesystem::copy_file(path, copy, std::filesystem::copy_options::overwrite_existing, copied);
+    const auto first = f.audio.find("shot_in_valley");
+    GIANT_CHECK(f.audio.load_in_place("shot_in_valley", copy).empty() && f.audio.find("shot_in_valley") != first && f.audio.loaded_from("shot_in_valley", copy));
+    GIANT_CHECK(!f.audio.load_in_place("shot_in_valley", path + ".missing").empty() && f.audio.loaded_from("shot_in_valley", copy));
+    GIANT_CHECK(f.audio.load_in_place("shot_in_valley", path).empty() && f.audio.find("shot_in_valley") == first);
+    GIANT_CHECK(!f.audio.load_in_place("thud", path).empty());
+    // Recorded again under the same name: read again.
+    std::filesystem::last_write_time(path_from_utf8(copy), std::filesystem::last_write_time(path_from_utf8(copy)) + std::chrono::seconds(5));
+    GIANT_CHECK(f.audio.load_in_place("shot_in_valley", copy).empty());
+    const auto again = f.audio.find("shot_in_valley");
+    std::filesystem::last_write_time(path_from_utf8(copy), std::filesystem::last_write_time(path_from_utf8(copy)) + std::chrono::seconds(5));
+    GIANT_CHECK(f.audio.load_in_place("shot_in_valley", copy).empty() && f.audio.find("shot_in_valley") != again);
+    GIANT_CHECK(f.audio.load_in_place("shot_in_valley", path).empty());
+    std::filesystem::remove(copy, copied);
     GIANT_CHECK(!f.run("load_sound", {{"name", "nothing"}, {"path", path + ".missing"}}).ok);
     r = f.run("get_audio");
     bool listed = false;

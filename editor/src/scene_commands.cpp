@@ -1387,7 +1387,7 @@ std::string new_entity(const Json& args, EditorState& state, Entity& out) {
         } else if (out.shape == world::Shape::kit) {
             base = out.kit;
         }
-        out.name = base + " " + std::to_string(state.scene.next_id());
+        out.name = base + " " + std::to_string(state.scene.next_number());
     }
     return {};
 }
@@ -1707,6 +1707,8 @@ void swap_scene(EditorState& state, world::Scene next, CommandContext& context,
         u64 generation = 0;
         std::shared_ptr<const WorldStreaming::Memo> memo;
     };
+    // (A game played in the scene that goes ends with it: kept, it is the level, not what the game made of it.)
+    if (state.play != nullptr && state.play->playing()) state.play->stop(state.camera);
     WorldStreaming* world = state.world;
     // Only the scene it put there is kept: one a script put there since
     // (outside the history) is not this side's.
@@ -1743,7 +1745,8 @@ void swap_scene(EditorState& state, world::Scene next, CommandContext& context,
                     [leave, enter, before, after] {
                         leave(*before);
                         enter(*after);
-                    }});
+                    },
+                    nullptr, false, false, true});
 }
 
 // One spelling per file, as entities made in the editor have.
@@ -3194,7 +3197,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              auto removed = std::make_shared<std::vector<world::Scene::Removed>>();
              auto placed = std::make_shared<Entity>();
              if (args.value("replace_entities", false)) {
-                 placed->name = name + " " + std::to_string(state.scene.next_id());
+                 placed->name = name + " " + std::to_string(state.scene.next_number());
                  placed->shape = world::Shape::kit;
                  placed->kit = name;
                  placed->transform.position = origin;
@@ -3412,7 +3415,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                      world::match_cuts(*to);
                  };
                  put(after);
-                 context.record(scene_change(state, [put, before] { put(before); }, [put, after] { put(after); }));
+                 context.record(again_change(state, [put, before] { put(before); }, [put, after] { put(after); }));
              }
              return CommandResult::success({{"name", name}, {"breakable", kit->breakable},
                                             {"strength", kit->strength > 0.0f ? kit->strength : world::k_default_kit_strength},
@@ -3551,7 +3554,7 @@ std::string land(EditorState& state, Placing& p) {
     }
     std::vector<const MeshLibrary::Mesh*> meshes;
     for (const std::string& path : p.paths) meshes.push_back(state.meshes->find(path));
-    Json fields{{"name", file_stem(p.file) + " " + std::to_string(state.scene.next_id())}};
+    Json fields{{"name", file_stem(p.file) + " " + std::to_string(state.scene.next_number())}};
     if (p.args.contains("position")) fields["position"] = p.args["position"];
     std::shared_ptr<KitChange> made;
     if (MeshLibrary::is_assembly_file(p.file)) {
@@ -3811,6 +3814,25 @@ ai::Change scene_change(EditorState& state, std::function<void()> undo,
             }};
 }
 
+ai::Change entity_change(EditorState& state, std::function<void()> undo, std::function<void()> redo) {
+    ai::Change change = scene_change(state, std::move(undo), std::move(redo));
+    change.entities_only = true;
+    return change;
+}
+
+ai::Change whole_change(EditorState& state, const char* whole, std::function<void()> undo, std::function<void()> redo) {
+    ai::Change change = scene_change(state, std::move(undo), std::move(redo));
+    change.whole = whole;
+    change.run_again = true;
+    return change;
+}
+
+ai::Change again_change(EditorState& state, std::function<void()> undo, std::function<void()> redo) {
+    ai::Change change = scene_change(state, std::move(undo), std::move(redo));
+    change.run_again = true;
+    return change;
+}
+
 void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) {
     add_grime_card(state);
     const Json properties = entity_properties();
@@ -3839,7 +3861,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  return CommandResult::failure(k_ids_exhausted);
              }
              Entity stored = *state.scene.find(id);
-             context.record(scene_change(
+             context.record(entity_change(
                  state,
                  [&state, id] {
                      state.scene.remove(id);
@@ -3949,7 +3971,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              for (const Entity& e : *created) {
                  created_ids->push_back(e.id);
              }
-             context.record(scene_change(
+             context.record(entity_change(
                  state,
                  [&state, created_ids] {
                      state.scene.remove_many(*created_ids);
@@ -4009,8 +4031,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  }
              };
              last = std::make_shared<SetEntityStep>(SetEntityStep{context.merge_group(), after});
-             context.record(scene_change(state, [set, before] { set(before); },
-                                         [set, made = last] { set(made->after); }));
+             ai::Change change = entity_change(state, [set, before] { set(before); }, [set, made = last] { set(made->after); });
+             change.run_again = true;
+             context.record(std::move(change));
              return CommandResult::success(entity_json(after));
          }});
 
@@ -4037,7 +4060,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (state.scene.find(state.selected) == nullptr) {
                  state.selected = 0;
              }
-             context.record(scene_change(
+             context.record(entity_change(
                  state,
                  [&state, removed] {
                      std::vector<world::Scene::Removed> back;
@@ -4085,9 +4108,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
     add(registry,
         {"list_entities",
          "Lists the scene's entities in outliner order: id, name, shape and position (all "
-         "fields with full: true).",
+         "fields with full: true); only those called `name`, if given. `count`: how many there are in all (of that name).",
          Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
              "full": {"type": "boolean"},
+             "name": {"type": "string", "maxLength": 256},
              "offset": {"type": "integer", "minimum": 0, "maximum": 100000000},
              "limit": {"type": "integer", "minimum": 1, "maximum": 10000,
                        "description": "At most this many (default 500)."}}})"),
@@ -4098,15 +4122,18 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              const usize limit = args.value("limit", usize{500});
              const auto& all = state.scene.entities();
              Json list = Json::array();
-             for (usize i = offset; i < all.size() && list.size() < limit; ++i) {
+             const std::optional<std::string> name = args.contains("name") ? std::optional(args["name"].get<std::string>()) : std::nullopt;
+             usize count = 0;
+             for (usize i = name ? 0 : offset; i < all.size() && (name || list.size() < limit); ++i) {
                  const Entity& e = all[i];
+                 if (name && (e.name != *name || count++ < offset || list.size() >= limit)) continue;
                  list.push_back(full ? entity_json(e)
                                      : Json{{"id", e.id},
                                             {"name", e.name},
                                             {"shape", world::to_string(e.shape)},
                                             {"position", dvec3_json(e.transform.position)}});
              }
-             return CommandResult::success({{"count", all.size()}, {"entities", std::move(list)}});
+             return CommandResult::success({{"count", name ? count : all.size()}, {"entities", std::move(list)}});
          }});
 
     add(registry,
@@ -4149,7 +4176,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              l.eclipse = args.value("eclipse", l.eclipse);
              const world::Lighting after = l;
              context.record(
-                 scene_change(state, [&state, before] { state.scene.lighting = before; },
+                 whole_change(state, "lighting", [&state, before] { state.scene.lighting = before; },
                               [&state, after] { state.scene.lighting = after; }));
              return CommandResult::success(lighting_json(after));
          }});
@@ -4175,6 +4202,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 1024}}})"),
          false,
          [&state](const Json& args, CommandContext&) {
+             if (const auto why = unsavable_while_played(state)) return CommandResult::failure(*why);
              const std::filesystem::path path = utf8_path(args["path"].get<std::string>());
              std::string text;
              {
@@ -4254,6 +4282,13 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  return CommandResult::failure("worlds are not available in this editor");
              }
              WorldStreaming& w = *state.world;
+             // (A game played ends first: what it changed is no edit. Not for a world that is not there.)
+             const char* stopped = "";
+             if (std::error_code none; state.play != nullptr && state.play->playing() &&
+                                       std::filesystem::exists(utf8_path(args["folder"].get<std::string>()) / "world.json", none)) {
+                 state.play->stop(state.camera);
+                 stopped = " (the game being played was stopped)";
+             }
              // The dents of simulating are not edits (back as they were for the check).
              const PhysicsState::GroundAsSaved as_saved(state.physics, state.scene);
              if (!args.value("discard_unsaved", false)) {
@@ -4261,18 +4296,18 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                      if (const u32 n = w.unsaved_cells(state.scene); n > 0) {
                          return CommandResult::failure(
                              "the open world has " + std::to_string(n) +
-                             " cells with unsaved edits: save_world first, or pass discard_unsaved: true");
+                             " cells with unsaved edits: save_world first, or pass discard_unsaved: true" + stopped);
                      }
                      if (w.unsaved_settings(state.scene)) {
                          return CommandResult::failure(
-                             "the open world's lighting, how much breaking makes, how it runs (autosave, loading distances), kits, scatter, weather, clock, player start, key binds, characters' animation files, water, people, routes, sound emitters or reverb zones have unsaved changes: "
-                             "save_world first, or pass discard_unsaved: true");
+                             std::string("the open world's lighting, how much breaking makes, how it runs (autosave, loading distances), kits, scatter, weather, clock, player start, key binds, characters' animation files, water, people, routes, sound emitters or reverb zones have unsaved changes: "
+                             "save_world first, or pass discard_unsaved: true") + stopped);
                      }
                  } else if (w.is_open()) {
                      return CommandResult::failure(
                          "the world in " + path_to_utf8(w.folder()) +
                          " is open, its scene replaced (undo brings it back): save it, close_world, or pass "
-                         "discard_unsaved: true");
+                         "discard_unsaved: true" + stopped);
                  }
              }
              const std::filesystem::path folder = utf8_path(args["folder"].get<std::string>());
@@ -4351,6 +4386,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (state.world == nullptr) {
                  return CommandResult::failure("worlds are not available in this editor");
              }
+             if (const auto why = unsavable_while_played(state)) return CommandResult::failure(*why);
              WorldStreaming& w = *state.world;
              const bool active = w.active(state.scene_generation);
              const PhysicsState::GroundAsSaved as_saved(state.physics, state.scene); // not the dents of simulating

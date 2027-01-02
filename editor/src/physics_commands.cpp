@@ -465,7 +465,7 @@ void change_destruction(EditorState& state, CommandContext& context, const world
             follow_destruction(state);
         };
         state.scene.destruction = after;
-        context.record(scene_change(state, [put, before] { put(before); }, [put, after] { put(after); }));
+        context.record(whole_change(state, "destruction", [put, before] { put(before); }, [put, after] { put(after); }));
     }
     follow_destruction(state);
 }
@@ -1639,7 +1639,9 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
              const std::optional<world::PlayerStart> before = state.scene.player_start;
              const auto put = [&state](const std::optional<world::PlayerStart>& start) { state.scene.player_start = start; };
              put(to);
-             context.record(scene_change(state, [put, before] { put(before); }, [put, to] { put(to); }));
+             ai::Change step = whole_change(state, "player start", [put, before] { put(before); }, [put, to] { put(to); });
+             if (to) context.again_with({{"position", {to->position.x, to->position.y, to->position.z}}, {"yaw", to->yaw_degrees}});
+             context.record(std::move(step));
              return CommandResult::success(player_start_json(state));
          }});
 

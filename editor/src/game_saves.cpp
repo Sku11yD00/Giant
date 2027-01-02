@@ -260,6 +260,8 @@ struct GameSaves::Sections {
     u32 respawns = 0;
     std::vector<UseState::Kept> uses_kept;       // use points used, turned on or off, cooling
     std::vector<TriggerState::Kept> zones_kept;  // trigger zones fired, turned on or off, cooling
+    Json values = Json::object();                // what the game remembers (set_game_values)
+    std::map<world::EntityId, Changed> changed;  // what the game had changed in the level
 };
 
 struct GameSaves::Pending {
@@ -371,6 +373,27 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
     if (state.clock != nullptr) {
         const world::Clock& c = state.clock->shown();
         sections["clock"] = Json{{"hours", c.hours}, {"day", c.day}}.dump(1) + "\n";
+    }
+    // What the game remembers, and what it changed in the level (its logic's commands; else the scripts would
+    // have to do all of it again after a load).
+    // (Always written, with nothing in them too: a slot saved over would keep its old ones.)
+    sections["values"] = Json{{"values", playing ? state.logic.values : Json::object()}}.dump(1) + "\n";
+    {
+        std::vector<world::Entity> changed;
+        Json taken = Json::array(), made = Json::array();
+        for (const world::EntityId id : playing ? state.scene.ids_by_game() : std::vector<world::EntityId>{}) {
+            if (m_changed_waiting.count(id) != 0) continue;
+            if (const world::Entity* e = state.scene.find(id)) changed.push_back(*e);
+            else taken.push_back(id);
+            // (Not one a person made meanwhile: that is the level's own.)
+            if (id >= world::k_made_entity_base && state.scene.made_by_game(id)) made.push_back(id);
+        }
+        for (const auto& [id, c] : m_changed_waiting) { // (a load's, still waiting for their cells)
+            if (!playing) break;
+            if (c.as) changed.push_back(*c.as);
+            else taken.push_back(id);
+        }
+        sections["level"] = Json{{"changed", world::save_entities(changed)}, {"taken", std::move(taken)}, {"made", std::move(made)}}.dump(1) + "\n";
     }
     // The player as it is (put down: else a load puts it under the camera again, as play starting does).
     if (playing && state.play->placing() && state.play->pending_start()) {
@@ -1190,6 +1213,32 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                     f.settings = FollowerState::within(f.settings);
                     p->sections.followers.push_back(f);
                 }
+            } else if (name == "values") {
+                Json values = j.value("values", Json::object());
+                if (!only_keys(j, {"values"})) return fail(file + ": bad values");
+                if (const std::string bad = game_values_problem(values); !bad.empty()) return fail(file + ": " + bad);
+                p->sections.values = std::move(values);
+            } else if (name == "level") {
+                const Json taken = j.value("taken", Json::array()), made = j.value("made", Json::array());
+                if (!only_keys(j, {"changed", "taken", "made"}) || !taken.is_array() || !made.is_array() || !j.value("changed", Json("")).is_string())
+                    return fail(file + ": a bad level");
+                std::vector<world::Entity> changed;
+                if (const auto bad = world::load_entities(j.value("changed", std::string()), changed)) return fail(file + ": " + bad->message);
+                for (world::Entity& e : changed) {
+                    const world::EntityId id = e.id;
+                    p->sections.changed[id].as = std::move(e);
+                }
+                for (const Json& id : taken) {
+                    if (!id.is_number_unsigned() || id.get<u64>() == 0 || id.get<u64>() > world::k_max_entity_id ||
+                        !p->sections.changed.emplace(id.get<u64>(), Changed{}).second)
+                        return fail(file + ": a bad level");
+                }
+                for (const Json& id : made) {
+                    const auto it = id.is_number_unsigned() ? p->sections.changed.find(id.get<u64>()) : p->sections.changed.end();
+                    // (A number of the level's own would have save_world take the level's thing for the game's.)
+                    if (it == p->sections.changed.end() || !it->second.as) return fail(file + ": a bad level");
+                    it->second.made = it->first >= world::k_made_entity_base;
+                }
             } else if (name == "sounds") {
                 const Json switched = j.value("switched", Json::object());
                 if (!only_keys(j, {"switched"}) || !switched.is_object() || switched.size() > world::k_max_sound_emitters)
@@ -1437,6 +1486,7 @@ void GameSaves::take(EditorState& state) {
             return;
         }
         ++(p->autosave ? m_status.autosaves : m_status.saves);
+        state.logic.happened("game.saved", p->slot);
         m_status.written = p->committed.written;
         m_status.removed = p->committed.removed;
         m_status.cells = p->cells->size();
@@ -1468,6 +1518,7 @@ void GameSaves::take(EditorState& state) {
     drop_zones_on();
     if (state.clock != nullptr) state.clock->show(state.scene.clock); // (a save without a time shows the scene's)
     m_poses_waiting.clear();
+    m_changed_waiting.clear();
     m_poses_from.reset();
     m_carried_feet.reset();
     forget_walkers();
@@ -1560,9 +1611,20 @@ void GameSaves::finish_load(EditorState& state) {
     if (s.time && state.clock != nullptr) state.clock->set_time(s.time->first, s.time->second); // until the scene's clock changes
     // (Glass that shatters by itself is cut as it was when the game saved began: before its bodies are made.)
     if ((s.playing || s.simulating) && state.physics != nullptr) (void)shatter_glass_by_default(state);
+    if (!s.playing) state.logic.values = Json::object(); // (a game saved outside play has none)
     if (s.playing && state.play != nullptr && state.physics != nullptr) {
-        if (!state.play->start(state.scene, state.camera, state.scene_generation,
-                               s.player ? &*s.player : nullptr)) {
+        state.logic.loading = true;
+        const bool begun = state.play->start(state.scene, state.camera, state.scene_generation, s.player ? &*s.player : nullptr);
+        state.logic.loading = false;
+        if (begun) {
+            state.logic.values = std::move(s.values);
+            m_changed_waiting = std::move(s.changed);
+            m_changed_play = state.play->plays();
+            m_changed_seen = ~u64{0};
+            place_changed(state); // (first: where bodies, walkers and ragdolls were is from where these stand)
+            state.logic.from_save = m_status.slot;
+            state.logic.happened("game.loaded", m_status.slot);
+        } else {
             m_status.error = "loaded, but the player could not be put there";
             ++m_status.failures;
         }
@@ -1650,6 +1712,38 @@ void GameSaves::finish_load(EditorState& state) {
     } else {
         m_status.ragdolls_skipped += s.ragdolls.size();
     }
+}
+
+// What a loaded game had changed in the level, put as it had it: what is in now, and the rest as their cells come.
+void GameSaves::place_changed(EditorState& state) {
+    if (m_changed_waiting.empty()) return;
+    if (state.play == nullptr || !state.play->playing() || state.play->plays() != m_changed_play) {
+        m_changed_waiting.clear();
+        return;
+    }
+    if (m_changed_seen == state.scene.list_edits()) return; // (nothing has come in since)
+    state.scene.keep_entities(true, true); // (the game's: taken back when play stops, and in its next save)
+    std::vector<world::EntityId> taken;
+    for (auto it = m_changed_waiting.begin(); it != m_changed_waiting.end();) {
+        const auto& [id, c] = *it;
+        world::Entity* here = c.made ? nullptr : state.scene.modify(id);
+        if (c.made) {
+            world::Entity own = *c.as;
+            if (state.scene.find(id) != nullptr) own.id = 0; // (the level has one of its own by that number since)
+            (void)state.scene.add(std::move(own));
+        } else if (here == nullptr) {
+            ++it;
+            continue;
+        } else if (c.as) {
+            *here = *c.as;
+        } else {
+            taken.push_back(id);
+        }
+        it = m_changed_waiting.erase(it);
+    }
+    (void)state.scene.remove_many(taken);
+    state.scene.keep_entities(false);
+    m_changed_seen = state.scene.list_edits();
 }
 
 void GameSaves::forget_ragdolls() {
@@ -1916,6 +2010,7 @@ void GameSaves::update(EditorState& state, double seconds) {
         ++m_status.applied;
     }
     press_waiting(state, tiles);
+    place_changed(state);
     // After a world save: a cell whose tile is in and no longer the game's (its author changed
     // it since, so the game's ground there was dropped) is the world's in the far ground too.
     if (m_far_check && state.far_ground != nullptr && state.physics != nullptr && state.far_ground->game_cells() != 0) {

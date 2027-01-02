@@ -74,8 +74,8 @@ Json report(const EditorState& state) {
 void put(EditorState& state, CommandContext& context, std::vector<world::CameraRig> to) {
     std::vector<world::CameraRig> before = state.scene.camera_rigs;
     state.scene.camera_rigs = to;
-    context.record(scene_change(
-        state, [&state, before = std::move(before)] { state.scene.camera_rigs = before; },
+    context.record(whole_change(
+        state, "camera rigs", [&state, before = std::move(before)] { state.scene.camera_rigs = before; },
         [&state, to = std::move(to)] { state.scene.camera_rigs = to; }));
 }
 

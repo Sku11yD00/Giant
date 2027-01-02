@@ -54,8 +54,8 @@ Json binds_json(const EditorState& state) {
 void put(EditorState& state, CommandContext& context, std::vector<world::KeyBind> to) {
     std::vector<world::KeyBind> before = state.scene.key_binds;
     state.scene.key_binds = to;
-    context.record(scene_change(
-        state, [&state, before = std::move(before)] { state.scene.key_binds = before; },
+    context.record(whole_change(
+        state, "key binds", [&state, before = std::move(before)] { state.scene.key_binds = before; },
         [&state, to = std::move(to)] { state.scene.key_binds = to; }));
 }
 

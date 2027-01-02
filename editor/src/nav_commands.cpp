@@ -2,6 +2,7 @@
 // from one place to another over it. View state, not undoable.
 #include "editor_commands.h"
 #include "nav_state.h"
+#include "play_state.h"
 #include "walker_state.h"
 
 #include "giant/core/assert.h"
@@ -84,10 +85,36 @@ Json links_report(EditorState& state, const Json& args = Json::object()) {
     return out;
 }
 
+void put_links(EditorState& state, CommandContext& context, std::vector<world::NavLink> to) {
+    std::vector<world::NavLink> before = state.scene.nav_links;
+    state.scene.nav_links = to;
+    if (state.nav != nullptr) state.nav->follow_links(state.scene);
+    context.record(whole_change(
+        state, "nav links",
+        [&state, before = std::move(before)] {
+            state.scene.nav_links = before;
+            if (state.nav != nullptr) state.nav->follow_links(state.scene);
+        },
+        [&state, to = std::move(to)] {
+            state.scene.nav_links = to;
+            if (state.nav != nullptr) state.nav->follow_links(state.scene);
+        }));
+}
+
 // One link put at `index` in place of the one there (`before`; none: added there) or taken out
 // (`after` none); the undo history keeps that link alone, not the list.
 void put_link(EditorState& state, CommandContext& context, usize index, std::optional<world::NavLink> before,
               std::optional<world::NavLink> after) {
+    if (state.play != nullptr && state.play->playing()) {
+        // (A bridge a script raises and lowers each second: the list once is enough to put all of it back.)
+        std::vector<world::NavLink> list = state.scene.nav_links;
+        const auto at = list.begin() + static_cast<std::ptrdiff_t>(std::min(index, list.size()));
+        if (before && after) *at = *std::move(after);
+        else if (after) list.insert(at, *std::move(after));
+        else if (before) list.erase(at);
+        put_links(state, context, std::move(list));
+        return;
+    }
     const auto apply = [&state, index](const std::optional<world::NavLink>& from, const std::optional<world::NavLink>& to) {
         std::vector<world::NavLink>& links = state.scene.nav_links;
         if (index > links.size()) return;
@@ -98,24 +125,8 @@ void put_link(EditorState& state, CommandContext& context, usize index, std::opt
         if (state.nav != nullptr) state.nav->follow_links(state.scene);
     };
     apply(before, after);
-    context.record(scene_change(
+    context.record(again_change(
         state, [apply, before, after] { apply(after, before); }, [apply, before, after] { apply(before, after); }));
-}
-
-void put_links(EditorState& state, CommandContext& context, std::vector<world::NavLink> to) {
-    std::vector<world::NavLink> before = state.scene.nav_links;
-    state.scene.nav_links = to;
-    if (state.nav != nullptr) state.nav->follow_links(state.scene);
-    context.record(scene_change(
-        state,
-        [&state, before = std::move(before)] {
-            state.scene.nav_links = before;
-            if (state.nav != nullptr) state.nav->follow_links(state.scene);
-        },
-        [&state, to = std::move(to)] {
-            state.scene.nav_links = to;
-            if (state.nav != nullptr) state.nav->follow_links(state.scene);
-        }));
 }
 
 Json nav_view_json(const NavLinkView& v) {

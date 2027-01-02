@@ -20,6 +20,7 @@
 #include <deque>
 #include <functional>
 #include <optional>
+#include <string_view>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -51,6 +52,8 @@ struct TriggerWatch {
 
 class TriggerState {
 public:
+    // Told of each thing that happens, by name and whose (game_logic.h). Null: nobody.
+    std::function<void(std::string_view name, std::string_view of)> told;
     // The id the player goes by among what is inside a zone.
     static constexpr u64 k_player = ~u64{0};
     static constexpr usize k_most_runs_a_frame = 64;   // commands run a frame

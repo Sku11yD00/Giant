@@ -118,6 +118,7 @@ public:
     void wait();
     // A save or load under way (its job, or a load's cells still being applied).
     bool busy() const;
+    bool loading() const { return m_status.doing == "loading" || m_status.doing == "applying"; }
 
     // Starts deleting the slot's folder (the base forgotten if it is the base).
     std::string begin_delete(EditorState& state, const std::string& slot);
@@ -308,6 +309,16 @@ private:
     std::optional<std::pair<world::EntityId, DVec3>> m_carried_feet; // the player's carrier, waiting, and its feet
     struct Sections;
     std::unique_ptr<Sections> m_sections;
+    // What the game had changed in the level (gates opened, things taken), put back by a load; one whose cell is
+    // not in yet waits for it. No `as`: it had taken it away.
+    struct Changed {
+        std::optional<world::Entity> as;
+        bool made = false; // the game's own, not the level's
+    };
+    std::map<world::EntityId, Changed> m_changed_waiting;
+    u64 m_changed_play = 0; // the play they are for (PlayState::plays)
+    u64 m_changed_seen = 0; // the scene's edits when last looked for
+    void place_changed(EditorState& state);
 
     std::optional<bool> m_zones_on;    // a load's, over the scene's
     bool m_scene_everywhere = false;   // the scene's when that was put back

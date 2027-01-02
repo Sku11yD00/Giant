@@ -3105,3 +3105,118 @@ GIANT_TEST("world: a guest is there for what looks for it, and for nothing that 
     });
     GIANT_CHECK(told == std::vector<EntityId>{post.id});
 }
+
+// A play's entities taken back: whatever a game added, changed, took away or put back, in any order, every
+// entity is as it was and in its place, with one copy kept for each however often it was touched.
+GIANT_TEST("world: what a game did to the entities is taken back, all in their places") {
+    u32 seed = 7;
+    const auto draw = [&seed](usize n) {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<usize>(seed >> 8) % n;
+    };
+    bool same = true, few = true;
+    for (int round = 0; round < 400; ++round) {
+        Scene scene;
+        for (usize i = 0, n = 1 + draw(40); i < n; ++i) scene.add(named("made"));
+        if (draw(2) == 0) scene.remove(1 + draw(scene.size()));
+        const std::string before = save_scene(scene);
+        const usize there = scene.size();
+        scene.keep_entities(true);
+        std::vector<Scene::Removed> out;
+        usize made = 0;
+        for (usize i = 0, n = draw(60); i < n; ++i) {
+            const EntityId some = scene.size() == 0 ? 0 : scene.entities()[draw(scene.size())].id;
+            switch (draw(6)) {
+            case 0: scene.add(named("game's")); ++made; break;
+            case 1:
+            case 2: if (Entity* e = scene.modify(some)) e->transform.position.x += 1.0; break;
+            case 3: if (auto r = scene.remove(some)) out.push_back(std::move(*r)); break;
+            case 4: {
+                std::vector<EntityId> ids;
+                for (usize k = 0; k < 5 && scene.size() != 0; ++k) ids.push_back(scene.entities()[draw(scene.size())].id);
+                (void)scene.remove_many(ids);
+                break;
+            }
+            default:
+                if (!out.empty()) {
+                    scene.add(out.back().entity, out.back().index);
+                    out.pop_back();
+                }
+            }
+        }
+        few = few && scene.entities_kept() <= there + made;
+        scene.take_back_entities();
+        // (Ids are never handed out again: only the next one may differ.)
+        const auto entities_of = [](const std::string& text) { return text.substr(text.find("\"entities\"")); };
+        same = same && entities_of(save_scene(scene)) == entities_of(before) && scene.entities_kept() == 0;
+        for (usize i = 0; i < scene.size(); ++i) same = same && scene.find(scene.entities()[i].id) == &scene.entities()[i];
+    }
+    GIANT_CHECK(same && few);
+}
+
+GIANT_TEST("world: only the game's own changes are taken back, and a door moved all day keeps one copy") {
+    Scene scene;
+    const EntityId door = scene.add(named("door")), lamp = scene.add(named("lamp"));
+    scene.keep_entities(true);
+    for (int i = 0; i < 100'000; ++i) scene.modify(door)->transform.position.y += 0.1;
+    GIANT_CHECK(scene.entities_kept() == 1);
+    scene.keep_entities(false); // a person's
+    scene.modify(lamp)->name = "street lamp";
+    const EntityId bench = scene.add(named("bench"));
+    scene.take_back_entities();
+    GIANT_CHECK(scene.find(door)->transform.position.y == 0.0 && scene.find(lamp)->name == "street lamp" && scene.find(bench) != nullptr);
+    // Thousands made and taken away by the game leave nothing; another scene put here forgets what was kept.
+    scene.keep_entities(true);
+    const EntityId next = scene.next_id();
+    for (int i = 0; i < 10'000; ++i) scene.remove(scene.add(named("shot")));
+    GIANT_CHECK(scene.entities_kept() == 0 && scene.next_id() == next);
+    GIANT_CHECK(scene.add(named("box")) >= k_made_entity_base && scene.next_number() > next);
+    for (int i = 0; i < 10'000; ++i) scene.add(named("crate"));
+    scene.take_back_entities();
+    GIANT_CHECK(scene.size() == 3);
+    scene.keep_entities(true);
+    scene.remove(door);
+    scene = Scene();
+    scene.take_back_entities();
+    GIANT_CHECK(scene.size() == 0);
+}
+
+GIANT_TEST("scene: the game a world is (its rules) is kept in its text; the usual ones are left out; bad ones are refused") {
+    Scene scene;
+    GIANT_CHECK(scene.game_rules == GameRules{} && save_scene(scene).find("\"game\"") == std::string::npos);
+    scene.game_rules = {.name = "Lanterns", .version = "1.2", .scripts = "scripts/L.dll", .include = {"assets/a b", "x"}, .sounds = {{"alarm", "assets/alarm.wav"}}, .climb = false, .walk_speed = 2.5, .run_speed = 6.25, .jump_height = 0.0};
+    GIANT_CHECK(!game_rules_problem(scene.game_rules));
+    const std::string text = save_scene(scene);
+    Scene back;
+    GIANT_CHECK(!load_scene(text, back) && back.game_rules == scene.game_rules && save_scene(back) == text);
+    const auto refused = [&scene](auto&& change) {
+        GameRules r = scene.game_rules;
+        change(r);
+        return game_rules_problem(r).has_value();
+    };
+    GIANT_CHECK(refused([](GameRules& r) { r.walk_speed = -1.0; }) && refused([](GameRules& r) { r.run_speed = k_max_player_speed + 1.0; }));
+    GIANT_CHECK(refused([](GameRules& r) { r.jump_height = std::numeric_limits<double>::quiet_NaN(); }));
+    GIANT_CHECK(refused([](GameRules& r) { r.sounds.push_back({"alarm", "other.wav"}); }) && refused([](GameRules& r) { r.sounds.push_back({"", "other.wav"}); }));
+    GIANT_CHECK(refused([](GameRules& r) { r.include.assign(k_max_game_includes + 1, "a"); }) && refused([](GameRules& r) { r.scripts.assign(k_max_game_path + 1, 'a'); }));
+    // Nothing outside the working folder is named, here or on another machine.
+    for (const char* path : {"/etc/x", "//server/share/x", "\\\\server\\x", "C:/x", "C:x", "..", "../x", "a/../../x", "a/..", "a\\b"}) {
+        GIANT_CHECK(refused([path](GameRules& r) { r.scripts = path; }) && refused([path](GameRules& r) { r.include = {path}; }));
+        GIANT_CHECK(refused([path](GameRules& r) { r.sounds = {{"a", path}}; }));
+    }
+    GIANT_CHECK(!refused([](GameRules& r) { r.scripts = "a..b/c...dll"; }));
+    // Every cut and every changed letter of the text is read whole or refused, never half taken.
+    u32 read = 0;
+    for (usize i = text.find("\"game\""); i < text.size(); i += 3) {
+        Scene cut;
+        cut.game_rules.name = "before";
+        if (load_scene(text.substr(0, i), cut)) GIANT_CHECK(cut.game_rules.name == "before");
+        std::string other = text;
+        other[i] = other[i] == '1' ? '-' : '1';
+        Scene changed;
+        if (!load_scene(other, changed)) {
+            ++read;
+            GIANT_CHECK(!game_rules_problem(changed.game_rules));
+        }
+    }
+    GIANT_CHECK(read > 0);
+}
