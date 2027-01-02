@@ -1,5 +1,6 @@
 // Blockout's commands (blockout.h): add_block, set_block, get_blocks, export_blockout, import_blockout_pieces.
 #include "blockout.h"
+#include "living_building.h"
 
 #include "editor_commands.h"
 #include "material_maps.h"
@@ -700,6 +701,7 @@ void register_blockout_commands(ai::CommandRegistry& registry, EditorState& stat
                      change(e, out_of_the_way(e));
                  }
              }
+             forget_building_pieces(state, context, to_delete);
              if (!to_delete.empty()) *deleted = state.scene.remove_many(to_delete);
              if (state.scene.find(state.selected) == nullptr) state.selected = 0;
              context.record(scene_change(

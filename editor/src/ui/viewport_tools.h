@@ -83,6 +83,12 @@ private:
     void enter_model(bool on);
     void model_panel();
     bool model_op(const char* op, ai::Json args);
+    // The living building picked (ui/living_tool.cpp): its outline, sizes and the squares that push its sides, its top
+    // and the whole of it; true when it took the press. Its handles stand in for the picked piece's own.
+    bool draw_living(bool in_view);
+    bool living_double_click(const ImVec2& mouse);
+    enum class LivingKey : u8 { remove, copy, vary };
+    bool living_do(LivingKey key); // false: no living building is picked as a whole
     // The grid round `centre` on the level of its height (show_grid), faded with distance.
     void draw_grid(const DVec3& centre, double step) const;
 
@@ -195,6 +201,32 @@ private:
     bool m_face_extrude = false;
     double m_face_along_from = 0.0;
     float m_face_by = 0.0f;
+    // A living building's drag: what of it, from what it was when the drag began.
+    enum class LivingDo : u8 { nothing, side, top, move };
+    LivingDo m_living_do = LivingDo::nothing;
+    u64 m_living = 0; // the building, by id
+    usize m_living_side = 0;
+    world::Building m_living_from;
+    double m_living_along_from = 0.0;
+    DVec3 m_living_ground_from{};
+    double m_living_by = 0.0;    // how far its side or storeys are dragged
+    DVec3 m_living_moved{};      // how far the whole
+    bool m_living_screen = false; // seen nearly along its line: the pointer's way up and down the screen counts
+    float m_living_per_point = 0.0f, m_living_press_y = 0.0f;
+    double m_living_reach = 0.0; // the furthest one drag goes: a few times how far off it was taken hold of
+    world::Building m_living_shown; // what the drag makes of it (the last that could be)
+    world::Building m_living_stands; // what stands now
+    f64 m_living_shown_by = 0.0;       // the `m_living_by` that was worked out for
+    std::optional<world::Building> m_living_failed; // one that could not be made: not tried again
+    bool m_living_refused = false;
+    u64 m_living_step = 0; // the undo step this drag made (0: none yet): each of its steps is made in place of the one before
+    u64 m_living_before = 0; // the undo step before it
+    f64 m_living_again = 0.0; // when to ask again for one whose files are not read yet
+    std::string m_living_note;  // why the last was refused, beside the pointer until the next press
+    float m_living_ms = 0.0f;   // how long making it again took: a dear one is made when let go
+    bool m_living_over = false; // the pointer is on a square
+    // Makes the drag's shape in place of its step before; false: not yet (its files are on their way) or refused.
+    bool living_make(const world::Building& to, bool wing, bool last);
     // Modeling: the entity, what is picked (by points, edges or faces), the handles' kind, and an edit being
     // dragged out before it is made (its preview a copy of the model with the edit done).
     enum class ModelPick : u8 { points, edges, faces };

@@ -1,6 +1,7 @@
 #include "panels.h"
 
 #include "../building_commands.h"
+#include "../living_building.h"
 #include "../mesh_library.h"
 #include "../path_draw_tool.h"
 #include "../road_edit.h"
@@ -1302,7 +1303,7 @@ void EditorPanels::draw_toolbar() {
             ImGui::OpenPopup("snap settings");
         }
         if (ImGui::BeginPopup("snap settings")) {
-            ImGui::BeginDisabled(m_state.scene.find(m_state.selected) == nullptr);
+            ImGui::BeginDisabled(m_state.scene.find(m_state.selected) == nullptr || picked_building(m_state) != nullptr);
             if (ImGui::Selectable("Snap the picked thing to the grid")) run("snap_to_grid", {{"ids", {m_state.selected}}});
             ImGui::EndDisabled();
             item_help("Snap the picked thing to the grid", "Line the picked thing up on the grid now, its turn on whole steps, flush with "
@@ -2280,6 +2281,8 @@ void EditorPanels::draw_outliner() {
     if (ImGui::SmallButton("Delete")) {
         if (placed_picked) {
             m_viewport.placed().delete_picked();
+        } else if (const world::Building* whole = picked_building(m_state)) {
+            run("delete_building", {{"building", whole->name}});
         } else {
             run("delete_entities", {{"ids", {m_state.selected}}});
         }
@@ -2492,6 +2495,10 @@ void EditorPanels::draw_properties() {
         return e != nullptr;
     };
     if (cards.begin("Transform", icons::move, {"Position", "Rotation", "Scale"})) {
+        // (A living building is moved as a whole: its ring, its card's Turn. Its piece only when picked alone.)
+        const bool whole = picked_building(m_state) != nullptr;
+        if (whole) ImGui::TextDisabled("This piece's. To change it alone, double click it.");
+        ImGui::BeginDisabled(whole);
         double position[3] = {e->transform.position.x, e->transform.position.y,
                               e->transform.position.z};
         room_for_numbers("Position");
@@ -2517,6 +2524,7 @@ void EditorPanels::draw_properties() {
             }
             set("scale", triple_json(scale));
         }
+        ImGui::EndDisabled();
         cards.end();
     }
     if (!added_cards(true)) {

@@ -2,6 +2,7 @@
 // the AI (over MCP) build and light a scene. Every scene change is undoable;
 // the camera is view state and is not.
 #include "building_commands.h"
+#include "living_building.h"
 #include "editor_commands.h"
 #include "grime_card.h"
 #include "material_maps.h"
@@ -3204,6 +3205,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                      return CommandResult::failure(k_ids_exhausted);
                  }
                  *placed = *state.scene.find(id);
+                 forget_building_pieces(state, context, std::vector<EntityId>(sources.begin(), sources.end()));
                  *removed = state.scene.remove_many(sources);
                  if (state.scene.find(state.selected) == nullptr) state.selected = 0;
              }
@@ -4028,6 +4030,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  }
                  ids->push_back(id);
              }
+             // (A living building remembers the places left empty.)
+             forget_building_pieces(state, context, *ids);
              auto removed = std::make_shared<std::vector<world::Scene::Removed>>(
                  state.scene.remove_many(*ids)); // one pass, even for a whole forest
              if (state.scene.find(state.selected) == nullptr) {
