@@ -2923,6 +2923,62 @@ GIANT_TEST("world: a pre-cut piece is cut from a piece that can come loose, a le
     GIANT_CHECK(load_scene(many + R"(, {"parent": 0, "level": 2}]}]})", bad).has_value());
 }
 
+GIANT_TEST("living buildings are kept in a scene's and a world's text with their pieces' links, and checked") {
+    Building b;
+    b.id = 7;
+    b.name = "Mill";
+    b.position = {12.5, 1.25, -3.0};
+    b.yaw = 30.0f;
+    b.points = {{0, 0, 1}, {12, 0, 4}, {12, 8, 2}, {0, 8, 9}};
+    b.storeys = 3;
+    b.look.set = "town";
+    b.look.roof = "hip";
+    b.look.pitch = 42.5f;
+    b.look.overhang = 0.0f;
+    b.look.windows = 0;
+    b.look.door = b.look.stairs = b.look.floors = b.look.roof_edges = false;
+    b.seed = 99;
+    b.pieces = 1;
+    b.gone = {3, k_max_building_key};
+    Scene scene;
+    scene.buildings = {b};
+    Entity e;
+    e.building = {7, k_max_building_key, 12345, {1.5f, 0.0f, -2.25f}, quat_from_euler({0.0f, 90.0f, 0.0f})};
+    scene.add(e);
+    Scene back;
+    GIANT_CHECK(!load_scene(save_scene(scene), back));
+    GIANT_CHECK(back.buildings == scene.buildings && back.entities().size() == usize{1} && back.entities()[0].building == scene.entities()[0].building);
+    WorldIndex index, index_back;
+    index.buildings = scene.buildings;
+    GIANT_CHECK(!load_world_index(save_world_index(index), index_back) && index_back.buildings == index.buildings);
+    Scene copied = scene, moved;
+    moved = std::move(copied);
+    GIANT_CHECK(moved.buildings == scene.buildings);
+    // Refused: too few points, a side's number twice or none, an unknown roof, no set, an id or a name twice.
+    const auto refused = [&](auto&& change) {
+        Building bad = b;
+        change(bad);
+        Scene s, into;
+        s.buildings = {bad};
+        return !building_problem(bad).empty() && load_scene(save_scene(s), into).has_value();
+    };
+    GIANT_CHECK(building_problem(b).empty());
+    GIANT_CHECK(refused([](Building& x) { x.points.resize(2); }));
+    GIANT_CHECK(refused([](Building& x) { x.points[1].side = 1; }));
+    GIANT_CHECK(refused([](Building& x) { x.points[1].side = 0; }));
+    GIANT_CHECK(refused([](Building& x) { x.look.roof = "dome"; }));
+    GIANT_CHECK(refused([](Building& x) { x.look.set.clear(); }));
+    GIANT_CHECK(refused([](Building& x) { x.storeys = 51; }));
+    GIANT_CHECK(refused([](Building& x) { x.gone = {5, 4}; }));
+    Scene twice, into;
+    twice.buildings = {b, b};
+    GIANT_CHECK(load_scene(save_scene(twice), into).has_value());
+    twice.buildings[1].name = "Other";
+    GIANT_CHECK(load_scene(save_scene(twice), into).has_value());
+    twice.buildings[1].id = 8;
+    GIANT_CHECK(!load_scene(save_scene(twice), into).has_value());
+}
+
 GIANT_TEST("building sets are kept in a scene's and a world's text, checked, and refused twice by name") {
     BuildingSet set;
     set.name = "town";

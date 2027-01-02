@@ -1290,6 +1290,7 @@ PhysicsState::Impact PhysicsState::impact(const DVec3& point, float radius, floa
 }
 
 void PhysicsState::flush(world::Scene& scene) {
+    if (before_flush) before_flush();
     notice_scene(scene);
     restore_ground(scene);
     if (take_frame_changes) {
@@ -1303,6 +1304,7 @@ void PhysicsState::flush(world::Scene& scene) {
 }
 
 void PhysicsState::catch_up(world::Scene& scene) {
+    if (before_flush) before_flush();
     notice_scene(scene);
     restore_ground(scene);
     if (take_frame_changes) {
