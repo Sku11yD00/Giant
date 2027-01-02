@@ -298,6 +298,9 @@ public:
     static void add_normals(texture::Image& image, const texture::Image& second, float strength);
     static void pack_shine(texture::Image& image, const world::SkinShine& shine, const texture::Image* mask,
                            const texture::Image* cavity, std::span<const texture::Image* const> areas);
+    // A normal map levelled where the shine's wet spots are, by how wet: for roughening a texture by its
+    // bumps alone (the film's surface is smooth over them), never to draw.
+    static void level_under_water(texture::Image& normals, const world::SkinShine& shine);
     // A colour image's alpha made its own times a grey opacity image's (white: there; any size).
     static void take_opacity(texture::Image& image, const texture::Image& opacity, u32 max_side = 16384);
     // The same with another image's alpha (`of_alpha`) or red.

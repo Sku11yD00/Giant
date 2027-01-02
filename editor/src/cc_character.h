@@ -161,6 +161,17 @@ void cc_lid_shade(const CcCharacter& cc, std::string_view eye_name, float lid_an
 // shell, or a lid whose way is not known (NaN), no change.
 void cc_tear_line(const CcCharacter& cc, std::string_view eye_name, float lid_angle, world::EyeLook& eye);
 
+// The pink inner corners of the eyes, which the tear line's shells (`shells`, materials as
+// `triangle_materials` numbers them) lie over: the pieces of `skin`'s uvs whose every corner is within a
+// fifth of a shell's size of it (the lids' rims and the sockets reach further), with no other skin painted
+// among it. As boxes of the uvs,
+// world::SkinShine::wet_spots; at most k_max_skin_wet_spots.
+std::vector<std::array<float, 4>> cc_eye_corners(const geometry::TriangleMesh& mesh, std::span<const u16> triangle_materials, u16 skin,
+                                                 std::span<const u16> shells);
+
+// How wet what a tear line's shell lies over is, 0 to 1: its Opacity of the 0.1 they all come with.
+float cc_tear_strength(const CcMaterial& shell);
+
 // True if `named` (a path the JSON or the FBX gives, from `folder`) is a file.
 bool cc_is_file(const std::string& folder, const std::string& named);
 
