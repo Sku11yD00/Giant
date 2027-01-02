@@ -6,6 +6,7 @@
 // the environment they run at world scale and print their numbers (the mesh
 // streaming stress probe). Timings on the null device overstate copying: it
 // zero-fills each new staging buffer, which a real device does not.
+#include "giant/core/text_files.h"
 #include "giant/geometry/clusters.h"
 #include "giant/geometry/mesh.h"
 #include "giant/rhi/rhi.h"
@@ -27,8 +28,8 @@ using namespace giant::render;
 namespace {
 
 bool big_run() {
-    const char* v = std::getenv("GIANT_STREAM_STRESS");
-    return v != nullptr && v[0] == '1';
+    // (environment_path: MSVC refuses the CRT's getenv as unsafe.)
+    return environment_path("GIANT_STREAM_STRESS") == "1";
 }
 
 double mib(u64 bytes) { return static_cast<double>(bytes) / 1048576.0; }
