@@ -16,6 +16,7 @@
 #include "terrain_meshes.h"
 #include "ground_relief.h"
 #include "texture_library.h"
+#include "mesh_keeper.h"
 #include "world_streaming.h"
 
 #include "giant/ai/json.h"
@@ -1268,8 +1269,9 @@ void GameMenus::arrive() {
         }
     }
     m_arriving.poses = m_state.poses != nullptr ? static_cast<u32>(std::min<usize>(m_state.poses->baking(), 1u << 30)) : 0u;
+    m_arriving.meshes = m_state.keeper != nullptr ? m_state.keeper->awaited() : 0u;
     const u32 counted = m_arriving.cells + m_arriving.textures + m_arriving.ground + m_arriving.scatter + m_arriving.far_ground +
-                        m_arriving.poses + (m_arriving.game ? 1u : 0u);
+                        m_arriving.poses + m_arriving.meshes + (m_arriving.game ? 1u : 0u);
     // The bodies, once the rest is in, and for no longer than play itself would wait for them.
     // (A player already put down by a loaded game waits for its own, held still.)
     // (So does one that travelled: held where it was put.)
@@ -1358,7 +1360,7 @@ void GameMenus::arrive() {
                                 std::to_string(m_arriving.cells) + " cells, " + std::to_string(m_arriving.textures) + " textures, " +
                                 std::to_string(m_arriving.ground) + " ground tiles, " + std::to_string(m_arriving.scatter) +
                                 " scatter cells, " + std::to_string(m_arriving.far_ground) + " far ground chunks, " +
-                                std::to_string(m_arriving.poses) + " poses" + (m_arriving.bodies ? ", bodies" : "") + "; " + gpu_left() +
+                                std::to_string(m_arriving.poses) + " poses, " + std::to_string(m_arriving.meshes) + " meshes" + (m_arriving.bodies ? ", bodies" : "") + "; " + gpu_left() +
                                 "): play begins without them");
     else if (m_arriving.voxels + m_arriving.light + m_arriving.shadows + m_arriving.geometry != 0)
         log_info("game", "play begins with the GPU still at it after " + std::to_string(static_cast<int>(m_arriving_gpu_in_all)) + " s (" +

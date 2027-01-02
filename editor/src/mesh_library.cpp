@@ -3006,7 +3006,11 @@ void MeshLibrary::release(const Mesh& mesh) {
 }
 
 bool MeshLibrary::can_rest(const Mesh& mesh) const {
-    if (m_renderer == nullptr || mesh.resting || mesh.id == render::k_no_mesh) return false;
+    if (m_renderer == nullptr || mesh.resting || mesh.id == render::k_no_mesh || !plain(mesh)) return false;
+    return job(mesh.path) == nullptr || job(mesh.path)->done;
+}
+
+bool MeshLibrary::plain(const Mesh& mesh) const {
     if (mesh.skinned != nullptr || !mesh.skin_sources.empty() || !mesh.assembly_parts.empty() || mesh.assembly_placements > 0 ||
         mesh.chop != nullptr || mesh.curves != nullptr) {
         return false;
@@ -3017,8 +3021,25 @@ bool MeshLibrary::can_rest(const Mesh& mesh) const {
         box_size(path) || wedge_size(path) || is_assembly_file(path)) {
         return false;
     }
-    if (m_animations.contains(path)) return false;
-    return job(path) == nullptr || job(path)->done;
+    return !m_animations.contains(path);
+}
+
+bool MeshLibrary::fetch(std::string_view path) {
+    const std::string file = normalize(path);
+    if (const Mesh* there = find_normalized(file)) return wake(*there);
+    if (Job* const known = job(file)) {
+        if (!known->done) {
+            known->waking = true; // (started by someone else: handed over in play too, quietly if plain)
+            return true;
+        }
+        // (Tried and failed: not again before the file changes. Whoever fetches remembers it, so this
+        // looks at the disk once a path, not on every frame.)
+        if (known->loaded.mesh == nullptr && on_disk(file_of(file)) == std::pair{known->written, known->bytes}) return false;
+        forget_loading(file);
+    }
+    (void)load_later(file);
+    if (Job* const made = job(file)) made->waking = true;
+    return true;
 }
 
 bool MeshLibrary::rest(const Mesh& which) {
@@ -3215,10 +3236,8 @@ MeshLibrary::Loaded MeshLibrary::commit(Prepared& prepared, Mesh* replace, bool 
 }
 
 MeshLibrary::Job* MeshLibrary::job(const std::string& path) const {
-    for (const std::unique_ptr<Job>& j : m_jobs) {
-        if (j->path == path) return j.get();
-    }
-    return nullptr;
+    const auto it = m_job_index.find(path);
+    return it != m_job_index.end() ? it->second : nullptr;
 }
 
 MeshLibrary::Loading MeshLibrary::how_far(const Job& job) {
@@ -3262,6 +3281,7 @@ MeshLibrary::Loading MeshLibrary::load_later(std::string_view path, bool again, 
     made->path = file;
     made->again = again;
     made->ahead = ahead;
+    m_job_index.emplace(made->path, made.get());
     m_jobs.push_back(std::move(made));
     ++m_loading_serial;
     return how_far(*m_jobs.back());
@@ -3269,7 +3289,12 @@ MeshLibrary::Loading MeshLibrary::load_later(std::string_view path, bool again, 
 
 void MeshLibrary::forget_loading(std::string_view path) {
     const std::string file = normalize(path);
-    std::erase_if(m_jobs, [&](const std::unique_ptr<Job>& j) { return j->path == file && j->done; });
+    if (std::erase_if(m_jobs, [&](const std::unique_ptr<Job>& j) { return j->path == file && j->done; }) > 0) index_jobs();
+}
+
+void MeshLibrary::index_jobs() {
+    m_job_index.clear();
+    for (const std::unique_ptr<Job>& j : m_jobs) m_job_index.emplace(j->path, j.get()); // (the first of a path, as job() was)
 }
 
 std::vector<std::pair<std::string, MeshLibrary::Loading>> MeshLibrary::loading() const {
@@ -3281,7 +3306,13 @@ std::vector<std::pair<std::string, MeshLibrary::Loading>> MeshLibrary::loading()
 }
 
 bool MeshLibrary::is_loading(std::string_view path) const {
-    return std::any_of(m_jobs.begin(), m_jobs.end(), [&](const std::unique_ptr<Job>& j) { return !j->done && j->path == path; });
+    const Job* const j = job(std::string(path));
+    return j != nullptr && !j->done;
+}
+
+bool MeshLibrary::failed(std::string_view path) const {
+    const Job* const j = job(std::string(path));
+    return j != nullptr && j->done && j->loaded.mesh == nullptr;
 }
 
 void MeshLibrary::let_go(const std::string& path) {
@@ -3293,12 +3324,16 @@ void MeshLibrary::let_go(const std::string& path) {
         if (j->making.valid()) m_ending.push_back(std::move(j));
     }
     std::erase_if(m_jobs, [&](const std::unique_ptr<Job>& j) { return j == nullptr || j->path == path; });
+    index_jobs();
     ++m_loading_serial;
 }
 
 void MeshLibrary::forget_ahead() {
     const usize gone = std::erase_if(m_jobs, [](const std::unique_ptr<Job>& j) { return j->ahead && !j->done && j->prepared == nullptr && !j->making.valid(); });
-    if (gone > 0) ++m_loading_serial;
+    if (gone > 0) {
+        index_jobs();
+        ++m_loading_serial;
+    }
 }
 
 MeshLibrary::Loaded MeshLibrary::finish(Job& job) {
@@ -3329,13 +3364,17 @@ MeshLibrary::Loaded MeshLibrary::finish(Job& job) {
         // version left as it is (nothing is made anew for it): take_woken says which, and whoever keeps it
         // marks what uses it changed.
         Mesh* const over = const_cast<Mesh*>(find_normalized(job.path));
-        const bool woken = job.waking && over != nullptr && over->resting;
+        // (Fetched for the first time: quiet too, if it is a plain mesh; anything else moves the version.)
+        const Prepared& p = *job.prepared;
+        const bool woken = job.waking && (over != nullptr ? over->resting
+                                                          : p.error.empty() && p.mesh != nullptr && p.skinned == nullptr && !p.choppable &&
+                                                                !p.assembly && plain(*p.mesh));
         job.loaded = commit(*job.prepared, over, woken);
         if (woken && job.loaded.mesh != nullptr) {
             m_woken.push_back(job.loaded.mesh);
             ++m_rests_and_wakes;
         }
-        if (woken && job.loaded.mesh == nullptr) log_warning("editor", job.path + ": could not be read again after resting: " + job.loaded.error);
+        if (job.waking && job.loaded.mesh == nullptr) log_warning("editor", job.path + ": a world's mesh could not be read: " + job.loaded.error);
         // (Read again: its stretches are to follow, as in reload.)
         if (job.again && !job.waking && job.loaded.mesh != nullptr && !stretched_name(job.path)) m_read_again.push_back(job.path);
     }
@@ -3410,6 +3449,7 @@ MeshLibrary::Cutting MeshLibrary::cut_later(const CutAsk& asked, bool ahead) {
     made->path = out.path;
     made->cut = std::move(ask);
     made->ahead = ahead;
+    m_job_index.emplace(made->path, made.get());
     m_jobs.push_back(std::move(made));
     ++m_loading_serial;
     return out;
@@ -3493,9 +3533,11 @@ void MeshLibrary::poll(double ms, bool woken_only) {
     if (m_jobs.empty()) return;
     const auto start_of = std::chrono::steady_clock::now();
     const auto spent = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start_of).count(); };
-    std::erase_if(m_jobs, [&](const std::unique_ptr<Job>& j) {
-        return j->done && std::chrono::duration<float>(start_of - j->ended).count() > k_forget_seconds;
-    });
+    if (std::erase_if(m_jobs, [&](const std::unique_ptr<Job>& j) {
+            return j->done && std::chrono::duration<float>(start_of - j->ended).count() > k_forget_seconds;
+        }) > 0) {
+        index_jobs();
+    }
     // The next that wait, in order, those waited for before those read ahead, while there is room beside those
     // being made. (One let go of counts as all the room there is: a big tree takes gigabytes and six threads.)
     usize making = 0, undone = 0;
@@ -3631,6 +3673,7 @@ MeshLibrary::~MeshLibrary() {
         if (j->prepared != nullptr) release(*j->prepared);
     }
     m_jobs.clear(); // (their threads end: they use what goes next)
+    m_job_index.clear();
     m_ending.clear();
     if (m_renderer != nullptr) {
         for (const auto& mesh : m_meshes) {

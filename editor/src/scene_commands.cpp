@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <future>
 #include <chrono>
 #include <memory>
@@ -1850,7 +1851,7 @@ Json streaming_json(const WorldStreaming& w, const FarGround* far, const Scatter
 Json meshes_kept_json(const EditorState& state) {
     if (state.keeper == nullptr || state.meshes == nullptr) return nullptr;
     const MeshKeeper::Stats k = state.keeper->stats(*state.meshes);
-    return {{"imported", state.meshes->meshes().size()}, {"resting", k.resting}, {"waking", k.waking},
+    return {{"imported", state.meshes->meshes().size()}, {"resting", k.resting}, {"waking", k.waking}, {"waiting", state.keeper->awaited()},
             {"rested", k.rested}, {"woken", k.woken}};
 }
 
@@ -4186,7 +4187,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "The scene becomes the world: cells near the camera load in the background and far "
          "ones unload (get_world shows progress; set_world_streaming sets the radius). Undoable "
          "(undo brings the old scene back, unstreamed). Refused while the open world has unsaved "
-         "edits, unless discard_unsaved is true. Imports the meshes the world lists, and those of the person looks and kits its mods bring.",
+         "edits, unless discard_unsaved is true. Imports the meshes its kits, prefabs, scatter and person looks use, and those of the person looks and kits its mods bring; "
+         "the other meshes the world lists are read in the background as the cells that use them come in (get_world's `meshes`: `waiting`), and rest again "
+         "once nothing uses them (set_world_streaming's mesh_rest_seconds).",
          Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["folder"],
              "properties": {"folder": {"type": "string", "minLength": 1, "maxLength": 1024},
                             "discard_unsaved": {"type": "boolean"}}})"),
@@ -4232,7 +4235,17 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              auto memo = w.memo(next);
              swap_scene(state, std::move(next), context, std::move(memo));
              // The world's meshes, and those of the looks and kits its mods brought (not in its list: they are not its own).
+             // With a keeper (mesh_keeper.h), only what the scene holds whatever is near (kits, prefabs, scatter,
+             // looks): the rest is read in the background as the cells that use it come in.
              std::vector<std::string> meshes = state.world->index().meshes;
+             if (state.keeper != nullptr) {
+                 // (Those saved as plain wait for their cells; whatever the scene holds whatever is near does not.)
+                 const std::vector<std::string>& later = state.world->index().meshes_later;
+                 const std::unordered_set<std::string> waits(later.begin(), later.end());
+                 std::erase_if(meshes, [&](const std::string& m) { return waits.contains(m); });
+                 for (std::string& m : meshes_used(state.scene)) meshes.push_back(std::move(m));
+                 state.keeper->world_opened();
+             }
              for (const world::PersonLook& look : state.world->mods_laid().person_looks) {
                  meshes.push_back(look.mesh);
              }

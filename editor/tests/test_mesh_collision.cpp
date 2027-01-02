@@ -6,6 +6,7 @@
 #include "../src/nav_state.h"
 #include "../src/physics_state.h"
 #include "../src/walker_state.h"
+#include "../src/world_streaming.h"
 
 #include "giant/core/text_files.h"
 
@@ -1696,4 +1697,109 @@ GIANT_TEST("mesh keeper: in play only woken meshes are handed over, and many res
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     GIANT_CHECK(!asked->resting && f.meshes->load_later(asked->path).loaded.mesh == asked);
+}
+
+GIANT_TEST("mesh keeper: a world opened without its meshes reads each as its cells come, the version left, a missing file once") {
+    Fixture f;
+    const std::string rock = f.file("rock.glb"), lost = f.file("lost.glb");
+    write_file(rock, {{k_plain, box({-1.0f, 0.0f, -1.0f}, {1.0f, 1.0f, 1.0f})}});
+    const std::vector<std::string> world{rock, lost};
+    MeshKeeper keeper;
+    const u64 version = f.meshes->version();
+    // Its entity in the scene, its mesh never read: fetched in the background.
+    const world::EntityId id = f.put(rock, {0.0, 0.0, 0.0});
+    (void)f.state.scene.take_changes();
+    keeper.update(f.state.scene, &world, *f.meshes, 0.0);
+    GIANT_CHECK(keeper.waking() && keeper.awaited() == 1 && f.meshes->is_loading(rock) && f.meshes->find(rock) == nullptr);
+    double now = keep_until(f, keeper, world, 0.0, 0.0, [&] { return f.meshes->find(rock) != nullptr; });
+    const MeshLibrary::Mesh* m = f.meshes->find(rock);
+    GIANT_CHECK(m->id != render::k_no_mesh && !m->resting);
+    GIANT_CHECK(f.meshes->version() == version); // (a plain mesh: the scene's draw lists are not made anew)
+    keeper.update(f.state.scene, &world, *f.meshes, now);
+    GIANT_CHECK(!keeper.waking() && keeper.awaited() == 0);
+    const world::SceneChanges& touched = f.state.scene.untaken_changes();
+    GIANT_CHECK(!touched.all && std::find(touched.ids.begin(), touched.ids.end(), id) != touched.ids.end());
+    GIANT_CHECK_NEAR(f.down(0.0, 10.0, 0.0), 9.0, 1e-3);
+    // A cell coming with a mesh whose file is gone: tried once, then left (drawn as missing) until the file changes.
+    world::Entity e;
+    e.shape = world::Shape::mesh;
+    e.mesh = lost;
+    keeper.coming({e}, *f.meshes, now);
+    GIANT_CHECK(keeper.waking() && f.meshes->is_loading(lost));
+    now = keep_until(f, keeper, world, now, 0.0, [&] { return !keeper.waking(); });
+    const world::EntityId lost_one = f.put(lost, {5.0, 0.0, 0.0});
+    for (int n = 0; n < 4; ++n) keeper.update(f.state.scene, &world, *f.meshes, now += 1.0);
+    GIANT_CHECK(!keeper.waking() && f.meshes->find(lost) == nullptr && f.state.scene.find(lost_one) != nullptr);
+    // Written meanwhile: not looked for on the frame; a world opened again asks once more.
+    write_file(lost, {{k_plain, box({-1.0f, 0.0f, -1.0f}, {1.0f, 1.0f, 1.0f})}});
+    for (int n = 0; n < 4; ++n) keeper.update(f.state.scene, &world, *f.meshes, now += 1.0);
+    GIANT_CHECK(!keeper.waking() && f.meshes->find(lost) == nullptr);
+    keeper.world_opened();
+    now = keep_until(f, keeper, world, now, 0.0, [&] { return f.meshes->find(lost) != nullptr; });
+    GIANT_CHECK(f.meshes->version() == version);
+    // A mesh not the world's is not fetched (whoever placed it reads it).
+    const std::string other = f.file("other.glb");
+    write_file(other, {{k_plain, box({-1.0f, 0.0f, -1.0f}, {1.0f, 1.0f, 1.0f})}});
+    (void)f.put(other, {9.0, 0.0, 0.0});
+    for (int n = 0; n < 4; ++n) keeper.update(f.state.scene, &world, *f.meshes, now += 1.0);
+    GIANT_CHECK(!f.meshes->is_loading(other) && f.meshes->find(other) == nullptr);
+}
+
+GIANT_TEST("mesh keeper: save_world marks plain meshes to read later; open_world leaves those out, kits' in, and cells bring them") {
+    Fixture f;
+    WorldStreaming made;
+    made.library = f.meshes.get();
+    f.state.world = &made;
+    const std::string rock = f.file("rock.glb"), wall = f.file("wall.glb");
+    for (const std::string& path : {rock, wall}) write_file(path, {{k_plain, box({-1.0f, 0.0f, -1.0f}, {1.0f, 1.0f, 1.0f})}});
+    GIANT_CHECK(f.meshes->load(rock).mesh != nullptr && f.meshes->load(wall).mesh != nullptr);
+    world::Kit kit;
+    kit.name = "hut";
+    world::KitPiece p;
+    p.name = "wall";
+    p.shape = world::Shape::mesh;
+    p.mesh = wall;
+    kit.pieces.push_back(p);
+    f.state.scene.kits.push_back(kit);
+    const world::EntityId far = f.put(rock, {600.0, 0.0, 600.0});
+    const std::string folder = (f.dir / "world").generic_string();
+    GIANT_CHECK(f.commands.execute("save_world", {{"folder", folder}}).ok);
+    const std::vector<std::string>& later = made.index().meshes_later;
+    GIANT_CHECK(std::find(later.begin(), later.end(), rock) != later.end() && std::find(later.begin(), later.end(), wall) != later.end());
+    (void)far;
+    // Opened by an editor that has read none of them, with a keeper.
+    Fixture g;
+    WorldStreaming w;
+    w.library = g.meshes.get();
+    w.settings.load_radius = 200.0;
+    g.state.world = &w;
+    MeshKeeper keeper;
+    g.state.keeper = &keeper;
+    w.arriving = [&](const std::vector<world::Entity>& entities) { keeper.coming(entities, *g.meshes, 0.0); };
+    GIANT_CHECK(g.commands.execute("open_world", {{"folder", folder}}).ok);
+    GIANT_CHECK(g.meshes->find(wall) != nullptr && g.meshes->find(rock) == nullptr); // (the kit's at once, the rock later)
+    const u64 version = g.meshes->version();
+    // Near the rock's cell: read with it, handed over, the version left.
+    SceneFrame frame;
+    const std::vector<std::string>& list = w.index().meshes;
+    while (g.meshes->find(rock) == nullptr || g.state.scene.find(far) == nullptr) {
+        w.finish_reads();
+        w.update(g.state.scene, g.state.scene_generation, {600.0, 10.0, 600.0}, frame);
+        keeper.update(g.state.scene, &list, *g.meshes, 0.0, &w.index().meshes_later);
+        g.meshes->poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    GIANT_CHECK(g.meshes->version() == version && g.meshes->find(rock)->id != render::k_no_mesh);
+    // Saved again by an editor that never read the rock: it keeps its mark.
+    Fixture h;
+    WorldStreaming again;
+    again.library = h.meshes.get();
+    h.state.world = &again;
+    MeshKeeper idle;
+    h.state.keeper = &idle;
+    GIANT_CHECK(h.commands.execute("open_world", {{"folder", folder}}).ok);
+    GIANT_CHECK(h.meshes->find(rock) == nullptr);
+    GIANT_CHECK(h.commands.execute("save_world").ok);
+    const std::vector<std::string>& kept = again.index().meshes_later;
+    GIANT_CHECK(std::find(kept.begin(), kept.end(), rock) != kept.end());
 }

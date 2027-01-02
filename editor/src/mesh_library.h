@@ -475,6 +475,13 @@ public:
     // A resting mesh read again in the background (as load_later, handed over by poll); not one:
     // nothing. Whether it is on its way now.
     bool wake(const Mesh& mesh);
+    // A mesh of a world read in the background as wake does, whether resting or never read yet
+    // (mesh_keeper.h: what a cell coming in uses); its return moves no version if it is a plain
+    // mesh (can_rest's kinds). Whether it is on its way (false: its last read failed and the file
+    // is the same; a stat, so the caller keeps what failed rather than asking every frame).
+    bool fetch(std::string_view path);
+    // Of the kinds that may rest (can_rest, whatever it is doing now).
+    bool plain(const Mesh& mesh) const;
     // How many rest now.
     u32 resting() const { return m_resting; }
     // Those woken and drawn again since last asked. Their return leaves version() as it was (the
@@ -500,6 +507,8 @@ public:
     std::vector<std::pair<std::string, Loading>> loading() const;
     // Whether a file (by its normalized path) is; and a count that goes up whenever that may have changed for any.
     bool is_loading(std::string_view path) const;
+    // Whether the last read of it (load_later, fetch) is done and failed (and not forgotten yet).
+    bool failed(std::string_view path) const;
     u64 loading_serial() const { return m_loading_serial; }
     static constexpr double k_poll_ms = 2.0;
     // No more than so many meshes handed over a frame: each is four small copies on the GPU, and
@@ -605,6 +614,8 @@ private:
     ClusterCache m_clusters;
     u64 m_loading_serial = 0;
     std::vector<std::unique_ptr<Job>> m_jobs;   // after m_clusters: their threads end before it does
+    std::unordered_map<std::string, Job*> m_job_index; // the first job of each path (index_jobs after an erase)
+    void index_jobs();
     std::vector<std::unique_ptr<Job>> m_ending; // given up, their threads not ended yet
     // Cuts made in the background, without their triangles, and what their files were then.
     struct ReadyCut {

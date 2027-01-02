@@ -230,6 +230,8 @@ public:
     // A cell's file read, its entities about to join the scene (a few frames later, a share a
     // frame): what they need can be made ready meanwhile (the meshes resting: mesh_keeper.h).
     std::function<void(const std::vector<world::Entity>&)> arriving;
+    // What saving asks which meshes are plain, for the index's meshes_later (none: those it had kept).
+    const MeshLibrary* library = nullptr;
     // How far the cell's file is seen from (0: it goes by the load radius alone).
     float seen_far(world::CellCoord cell) const;
     // Play's own, on top of the files': cells holding something that has grown since

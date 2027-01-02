@@ -50,14 +50,23 @@ public:
     // open, nothing rests). `seconds`: a clock that only goes on.
     // Meshes handed back (MeshLibrary::take_woken) mark the entities seen waiting for them changed
     // (Scene::modify), so those alone are drawn and made solid anew.
-    void update(world::Scene& scene, const std::vector<std::string>* world_meshes, MeshLibrary& meshes, double seconds);
+    // `later`: those of the list read as their cells come (WorldIndex::meshes_later; null: the whole
+    // list), fetched when something needs one never read.
+    void update(world::Scene& scene, const std::vector<std::string>* world_meshes, MeshLibrary& meshes, double seconds,
+                const std::vector<std::string>* later = nullptr);
+    // Another world opened (or the same again): what was fetched for or given up on is forgotten.
+    void world_opened();
     // A cell's entities, read and about to join the scene: their resting meshes woken now.
     void coming(const std::vector<world::Entity>& entities, MeshLibrary& meshes, double seconds);
     // Whether something woken is still on its way (poll hands it over, in play too).
-    bool waking() const { return !m_waking.empty(); }
+    bool waking() const { return !m_waking.empty() || !m_fetching.empty(); }
+    // How many meshes things in the scene (or cells coming) wait for.
+    u32 awaited() const { return static_cast<u32>(m_waking.size() + m_fetching.size()); }
 
 private:
     void used(const MeshLibrary::Mesh* mesh, world::EntityId by, MeshLibrary& meshes, double seconds);
+    // An entity's mesh: used, or (not read yet, one of the world's) fetched.
+    void needs(const std::string& path, world::EntityId by, MeshLibrary& meshes, double seconds);
     void held(const world::Scene& scene, MeshLibrary& meshes, double seconds);
 
     usize m_next_entity = 0;
@@ -73,6 +82,15 @@ private:
     // The entities seen using a resting mesh (and those of cells coming with it): marked changed
     // when it is back.
     std::unordered_map<const MeshLibrary::Mesh*, std::vector<world::EntityId>> m_waiting;
+    // The same for the world's meshes never read yet (opened without reading them), by path.
+    std::unordered_map<std::string, std::vector<world::EntityId>> m_fetching;
+    // The paths that may be fetched as a set (made again when the list changes or a world opens).
+    const std::vector<std::string>* m_later = nullptr;
+    usize m_later_size = 0;
+    std::unordered_set<std::string> m_later_set;
+    // Fetched and failed: not asked for again until a world opens (import_mesh reads it by hand).
+    std::unordered_set<std::string> m_given_up;
+    u64 m_loading_serial = ~u64{0}; // the library's, when m_fetching was last looked over
     u64 m_rested = 0;
     u64 m_woken = 0;
     u64 m_passes = 0;

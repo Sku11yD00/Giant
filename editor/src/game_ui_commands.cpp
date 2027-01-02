@@ -624,6 +624,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
                       {"scatter", m.loading().scatter},
                       {"far_ground", m.loading().far_ground},
                       {"poses", m.loading().poses},
+                      {"meshes", m.loading().meshes},
                       {"bodies", m.loading().bodies},
                       {"voxels", m.loading().voxels},
                       {"light", m.loading().light},

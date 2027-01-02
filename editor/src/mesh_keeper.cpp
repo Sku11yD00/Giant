@@ -28,6 +28,20 @@ void MeshKeeper::used(const MeshLibrary::Mesh* mesh, world::EntityId by, MeshLib
     }
 }
 
+void MeshKeeper::needs(const std::string& path, world::EntityId by, MeshLibrary& meshes, double seconds) {
+    if (const MeshLibrary::Mesh* m = meshes.find_normalized(path)) {
+        used(m, by, meshes, seconds);
+        return;
+    }
+    if (!m_later_set.contains(path) || m_given_up.contains(path)) return; // (not read later: whoever placed it reads it)
+    const auto [at, first] = m_fetching.try_emplace(path);
+    if (by != 0 && std::find(at->second.begin(), at->second.end(), by) == at->second.end()) at->second.push_back(by);
+    if (first && !meshes.fetch(path)) { // (failed before: drawn as a missing mesh)
+        m_fetching.erase(at);
+        m_given_up.insert(path);
+    }
+}
+
 void MeshKeeper::held(const world::Scene& scene, MeshLibrary& meshes, double seconds) {
     const auto hold = [&](const std::string& path) {
         if (!path.empty()) used(meshes.find(path), 0, meshes, seconds);
@@ -52,17 +66,48 @@ void MeshKeeper::held(const world::Scene& scene, MeshLibrary& meshes, double sec
 
 void MeshKeeper::coming(const std::vector<world::Entity>& entities, MeshLibrary& meshes, double seconds) {
     for (const world::Entity& e : entities) {
-        if (e.shape == world::Shape::mesh && e.person == 0) used(meshes.find_normalized(e.mesh), e.id, meshes, seconds);
+        if (e.shape == world::Shape::mesh && e.person == 0) needs(e.mesh, e.id, meshes, seconds);
     }
 }
 
-void MeshKeeper::update(world::Scene& scene, const std::vector<std::string>* world_meshes, MeshLibrary& meshes, double seconds) {
+void MeshKeeper::world_opened() {
+    m_later = nullptr;
+    m_later_size = 0;
+    m_later_set.clear();
+    m_given_up.clear();
+    m_fetching.clear(); // (its entities were the last scene's)
+}
+
+void MeshKeeper::update(world::Scene& scene, const std::vector<std::string>* world_meshes, MeshLibrary& meshes, double seconds,
+                        const std::vector<std::string>* later) {
     // Back: what waited for them is drawn and made solid anew (those alone, not the whole scene).
     for (const MeshLibrary::Mesh* back : meshes.take_woken()) {
-        const auto it = m_waiting.find(back);
-        if (it == m_waiting.end()) continue;
-        for (const world::EntityId id : it->second) (void)scene.modify(id); // (one gone meanwhile: nothing)
-        m_waiting.erase(it);
+        if (const auto it = m_waiting.find(back); it != m_waiting.end()) {
+            for (const world::EntityId id : it->second) (void)scene.modify(id); // (one gone meanwhile: nothing)
+            m_waiting.erase(it);
+        }
+        if (const auto it = m_fetching.find(back->path); it != m_fetching.end()) {
+            for (const world::EntityId id : it->second) (void)scene.modify(id);
+            m_fetching.erase(it);
+        }
+    }
+    // Fetched and there (handed over moving the version: drawn anew all the same), failed, or
+    // dropped: looked over only when the library's reads changed.
+    if (meshes.loading_serial() != m_loading_serial) {
+        m_loading_serial = meshes.loading_serial();
+        std::erase_if(m_fetching, [&](const auto& f) {
+            if (meshes.find_normalized(f.first) != nullptr) return true;
+            if (meshes.is_loading(f.first)) return false;
+            if (meshes.failed(f.first)) m_given_up.insert(f.first);
+            return true; // (dropped unread, say read ahead and forgotten: the walk asks again)
+        });
+    }
+    const std::vector<std::string>* const fetched = later != nullptr || world_meshes == nullptr ? later : world_meshes;
+    if (fetched != m_later || (fetched != nullptr && fetched->size() != m_later_size)) {
+        m_later = fetched;
+        m_later_size = fetched != nullptr ? fetched->size() : 0;
+        m_later_set.clear();
+        if (fetched != nullptr) m_later_set.insert(fetched->begin(), fetched->end());
     }
     // Woken and handed over (or given up): no longer on their way.
     std::erase_if(m_waking, [&](const MeshLibrary::Mesh* m) { return !m->resting || !meshes.is_loading(m->path); });
@@ -84,7 +129,7 @@ void MeshKeeper::update(world::Scene& scene, const std::vector<std::string>* wor
     const usize end = std::min(entities.size(), m_next_entity + std::max<u32>(1, settings.entities_per_frame));
     for (; m_next_entity < end; ++m_next_entity) {
         const world::Entity& e = entities[m_next_entity];
-        if (e.shape == world::Shape::mesh && e.person == 0) used(meshes.find_normalized(e.mesh), e.id, meshes, seconds);
+        if (e.shape == world::Shape::mesh && e.person == 0) needs(e.mesh, e.id, meshes, seconds);
     }
     if (!settings.on) return;
     // The world's list, a slice a frame: what nothing used for rest_seconds, and two whole walks, rests.

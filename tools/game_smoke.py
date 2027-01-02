@@ -150,6 +150,8 @@ def packaged_runs(folder, runs):
           f"the packaged program runs as a game: {first}")
     world = run.tool("get_world")
     check(world["open"] and world["folder"] == "world" and not os.path.exists(work), f"its world is the folder's own: {world}")
+    # (A plain mesh is read as the cell that uses it comes in, not at open: waited for.)
+    run.until("the mesh the world names is read", lambda: len(run.tool("list_meshes")["meshes"]) == 1)
     meshes = run.tool("list_meshes")["meshes"]
     check(len(meshes) == 1 and meshes[0]["triangles"] > 0, f"the mesh the world names is found from the folder: {meshes}")
     if scripts:
