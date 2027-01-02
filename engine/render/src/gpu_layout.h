@@ -336,7 +336,7 @@ struct WetBody {
 static_assert(sizeof(WetBody) == 48);
 inline constexpr double k_wet_ticks = 16.0; // the wet clock's, a second
 inline constexpr u32 k_wet_tick_mask = 0xFF'FFFFu;
-inline constexpr float k_wet_none = -1e7f; // no water there (skin.slang's heights)
+inline constexpr float k_wet_none = -1e7f; // no water there (skin_wet.slang's heights)
 inline constexpr u32 k_not_resident = 0xFFFF'FFFFu;
 static_assert(sizeof(MeshEntry) == 80 && offsetof(MeshEntry, paint) == 76);
 
@@ -509,7 +509,7 @@ struct SkinPush {
 };
 static_assert(sizeof(SkinPush) == 64);
 
-// skin.slang's cs_wet: marks what of a skinned mesh is under water.
+// skin_wet.slang's cs_wet: marks what of a skinned mesh is under water.
 struct WetPush {
     u32 source;
     u32 marks;

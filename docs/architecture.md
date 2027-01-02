@@ -13715,7 +13715,7 @@ Wet characters. Each character drawn with a pose of its own
 one wetness, kept by the editor's `WetCharacters` and no longer by the wet
 decals, the ground's weather film, its snow or a shore's band (glasses
 too). What water touches is remembered point by point: a skinned mesh has
-a word for each vertex of its skin source (`Renderer::soak`, skin.slang's
+a word for each vertex of its skin source (`Renderer::soak`, skin_wet.slang's
 `cs_wet`), the play clock's tick when water last reached it and how far
 under it was (in bands of 6% of the character's size, four either way). It
 is written only while it stands in water, from the same pose and morphs

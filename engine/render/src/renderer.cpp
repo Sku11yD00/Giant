@@ -3226,7 +3226,7 @@ float Renderer::soak_size(MeshId id) const { return skinned(id) ? m_meshes[id].d
 
 u32 Renderer::soak_vertices(MeshId id) const { return skinned(id) ? m_meshes[id].skin->vertices : 0u; }
 
-// Marks what of each mesh given water (soak) is under it (skin.slang's cs_wet), from its newest pose.
+// Marks what of each mesh given water (soak) is under it (skin_wet.slang's cs_wet), from its newest pose.
 void Renderer::soak_skins(rhi::CommandList& cmd) {
     m_soaks = 0;
     bool begun = false;

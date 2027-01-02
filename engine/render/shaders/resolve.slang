@@ -302,7 +302,7 @@ float3 eye_sphere_normal(float3 p0, float3 p1, float3 p2, float3 n0, float3 n1, 
 
 static const uint k_skin_source_bytes = 32u; // gpu::SkinVertex, its place first
 
-// What water left on a triangle's corners (skin.slang's cs_wet; `at`: into the skin source), at `w` on it.
+// What water left on a triangle's corners (skin_wet.slang's cs_wet; `at`: into the skin source), at `w` on it.
 void wet_marks(inout Hit h, uint3 at, float3 w) {
     const WetBody body = load_wet_body(read_buffer(push.meshes), h.wet_at);
     const bool touched = body.marks != k_no_texture;

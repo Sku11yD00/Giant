@@ -380,7 +380,7 @@ uint group_offset(MeshEntry m, uint group) {
 }
 
 // How wet a character is (gpu::WetBody, after the mesh table): what water touched, vertex by vertex
-// (skin.slang's cs_wet), and what fell on all of it.
+// (skin_wet.slang's cs_wet), and what fell on all of it.
 struct WetBody {
     uint marks;       // read descriptor: a word per vertex of its skin source; k_no_descriptor: no water touched it
     uint tick;        // the wet clock now
