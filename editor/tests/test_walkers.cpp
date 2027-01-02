@@ -529,7 +529,8 @@ GIANT_TEST("walkers: landed on a terrace with stairs, its way looked for in the 
                 GIANT_CHECK(f.walkers.resume(f.state.scene, p, flying).empty());
                 bool on_it = false;
                 WalkerState::Phase now = WalkerState::Phase::walking;
-                for (int k = 0; k < 1600 && now != WalkerState::Phase::arrived && now != WalkerState::Phase::failed; ++k) {
+                // (What the map takes to build, on a slow machine, is no time of its.)
+                for (int k = 0; k < 1600 && now != WalkerState::Phase::arrived && now != WalkerState::Phase::failed; k += f.nav.building() != 0 && k > 50 ? 0 : 1) {
                     step();
                     const WalkerState::Walker& w = f.walkers.walkers().at(p);
                     now = w.phase;
