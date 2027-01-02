@@ -1,6 +1,8 @@
 // ScenePhysics: entities and ground tiles as bodies, kept in step.
 #include "giant/sim/scene_physics.h"
 
+#include "hull_distance.h"
+
 #include "giant/sim/stress.h"
 
 #include <algorithm>
@@ -228,6 +230,39 @@ usize piece_part_count(const world::KitPiece& p, const Vec3& scale) {
         ++hulls;
     }
     return std::max<usize>(hulls, 1);
+}
+
+// How far `at` (in the frame of what the pieces are of, `scale` that one's) is from the piece itself: from
+// the hulls it is solid as, a cube as it is turned. Its bounds (`lo` to `hi`) reach farther: those of a
+// slanted piece of a cut wall hold half of each neighbour. They are never the farther, so past `within` they
+// will do; and all of it nearer than `sure` is as good as on it.
+float piece_apart(const world::KitPiece& p, const Vec3& scale, const Vec3& lo, const Vec3& hi, const Vec3& at, float within, float sure = 0.0f) {
+    constexpr float k_on_it = 0.02f; // (a blow lands on the face, not in it)
+    const float bounds = length(Vec3{std::clamp(at.x, lo.x, hi.x), std::clamp(at.y, lo.y, hi.y), std::clamp(at.z, lo.z, hi.z)} - at);
+    const bool mesh = p.shape == world::Shape::mesh && p.hull.size() >= 4;
+    if (bounds > within || (!mesh && p.shape != world::Shape::cube)) return bounds;
+    if (sure > 0.0f) {
+        const Vec3 corner{std::max(at.x - lo.x, hi.x - at.x), std::max(at.y - lo.y, hi.y - at.y), std::max(at.z - lo.z, hi.z - at.z)};
+        if (length(corner) <= sure) return bounds;
+    }
+    const Vec3 offset = mul3({static_cast<float>(p.transform.position.x), static_cast<float>(p.transform.position.y), static_cast<float>(p.transform.position.z)}, scale);
+    const Vec3 own = rotate(conjugate(p.transform.rotation), at - offset);
+    const Vec3 size = mul3(p.transform.scale, scale);
+    float least = std::numeric_limits<float>::max();
+    if (!mesh) {
+        const Vec3 half = abs3(size) * 0.5f;
+        least = length(Vec3{std::clamp(own.x, -half.x, half.x), std::clamp(own.y, -half.y, half.y), std::clamp(own.z, -half.z, half.z)} - own);
+    } else {
+        const std::span<const Vec3> corners(p.hull);
+        usize from = 0;
+        for (const u32 count : p.hull_parts) { // (as piece_hulls reads them)
+            if (count < 4 || from + count > corners.size() || least <= k_on_it) break;
+            least = std::min(least, distance_to_hull(corners.subspan(from, count), size, own));
+            from += count;
+        }
+        if (from == 0) least = distance_to_hull(corners, size, own);
+    }
+    return std::max(bounds, least <= k_on_it ? 0.0f : least);
 }
 
 // Whether a piece is part of what stands whole (not the uncut look, not cut from another).
@@ -7144,10 +7179,11 @@ usize ScenePhysics::impact(const DVec3& point, float radius, float impulse) {
         const Vec3 local = rotate(conjugate(at->rotation), Vec3{static_cast<float>(rel.x), static_cast<float>(rel.y), static_cast<float>(rel.z)});
         for (const u32 i : of.chunk->pieces) {
             const Broken::Piece& p = it->second.broken->pieces[i];
-            const Vec3 nearest{std::clamp(local.x, p.lo.x, p.hi.x), std::clamp(local.y, p.lo.y, p.hi.y), std::clamp(local.z, p.lo.z, p.hi.z)};
-            const float distance = length(nearest - local);
-            if (distance > radius) continue;
-            const float times = impulse * (1.0f - distance / radius) / world::piece_strength(*kit, i);
+            const float strength = world::piece_strength(*kit, i);
+            const float reach = radius * (1.0f - strength / impulse); // (past it the blow is under its strength)
+            const float distance = piece_apart(kit->pieces[i], it->second.look.transform.scale, p.lo, p.hi, local, reach);
+            if (distance > reach) continue;
+            const float times = impulse * (1.0f - distance / radius) / strength;
             if (times < 1.0f) continue;
             landings.push_back({body, i, times, normalize_or_zero(rotate(at->rotation, (p.lo + p.hi) * 0.5f - local)) * std::min(k_max_push, 2.0f * times)});
         }
@@ -7181,13 +7217,12 @@ usize ScenePhysics::blow_on(world::EntityId id, const Blow& blow) {
     for (u32 i = 0; i < pieces.pieces.size(); ++i) {
         const Broken::Piece& p = pieces.pieces[i];
         if (!p.collides || p.loose) continue;
-        const Vec3 nearest{std::clamp(local.x, p.lo.x, p.hi.x), std::clamp(local.y, p.lo.y, p.hi.y),
-                           std::clamp(local.z, p.lo.z, p.hi.z)};
-        const Vec3 gap = nearest - local;
-        const float distance = std::sqrt(gap.x * gap.x + gap.y * gap.y + gap.z * gap.z);
-        if (distance > radius) continue;
-        const float taken = impulse * (1.0f - distance / radius);
+        // (Past `reach` the blow is under its strength; within `hard` of all of it, it is thrown as fast as any.)
         const float strength = world::piece_strength(*kit, i);
+        const float reach = radius * (1.0f - strength / impulse), hard = radius * (1.0f - 0.5f * k_max_push * strength / impulse);
+        const float distance = piece_apart(kit->pieces[i], t.look.transform.scale, p.lo, p.hi, local, reach, hard);
+        if (distance > reach) continue;
+        const float taken = impulse * (1.0f - distance / radius);
         if (taken < strength) continue;
         const Vec3 centre = (p.lo + p.hi) * 0.5f;
         Vec3 away = centre - local;

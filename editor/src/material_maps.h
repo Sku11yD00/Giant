@@ -234,6 +234,24 @@ inline ai::Json skin_shine_schema() {
     shine["properties"]["cavity_map"] = image("Likewise, dark in the pores and creases; \"\" for none.");
     shine["properties"]["cavity"] = std::move(cavity);
     shine["properties"]["areas"] = std::move(areas);
+    ai::Json share = ai::Json::object();
+    share["type"] = "number";
+    share["minimum"] = 0;
+    share["maximum"] = 1;
+    ai::Json spot = ai::Json::object();
+    spot["type"] = "array";
+    spot["items"] = share;
+    spot["minItems"] = 4;
+    spot["maxItems"] = 4;
+    ai::Json spots = ai::Json::object();
+    spots["type"] = "array";
+    spots["maxItems"] = world::k_max_skin_wet_spots;
+    spots["items"] = std::move(spot);
+    spots["description"] = "Boxes of its uvs, each [least u, least v, most u, most v], that are wet: the inner corners of the eyes; "
+                           "replaces the list.";
+    share["description"] = "How wet wet_spots are: 1 a clear film of water, 0 as the skin beside. Default 1.";
+    shine["properties"]["wet_spots"] = std::move(spots);
+    shine["properties"]["wet"] = std::move(share);
     return shine;
 }
 
@@ -399,6 +417,15 @@ inline std::string apply_skin(const ai::Json& json, std::optional<world::SkinLoo
                 s.shine.areas.push_back(std::move(a));
             }
         }
+        s.shine.wet = shine->value("wet", s.shine.wet);
+        if (const auto spots = shine->find("wet_spots"); spots != shine->end()) {
+            s.shine.wet_spots.clear();
+            for (const ai::Json& given : *spots) {
+                std::array<float, 4> w{};
+                for (usize c = 0; c < 4; ++c) w[c] = given[c].get<float>();
+                s.shine.wet_spots.push_back(w);
+            }
+        }
         if (s.shine.empty()) s.shine = {};
     }
     skin = std::move(s);
@@ -431,6 +458,11 @@ inline ai::Json skin_json(const world::SkinLook& s) {
             for (const world::SkinShineArea& a : s.shine.areas) {
                 shine["areas"].push_back({{"mask", a.mask}, {"gloss", {a.gloss[0], a.gloss[1], a.gloss[2], a.gloss[3]}}});
             }
+        }
+        if (!s.shine.wet_spots.empty()) {
+            shine["wet"] = s.shine.wet;
+            shine["wet_spots"] = ai::Json::array();
+            for (const std::array<float, 4>& w : s.shine.wet_spots) shine["wet_spots"].push_back(std::vector<float>(w.begin(), w.end()));
         }
         j["shine"] = std::move(shine);
     }
