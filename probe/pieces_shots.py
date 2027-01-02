@@ -257,8 +257,9 @@ def main():
             tool("set_water", {"name": "pond", "lilies": 0.6})
         tool("set_water", {"name": "pond", "plankton": 1.0})
         tool("set_time", {"on": True, "hours": 0.5, "speed": 0})
-        tool("simulate", {"on": True})
         look([5.0, lv + 2.2, 5.0], [0.0, lv, 0.0])
+        wait(8.0)  # (the eye and the bounce light to the night)
+        tool("simulate", {"on": True})
         crate("stir", [0.0, lv + 4.0, 0.0], [0.7, 0.7, 0.7], 120.0)
         for k in range(5):
             wait(0.5)
@@ -381,6 +382,31 @@ def main():
             wait(3.0)
         tool("set_render_settings", {"gi": True})
 
+    def disc():
+        """The pale disc with a crisp edge seen on a lake's bed from above (place17, school_silver_above): what draws it."""
+        land()
+        lv = place("lake", "mountain_lake")["level"]
+        x, z = 4.482, -11.276
+        look([0.0, lv + 3.0, 0.0], [0.0, lv - 1.0, -4.0])
+        wait(6.0)
+        look([x + 1.0, lv + 2.2, z + 2.2], [x, lv - 0.8, z])
+        for k in range(3):
+            wait(1.5)
+            shot(f"disc_same_{k}")
+        look([x, lv + 12.0, z + 1.0], [x, lv - 1.0, z])
+        wait(1.5)
+        shot("disc_high")
+        for bit in range(12):
+            tool("set_render_settings", {"water_parts_off": 1 << bit})
+            wait(0.3)
+            shot(f"disc_part_{bit}")
+        tool("set_render_settings", {"water_parts_off": 0})
+        for name in ("gi", "water"):
+            tool("set_render_settings", {name: False})
+            wait(0.7)
+            shot(f"disc_no_{name}")
+            tool("set_render_settings", {name: True})
+
     def rain():
         """Rain and snow before clear water, ground and sky, at noon: the picture and the cost (shaders with what falls in loops)."""
         land()
@@ -397,7 +423,7 @@ def main():
 
     try:
         set_resolution(editor, WIDE, WIDE * 9 // 16)
-        for name, run in (("under", under), ("splash", splash), ("wet", wet), ("stripe", stripe), ("float", floats), ("plants", plants), ("fish", fish), ("tides", tides), ("giants", giants), ("rain", rain), ("school", school)):
+        for name, run in (("under", under), ("splash", splash), ("wet", wet), ("stripe", stripe), ("float", floats), ("plants", plants), ("fish", fish), ("tides", tides), ("giants", giants), ("rain", rain), ("school", school), ("disc", disc)):
             attempt(name, run)
         log = str(tool("get_log"))
         say("errors: " + str([l for l in log.split("\\n") if "[error" in l][:8]))
