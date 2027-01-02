@@ -656,7 +656,7 @@ Renderer::~Renderer() {
           m_smaa_blend, m_shrink, m_voxel_view, m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr, m_reflect, m_resolve_direct, m_shadow_mesh, m_shadow_vertex,
           m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_cover_guide_pass, m_shelter_pass, m_sky_multi_pass, m_sky_aerial_pass,
-          m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_local_grid_pass, m_local_blur_pass, m_bloom_up, m_post,
+          m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_skin_wet, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_local_grid_pass, m_local_blur_pass, m_bloom_up, m_post,
           m_ao_gtao, m_ao_denoise, m_near_gather, m_near_denoise, m_near_add, m_bounce_pass, m_bounce_glass_pass, m_sun_view_pass, m_far_pass, m_sun_pass, m_sun_open_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_water_over, m_water_line, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_people, m_people_direct, m_people_spread, m_people_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
@@ -912,6 +912,7 @@ bool Renderer::init() {
     pipelines.compute(m_sky_ambient_pass, shaders::sky_ambient_cs(), "sky: its light from all round");
     pipelines.compute(m_aurora_pass, shaders::aurora_cs(), "sky: aurora map");
     pipelines.compute(m_skin, shaders::skin_cs(), "skin: pose meshes");
+    pipelines.compute(m_skin_wet, shaders::skin_wet_cs(), "skin: what water touches");
     pipelines.compute(m_histogram_clear, shaders::histogram_clear_cs(), "exposure: clear the histogram");
     pipelines.compute(m_histogram, shaders::histogram_cs(), "exposure: histogram");
     pipelines.compute(m_bloom_down, shaders::bloom_down_cs(), "bloom: down");
@@ -1357,7 +1358,7 @@ bool Renderer::init() {
           m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr,
           m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear,
           m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_cover_guide_pass, m_shelter_pass,
-          m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
+          m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_skin_wet, m_histogram_clear, m_histogram,
           m_bloom_down, m_dof_pass, m_local_grid_pass, m_local_blur_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_near_gather, m_near_denoise, m_near_add, m_bounce_pass, m_bounce_glass_pass, m_sun_pass, m_sun_open_pass, m_sun_view_pass, m_far_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
           m_water, m_water_sea, m_water_lip, m_water_over, m_water_line, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
           m_resolve_direct_spread, m_people, m_people_direct, m_people_spread, m_people_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
@@ -1492,6 +1493,7 @@ Renderer::SharedBuffers::~SharedBuffers() {
 }
 
 void Renderer::destroy(Mesh& mesh) {
+    if (mesh.skin != nullptr && mesh.skin->wet.valid()) m_device.destroy(mesh.skin->wet);
     m_device.destroy(mesh.clusters); // the rest go with the last mesh sharing them
     free_later(std::move(mesh.data)); // (a detailed mesh's vertices: milliseconds to free, free_later.h)
     mesh = {};
@@ -1773,6 +1775,7 @@ MeshId Renderer::add_skinned_copy(MeshId of) {
     skin.morph_ranges = from.morph_ranges;
     skin.morph_entries = from.morph_entries;
     skin.joints = from.joints;
+    skin.vertices = from.vertices;
     skin.shape = from.shape;
     skin.matrices.assign(usize{skin.joints} * 12, 0.0f); // until posed: the bind pose, the base shape
     for (u32 j = 0; j < skin.joints; ++j) {
@@ -2033,6 +2036,7 @@ MeshId Renderer::add(geometry::ClusterMesh data, const std::vector<geometry::Ski
         fit_pose(*mesh.skin, data.bounds);
         mesh.skin->posed_bounds = mesh.skin->bounds;
         mesh.skin->source = upload(bytes_of(source), "skinned mesh source");
+        mesh.skin->vertices = static_cast<u32>(source.size());
         if (!morph_entries.empty()) { // (targets that move nothing need nothing on the GPU)
             mesh.skin->morph_ranges = upload(bytes_of(morph_ranges), "skinned mesh morph ranges");
             mesh.skin->morph_entries = upload(bytes_of(morph_entries), "skinned mesh morph moves");
@@ -3184,6 +3188,143 @@ void Renderer::read_gpu_stats() {
         m_stats.hair_draws = cpu.hair_draws;
         copy_streaming_stats();
     }
+}
+
+// (The clock begins later than the longest anything takes to dry, for what is loaded as wet since before it.)
+static constexpr double k_wet_before = 20'000.0;
+
+u32 Renderer::wet_tick(double ago) const {
+    return static_cast<u32>(static_cast<u64>(std::max(m_wet_clock + k_wet_before - ago, 0.0) * gpu::k_wet_ticks)) & gpu::k_wet_tick_mask;
+}
+
+void Renderer::set_wet_clock(double seconds) {
+    if (std::isfinite(seconds)) m_wet_clock = std::clamp(seconds, m_wet_clock, 1e12);
+}
+
+bool Renderer::set_wetness(MeshId id, const Wetness& w) {
+    if (!skinned(id) || !std::isfinite(w.dry_seconds) || !std::isfinite(w.rain) || !std::isfinite(w.rain_since) ||
+        !std::isfinite(w.snow) || !std::isfinite(w.frost)) {
+        return false;
+    }
+    Skin& skin = *m_meshes[id].skin;
+    skin.own_wet = true;
+    skin.wetness.dry_seconds = std::clamp(w.dry_seconds, 1.0f, 3600.0f);
+    skin.wetness.rain = std::clamp(w.rain, 0.0f, 1.0f);
+    skin.wetness.rain_since = std::max(w.rain_since, 0.0f);
+    skin.wetness.snow = std::clamp(w.snow, 0.0f, 1.0f);
+    skin.wetness.frost = std::clamp(w.frost, 0.0f, 1.0f);
+    return true;
+}
+
+bool Renderer::soak(MeshId id, const WaterOver& w) {
+    const auto sound = [](float v) { return std::isfinite(v); };
+    if (!skinned(id) || w.across < 1 || w.across > WaterOver::k_most_across || !sound(w.x0) || !sound(w.z0) || !(w.cell > 0.0f) ||
+        !sound(w.cell) || !(w.ago >= 0.0f) || !sound(w.ago) || !(w.size >= 0.0f) || !sound(w.size) || !sound(w.rotation.x) || !sound(w.rotation.y) || !sound(w.rotation.z) ||
+        !sound(w.rotation.w) || !sound(w.scale.x) || !sound(w.scale.y) || !sound(w.scale.z) ||
+        !std::all_of(w.heights.begin(), w.heights.begin() + w.across * w.across, sound)) {
+        return false;
+    }
+    Skin& skin = *m_meshes[id].skin;
+    skin.own_wet = true;
+    skin.water = w;
+    return true;
+}
+
+void Renderer::forget_wetness(MeshId id) {
+    if (!skinned(id)) return;
+    Skin& skin = *m_meshes[id].skin;
+    if (skin.wet.valid()) m_device.destroy(skin.wet); // (kept until the frames drawing with it are done)
+    skin.wet = {};
+    skin.own_wet = false;
+    skin.wetness = {};
+    skin.water.reset();
+}
+
+bool Renderer::soaked(MeshId id) const { return skinned(id) && m_meshes[id].skin->wet.valid(); }
+
+bool Renderer::own_wetness(MeshId id) const { return skinned(id) && m_meshes[id].skin->own_wet; }
+
+float Renderer::soak_size(MeshId id) const { return skinned(id) ? m_meshes[id].data->bounds.radius : 0.0f; }
+
+u32 Renderer::soak_vertices(MeshId id) const { return skinned(id) ? m_meshes[id].skin->vertices : 0u; }
+
+// Marks what of each mesh given water (soak) is under it (skin_wet.slang's cs_wet), from its newest pose.
+void Renderer::soak_skins(rhi::CommandList& cmd) {
+    m_soaks = 0;
+    bool begun = false;
+    for (const MeshId id : m_skinned) {
+        Mesh& mesh = m_meshes[id];
+        Skin& skin = *mesh.skin;
+        if (!skin.water && skin.wet.valid() &&
+            m_wet_clock - skin.soaked_at > static_cast<double>(skin.wetness.dry_seconds * k_wet_longest)) {
+            m_device.destroy(skin.wet); // all dry (kept until the frames drawing with it are done)
+            skin.wet = {};
+        }
+        if (!skin.water || skin.vertices == 0) continue;
+        if (!skin.wet.valid()) {
+            rhi::BufferDesc desc;
+            desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
+            desc.size = u64{skin.vertices} * 4;
+            desc.name = "skinned mesh wet marks";
+            const std::vector<u8> dry(desc.size, 0);
+            skin.wet = m_device.create_buffer(desc, dry);
+            if (!skin.wet.valid()) {
+                skin.water.reset(); // (out of memory: it stays as it is)
+                continue;
+            }
+        }
+        const WaterOver& w = *skin.water;
+        m_wet_upload.assign(skin.matrices.begin(), skin.matrices.end());
+        m_wet_upload.insert(m_wet_upload.end(), skin.morph_weights.begin(), skin.morph_weights.end());
+        while (m_wet_upload.size() % 4 != 0) m_wet_upload.push_back(0.0f);
+        const u32 water_at = static_cast<u32>(m_wet_upload.size() * 4);
+        const Vec3 axes[3] = {rotate(w.rotation, {w.scale.x, 0, 0}), rotate(w.rotation, {0, w.scale.y, 0}), rotate(w.rotation, {0, 0, w.scale.z})};
+        for (int row = 0; row < 3; ++row) {
+            for (const Vec3& a : axes) m_wet_upload.push_back(row == 0 ? a.x : row == 1 ? a.y : a.z);
+            m_wet_upload.push_back(0.0f);
+        }
+        m_wet_upload.insert(m_wet_upload.end(), w.heights.begin(), w.heights.begin() + w.across * w.across);
+        const rhi::TransientMemory memory = cmd.upload(bytes_of(m_wet_upload));
+        if (memory.data == nullptr) break; // out of transient memory: next frame
+        if (!begun) {
+            begun = true;
+            cmd.begin_timing("wet skins");
+            cmd.set_pipeline(m_skin_wet);
+        }
+        cmd.barrier(skin.wet, rhi::ResourceState::shader_write);
+        gpu::WetPush push{};
+        push.source = m_device.read_descriptor(skin.source);
+        push.marks = m_device.write_descriptor(skin.wet);
+        push.matrices = memory.descriptor;
+        push.matrix_offset = memory.offset;
+        push.joint_count = skin.joints;
+        if (skin.morph_ranges.valid() && std::any_of(skin.morph_weights.begin(), skin.morph_weights.end(), [](float v) { return v != 0.0f; })) {
+            push.morph_ranges = m_device.read_descriptor(skin.morph_ranges);
+            push.morph_entries = m_device.read_descriptor(skin.morph_entries);
+            push.weight_offset = memory.offset + skin.joints * 48u;
+            push.morph_count = static_cast<u32>(skin.morph_weights.size());
+        }
+        push.vertex_count = skin.vertices;
+        push.water = memory.descriptor;
+        push.water_offset = memory.offset + water_at;
+        push.across = w.across;
+        const float scale = std::max({std::fabs(w.scale.x), std::fabs(w.scale.y), std::fabs(w.scale.z)});
+        push.band = std::max(k_wet_band * (w.size > 0.0f ? w.size : mesh.data->bounds.radius * scale), 1e-5f);
+        skin.soaked_at = std::max(skin.soaked_at, m_wet_clock - static_cast<double>(w.ago));
+        push.tick = wet_tick(static_cast<double>(w.ago));
+        push.forget = static_cast<u32>(static_cast<double>(skin.wetness.dry_seconds * k_wet_longest) * gpu::k_wet_ticks);
+        push.x0 = w.x0;
+        push.z0 = w.z0;
+        push.cell = w.cell;
+        cmd.push(push);
+        const u32 groups = (skin.vertices + 127u) / 128u;
+        // (Rows of the widest dispatch: the shader leaves past the last vertex.)
+        cmd.dispatch(std::min(groups, gpu::k_skin_dispatch_width), (groups + gpu::k_skin_dispatch_width - 1) / gpu::k_skin_dispatch_width);
+        cmd.barrier(skin.wet, rhi::ResourceState::shader_read);
+        skin.water.reset();
+        ++m_soaks;
+    }
+    if (begun) cmd.end_timing();
 }
 
 void Renderer::pose_skins(rhi::CommandList& cmd) {
@@ -6288,6 +6429,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     m_streamer->update(cmd, frame_number);
     cmd.end_timing();
     pose_skins(cmd);
+    soak_skins(cmd);
     // Textures: what drawn pixels asked for, then level changes (before
     // the material table takes their descriptors).
     read_texture_feedback();
@@ -7600,6 +7742,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     std::vector<bool>& used = m_used;
     table.assign(m_meshes.size(), gpu::MeshEntry{});
     used.assign(m_meshes.size(), false);
+    std::vector<gpu::WetBody>& wet_bodies = m_wet_bodies;
+    wet_bodies.clear();
     each_valid(
         [&](const DrawnCell& c) {
             for (u32 m = 0; m < c.look->mesh_count; ++m) used[c.look->meshes[m]] = true;
@@ -7624,7 +7768,25 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         set_bounds(e.bounds, bounds.center, bounds.radius);
         // (A posed skin moves its vertices off the bind box: the sphere only.)
         const bool boxed = m.skin == nullptr && m.box_half.x >= 0.0f;
-        set4(e.box_center, m.box_center, 0.0f);
+        e.box_center[0] = m.box_center.x;
+        e.box_center[1] = m.box_center.y;
+        e.box_center[2] = m.box_center.z;
+        if (m.skin != nullptr && m.skin->own_wet) {
+            const Skin& skin = *m.skin;
+            gpu::WetBody w{};
+            w.marks = skin.wet.valid() ? m_device.read_descriptor(skin.wet) : rhi::k_no_descriptor;
+            w.tick = wet_tick(0.0);
+            w.dry = skin.wetness.dry_seconds;
+            w.rain = skin.wetness.rain;
+            w.rain_since = skin.wetness.rain_since;
+            w.snow = skin.wetness.snow;
+            w.frost = skin.wetness.frost;
+            w.source = m_device.read_descriptor(skin.source);
+            w.low = m.data->bounds.center.y - m.data->bounds.radius;
+            w.tall = 2.0f * m.data->bounds.radius;
+            e.wet = static_cast<u32>(m_meshes.size() * sizeof(gpu::MeshEntry) + wet_bodies.size() * sizeof(gpu::WetBody));
+            wet_bodies.push_back(w);
+        }
         const Vec3 half = boxed ? m.box_half : Vec3{-1.0f, -1.0f, -1.0f};
         e.box_half[0] = half.x;
         e.box_half[1] = half.y;
@@ -7639,7 +7801,15 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             data.tree_levels = std::max(data.tree_levels, m.tree_levels);
         }
     }
-    data.meshes = cmd.upload(bytes_of(table));
+    if (wet_bodies.empty()) {
+        data.meshes = cmd.upload(bytes_of(table));
+    } else {
+        const std::span<const u8> entries = bytes_of(table);
+        const std::span<const u8> bodies = bytes_of(wet_bodies);
+        m_table_bytes.assign(entries.begin(), entries.end());
+        m_table_bytes.insert(m_table_bytes.end(), bodies.begin(), bodies.end());
+        data.meshes = cmd.upload(m_table_bytes);
+    }
     mark(CpuSection::tables);
     // The weather's cover map reads the voxel world too.
     const bool worn = settings.grime && (data.grime_streaks || (data.grime_ground && m_foliage_heights->tiles() > 0)); // (sky or none)

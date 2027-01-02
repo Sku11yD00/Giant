@@ -169,6 +169,7 @@ class Explosives;
 class WeatherEffects;
 class Icicles;
 class WeatherLens;
+class WetCharacters;
 class WaterFalls;
 class WaterSurf;
 class WaterRocks;
@@ -660,6 +661,7 @@ struct EditorState {
     // main (and tests). Null: none.
     WeatherEffects* weather_effects = nullptr;
     const Icicles* icicles = nullptr;         // those hanging near the camera (get_weather)
+    WetCharacters* wet_characters = nullptr;   // how wet each character is (get_physics's `wet`); set by main (and tests)
     const WeatherLens* weather_lens = nullptr; // what is on the camera's lens (get_weather)
     // Dust, chips and sound of what breaks (destruction plan, step 6); set by main.
     BreakEffects* break_effects = nullptr;

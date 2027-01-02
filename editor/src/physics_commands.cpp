@@ -13,6 +13,7 @@
 #include "game_saves.h"
 #include "mesh_collision.h"
 #include "physics_state.h"
+#include "wet_characters.h"
 #include "hit_targets.h"
 #include "lakes_filling.h"
 #include "mesh_library.h"
@@ -88,7 +89,7 @@ Json kept_json(const world::Scene& scene, const sim::ScenePhysicsStats& s, const
 }
 
 // What is wet (WetThings), the wettest first (64 at most).
-Json wet_json(const PhysicsState& p) {
+Json wet_json(const PhysicsState& p, const WetCharacters* own) {
     std::vector<const WetThings::Wet*> list;
     for (const auto& [key, w] : p.wet().things()) list.push_back(&w);
     std::sort(list.begin(), list.end(), [](const WetThings::Wet* a, const WetThings::Wet* b) {
@@ -110,6 +111,15 @@ Json wet_json(const PhysicsState& p) {
                           {"amount", w.amount},
                           {"in_water", w.in_water}});
     }
+    // The characters, each wet by itself (WetCharacters).
+    Json characters = Json::array();
+    if (own != nullptr) {
+        for (const auto& [id, w] : own->all(p.wet().dry_seconds)) {
+            if (characters.size() >= 64) break;
+            characters.push_back({{"entity", id}, {"line", w.line}, {"since", w.since}, {"in_water", w.in_water}, {"rain", w.rain},
+                                  {"rain_since", w.rain_since}, {"snow", w.snow}, {"frost", w.frost}});
+        }
+    }
     return {{"count", p.wet().size()},
             {"in_water", p.wet().in_water()},
             {"dry_seconds", p.wet().dry_seconds},
@@ -117,7 +127,8 @@ Json wet_json(const PhysicsState& p) {
             {"dripping", p.drips().dripping()},
             {"drops", p.drips().drops()},
             {"marks", p.drips().marks()},
-            {"things", things}};
+            {"things", things},
+            {"characters", characters}};
 }
 
 Json marks_json(const PhysicsState& p) {
@@ -201,7 +212,7 @@ Json physics_json(const EditorState& state) {
             {"dust", {{"puffs", d.puffs}, {"emitted", d.emitted}, {"merged", d.merged}, {"dropped", d.dropped},
                       {"events_dropped", d.events_dropped}}},
             {"moving_water", moving_water_json(state)},
-            {"wet", wet_json(p)},
+            {"wet", wet_json(p, state.wet_characters)},
             {"marks", marks_json(p)}};
 }
 
@@ -983,7 +994,51 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
              state.physics->wet().dry_seconds = args.value("dry_seconds", state.physics->wet().dry_seconds);
              state.physics->drips().on = args.value("drips", state.physics->drips().on);
              if (!state.physics->drips().on) state.physics->drips().clear();
-             return CommandResult::success(wet_json(*state.physics));
+             return CommandResult::success(wet_json(*state.physics, state.wet_characters));
+         }});
+
+    add(registry,
+        {"wet_character",
+         "Makes a character (an animated entity) wet, snowed on or dry at once, as a bucket of water, a bath or a cutscene would: "
+         "`water` metres up from where it stands, at its own size (1 is a person's waist; a giant's too), `rain` 0 to 1 (soaked all "
+         "over, what faces up first), `snow` and `frost` 0 to 1. What is not given stays; `dry` true first takes all of it away. It "
+         "dries by itself (set_wet_things). Waded water, rain and snow do the same by themselves. View state, not undoable; kept by a "
+         "game's save. Returns get_physics's `wet`.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"entity"}},
+              {"properties",
+               {{"entity", {{"type", "integer"}, {"minimum", 1}}},
+                {"water", {{"type", "number"}, {"minimum", 0}, {"maximum", 1000}}},
+                {"rain", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
+                {"snow", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
+                {"frost", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
+                {"dry", {{"type", "boolean"}}}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (state.physics == nullptr) return no_physics();
+             if (state.wet_characters == nullptr) return CommandResult::failure("nothing is kept wet here");
+             const world::EntityId id = args["entity"].get<u64>();
+             const WetCharacters::Wet* was = state.wet_characters->find(id);
+             if (was == nullptr)
+                 return CommandResult::failure("entity " + std::to_string(id) + " is no character drawn with a pose of its own now");
+             WetCharacters::Wet w = args.value("dry", false) ? WetCharacters::Wet{} : *was;
+             if (args.contains("water")) {
+                 w.line = args["water"].get<float>();
+                 w.since = 0.0f;
+             }
+             if (args.contains("rain")) {
+                 w.rain = args["rain"].get<float>();
+                 w.rain_since = 0.0f;
+             }
+             w.snow = args.value("snow", w.snow);
+             w.frost = args.value("frost", w.frost);
+             if (args.contains("water") || args.value("dry", false)) {
+                 state.wet_characters->set(id, w);
+             } else {
+                 state.wet_characters->set_weather(id, w); // (what water touched stays where it ran)
+             }
+             return CommandResult::success(wet_json(*state.physics, state.wet_characters));
          }});
 
     add(registry,

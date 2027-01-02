@@ -65,6 +65,7 @@
 #include "water_rocks.h"
 #include "weather_effects.h"
 #include "weather_lens.h"
+#include "wet_characters.h"
 #include "icicles.h"
 #include "ui/imgui_layer.h"
 #include "ui/start_screen.h"
@@ -841,6 +842,10 @@ int run(const Options& options) {
     state.export_frames = &export_image;
     editor::WeatherLens weather_lens; // rain and frost on the camera's lens
     state.weather_lens = &weather_lens;
+    editor::WetCharacters wet_characters; // water, rain and snow on each character
+    state.wet_characters = &wet_characters;
+    u64 wet_scene = 0;
+    bool wet_simulated = false;
     editor::Icicles icicles; // under roofs near the camera, while snow lies and it freezes
     state.icicles = &icicles;
     icicles.make_shapes(renderer.get());
@@ -1543,7 +1548,7 @@ int run(const Options& options) {
         }
         fire.decals(state, 2.0f * std::tan(0.5f * degrees_to_radians(state.camera.vertical_fov_degrees)) / static_cast<float>(std::max(view_height, 1u)), wet_decals);
         physics.drips().decals(wet_decals);
-        physics.wet().decals(physics.world(), wet_decals);
+        physics.wet().decals(physics.world(), wet_decals, [&wet_characters](u64 entity) { return wet_characters.has(entity); });
         input.decals_over = wet_decals; // (after the scene's: wet over a stain)
         input.lights = scene_lights;
         input.reflectors = scene_frame.reflectors;
@@ -2514,6 +2519,37 @@ int run(const Options& options) {
         kicks.update({hands_around, &walkers}, game_delta); // (over a reach: its foot's blows, then its pose)
         (void)editor::sound_kicks(state);
         animation.update(state.scene, meshes, scene_frame.take_for_animation(), game_delta);
+        // What water, rain and snow do to each as it is posed now.
+        if (wet_scene != state.scene_generation || (wet_simulated && !physics.simulating())) wet_characters.clear();
+        wet_scene = state.scene_generation;
+        wet_simulated = physics.simulating();
+        wet_characters.update(
+            animation, renderer.get(), game_delta, physics.wet().dry_seconds,
+            [&pw = physics.world()](double x, double y, double z) -> std::optional<double> {
+                const std::optional<world::WaterHere> w = pw.water_at(x, z);
+                if (!w) return std::nullopt;
+                const double level = static_cast<double>(w->level);
+                // (Not under a lake in a dry tunnel.)
+                return pw.water_reaches({x, std::min(y, level - 0.02), z}, level) ? std::optional<double>(level) : std::nullopt;
+            },
+            [&weather](const DVec3& at) {
+                const editor::WeatherState::FallingAt f = weather.falling_at(at.x, at.z);
+                return editor::WetCharacters::Sky{f.falling.rain, f.falling.snow, f.temperature, weather.ground_at(at.x, at.z).wetness};
+            },
+            [&pw = physics.world()](world::EntityId id, const DVec3& over) {
+                // (Not its own body, nor anyone's: people are no roof.)
+                sim::PhysicsWorld::RayFilter roof;
+                roof.accept = [&pw, id](sim::BodyId body, u64 user) { return user != id && !pw.is_character_body(body); };
+                return pw.raycast({over.x, over.y + 0.05, over.z}, {0.0f, 1.0f, 0.0f}, 100.0, roof).has_value();
+            },
+            [&, maps = editor::DrawnPoseMaps{&growth.poses(), &cutscenes.poses(), &physics.poses(), &ragdolls.poses(), &walkers.poses(), &swing.poses()},
+             figure = play.playing() ? play.figure_pose() : std::nullopt](const editor::AnimationState::Animated& a) {
+                world::Transform at = editor::WetCharacters::placed(a);
+                if (const world::Transform* drawn = editor::drawn_pose(maps, a.id)) at = *drawn;
+                // (The player's own body, out of sight in first person, is far under the ground: where they stand.)
+                if (figure && figure->entity == a.id && !figure->shown) at.position = play.feet();
+                return at;
+            });
         hands.follow(hands_around, game_delta);
         rides.update(rides_around, game_delta); // who rides: the seat where this pose has her shoulder
         // A giant's limbs, bodies where this pose has them (climbed, stood on, pushing).

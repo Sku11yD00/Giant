@@ -186,7 +186,8 @@ void WetThings::after_step(const sim::PhysicsWorld& physics, double seconds) {
     }
 }
 
-void WetThings::decals(const sim::PhysicsWorld& physics, std::vector<render::Decal>& out) const {
+void WetThings::decals(const sim::PhysicsWorld& physics, std::vector<render::Decal>& out,
+                       const std::function<bool(u64 user)>& own) const {
     for (const auto& [key, w] : m_things) {
         if (!(w.line > 0.0f) || !(w.amount > 0.0f)) continue;
         render::Decal d;
@@ -196,7 +197,8 @@ void WetThings::decals(const sim::PhysicsWorld& physics, std::vector<render::Dec
         const bool all = w.line >= 1.0f;
         if (w.character != sim::k_no_character) {
             // Drawn only if it has a body to see (a walker's entity; the player has none).
-            if (physics.user(physics.character_body(w.character)) == 0) continue;
+            const u64 user = physics.user(physics.character_body(w.character));
+            if (user == 0 || (own && own(user))) continue;
             const std::optional<sim::CharacterState> s = physics.character_state(w.character);
             const std::optional<sim::CharacterDesc> c = physics.character_desc(w.character);
             if (!s || !c) continue;
@@ -212,6 +214,7 @@ void WetThings::decals(const sim::PhysicsWorld& physics, std::vector<render::Dec
             out.push_back(d);
             continue;
         }
+        if (own && own(physics.user(w.body))) continue; // (a ragdoll's bones)
         // On the body as drawn (between steps), so it does not slide over it.
         const std::optional<sim::DrawnPose> s = physics.drawn(w.body);
         const std::optional<sim::LocalBounds> b = physics.local_bounds(w.body);

@@ -50,6 +50,7 @@ namespace giant::render {
 
 namespace gpu {
 struct MeshEntry; // src/gpu_layout.h
+struct WetBody;
 struct WaterChop;
 struct FoliageGrow;
 struct AssemblyPlacement;
@@ -2285,8 +2286,36 @@ inline constexpr u32 k_max_water_looks = 256;
 // Instances one frame draws at most (instance culling is one dispatch of
 // 65535 groups of 64); the ones past it are not drawn.
 inline constexpr u32 k_max_instances = 65535u * 64u;
+// A wet mark's band either side of the surface, of the mesh's size (its sphere's radius at bind), and how
+// many times bare skin's time the slowest of it takes to dry (resolve.slang's wet_body: cloth, low down).
+inline constexpr float k_wet_band = 0.06f;
+inline constexpr float k_wet_longest = 4.0f;
 inline constexpr u32 k_max_skin_joints = 1024; // anim::k_max_joints
 inline constexpr float k_max_morph_weight = 1000.0f; // either way (set_pose)
+
+// The water's surface about a skinned mesh's instance (Renderer::soak): heights on a square grid,
+// metres, in the world's axes from where the instance stands.
+struct WaterOver {
+    static constexpr u32 k_most_across = 9;
+    static constexpr float k_none = -1e7f; // no water there
+    Quat rotation{};
+    Vec3 scale{1.0f, 1.0f, 1.0f};
+    float x0 = 0.0f; // the first corner
+    float z0 = 0.0f;
+    float cell = 1.0f; // between corners
+    u32 across = 1;    // corners each way, 1 to k_most_across
+    std::array<float, usize{k_most_across} * k_most_across> heights{}; // over where it stands; row by row (x first)
+    float ago = 0.0f; // seconds since it stood there (wet loaded from a save)
+    float size = 0.0f; // the whole character's, metres (soak_size's greatest, of its parts'): one waterline's softness on all (0: this mesh's)
+};
+// How wet a skinned mesh is but for what water touched (Renderer::set_wetness).
+struct Wetness {
+    float dry_seconds = 90.0f; // bare skin's, out of the water (cloth and hair take longer: resolve.slang)
+    float rain = 0.0f;         // how soaked the rain left it, 0 to 1
+    float rain_since = 0.0f;   // seconds since it last rained on it
+    float snow = 0.0f;         // what snow lies on it, 0 to 1
+    float frost = 0.0f;        // how far what is wet on it has frozen, 0 to 1
+};
 
 struct CellRange {
     u32 first = 0;
@@ -2944,6 +2973,25 @@ public:
     // weight past that, or a negative radius.
     bool set_pose(MeshId mesh, std::span<const Mat4> skin, const geometry::Sphere& bounds,
                   std::span<const float> morph_weights = {});
+    // A skinned mesh's own wetness. From its first set_wetness on, the mesh is wet and snowed on by
+    // what is said here alone, not by the ground's weather about it nor by wet decals. The clock
+    // everything dries by is set_wet_clock's (seconds of play, never back).
+    // soak: what of it is under water as it is posed in the next frame drawn (each vertex keeps
+    // when, and how far under: it stays wet there however it moves after). False for a mesh not
+    // skinned, or numbers that are not finite. forget_wetness: as it was before (the weather's again).
+    void set_wet_clock(double seconds);
+    bool set_wetness(MeshId mesh, const Wetness& wetness);
+    bool soak(MeshId mesh, const WaterOver& water);
+    void forget_wetness(MeshId mesh);
+    // Whether water ever touched it (and its marks are kept), and how many were marked last frame.
+    bool soaked(MeshId mesh) const;
+    // What a soak goes through: a skinned mesh's vertices, every level of detail's (0 for any other id).
+    u32 soak_vertices(MeshId mesh) const;
+    // Whether the mesh has a wetness of its own now (a copy made anew under an old id has none).
+    bool own_wetness(MeshId mesh) const;
+    // Its size at bind, mesh units (WaterOver::size, times the scale).
+    float soak_size(MeshId mesh) const;
+    u32 soaks() const { return m_soaks; }
     // A skinned mesh's morph targets (0 for any other id).
     u32 morph_targets(MeshId mesh) const;
     // Another copy of a skinned mesh, with its own pose (bind until posed),
@@ -3204,6 +3252,12 @@ private:
         // morph weights when last looked at (what changed since is each kept ball's drift).
         std::array<std::vector<SkinBall>, k_skin_ball_tiers> shadow_balls;
         std::vector<float> shadow_morphs;
+        u32 vertices = 0;       // in the source
+        rhi::BufferHandle wet;  // its marks, a word a vertex (made at its first soak)
+        bool own_wet = false;   // set_wetness
+        Wetness wetness;
+        std::optional<WaterOver> water; // the next frame's soak
+        double soaked_at = 0.0; // the wet clock's, when water last stood on it (its marks go once all is dry)
     };
     // Buffers copies of a skinned mesh share with it (add_skinned_copy):
     // destroyed with the last mesh holding them.
@@ -3489,7 +3543,7 @@ private:
     rhi::PipelineHandle m_hzb_first_samples;
     bool m_samples_ready = false; // those pipelines were made
     rhi::PipelineHandle m_resolve;
-    rhi::PipelineHandle m_skin; // skin.slang
+    rhi::PipelineHandle m_skin, m_skin_wet; // skin.slang
     // Skin relief (relief_build.slang's passes; vs_relief at one, four and eight samples) and its
     // lists, made at init (RendererDesc::relief_triangles).
     rhi::PipelineHandle m_relief_step, m_relief_pick, m_relief_need, m_relief_emit;
@@ -4248,6 +4302,13 @@ private:
     std::vector<u32> m_wanted;   // CPU culling: groups of one instance not loaded
     std::vector<u32> m_touched;  // CPU culling: loaded groups it used
     std::vector<gpu::MeshEntry> m_table; // the mesh table
+    std::vector<gpu::WetBody> m_wet_bodies;
+    std::vector<u8> m_table_bytes;       // and the characters' wetness after it
+    double m_wet_clock = 0.0;
+    u32 m_soaks = 0;
+    std::vector<float> m_wet_upload;
+    u32 wet_tick(double ago) const;
+    void soak_skins(rhi::CommandList& cmd);
     std::vector<gpu::Material> m_gpu_materials;
     std::vector<gpu::MaterialWind> m_gpu_wind; // per material, the default last
     std::vector<gpu::MaterialGrime> m_gpu_grime; // per material, the default last

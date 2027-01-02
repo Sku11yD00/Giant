@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <string>
 #include <utility>
@@ -1636,4 +1637,369 @@ GIANT_TEST("skin: d3d12 relief rounds a coarse skinned ball up close, with no ho
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
+}
+
+GIANT_TEST("skin: wetness: refused when unsound, marks made only for what is in water, and gone when forgotten") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = Renderer::create(*device);
+    geometry::SkinnedTriangleMesh card;
+    for (u32 i = 0; i < 4; ++i) {
+        geometry::Vertex v;
+        v.position = {(i & 1u) != 0 ? 0.5f : -0.5f, (i & 2u) != 0 ? 1.0f : 0.0f, 0.0f};
+        v.normal = {0.0f, 0.0f, 1.0f};
+        card.mesh.vertices.push_back(v);
+        geometry::SkinWeights w{};
+        w.weights[0] = 255;
+        card.weights.push_back(w);
+    }
+    card.mesh.indices = {0, 1, 2, 2, 1, 3};
+    const MeshId a = renderer->add_skinned_mesh(geometry::build_skinned_clusters(card), 1);
+    GIANT_CHECK(a != k_no_mesh && renderer->soak_vertices(a) >= 4);
+    const MeshId b = renderer->add_skinned_copy(a);
+    GIANT_CHECK(b != k_no_mesh && renderer->soak_vertices(b) == renderer->soak_vertices(a));
+    WaterOver water;
+    water.heights[0] = 0.5f;
+    Wetness wet;
+    GIANT_CHECK(!renderer->soak(k_no_mesh, water) && !renderer->set_wetness(k_no_mesh, wet) && renderer->soak_vertices(k_no_mesh) == 0);
+    WaterOver bad = water;
+    bad.across = 0;
+    GIANT_CHECK(!renderer->soak(a, bad));
+    bad.across = WaterOver::k_most_across + 1;
+    GIANT_CHECK(!renderer->soak(a, bad));
+    bad = water;
+    bad.heights[0] = std::numeric_limits<float>::quiet_NaN();
+    GIANT_CHECK(!renderer->soak(a, bad));
+    bad = water;
+    bad.cell = 0.0f;
+    GIANT_CHECK(!renderer->soak(a, bad));
+    wet.rain = std::numeric_limits<float>::infinity();
+    GIANT_CHECK(!renderer->set_wetness(a, wet));
+    rhi::TextureDesc t;
+    t.width = 64;
+    t.height = 64;
+    t.format = rhi::Format::rgba8_srgb;
+    t.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(t);
+    std::vector<Instance> instances(2);
+    instances[0].mesh = a;
+    instances[1].mesh = b;
+    instances[1].position.x = 2.0;
+    const std::vector<Material> materials(1);
+    FrameInput frame;
+    frame.view.position = {0.0, 0.5, 3.0};
+    frame.instances = instances;
+    frame.materials = materials;
+    const auto draw = [&] {
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        renderer->render(*cmd, target, frame);
+        device->end_frame();
+    };
+    GIANT_CHECK(renderer->set_wetness(a, Wetness{}) && renderer->set_wetness(b, Wetness{}));
+    draw();
+    GIANT_CHECK(renderer->soaks() == 0 && !renderer->soaked(a) && !renderer->soaked(b));
+    GIANT_CHECK(renderer->soak(a, water));
+    draw();
+    GIANT_CHECK(renderer->soaks() == 1 && renderer->soaked(a) && !renderer->soaked(b));
+    draw();
+    GIANT_CHECK(renderer->soaks() == 0 && renderer->soaked(a));
+    GIANT_CHECK(renderer->own_wetness(a) && renderer->soak_size(a) > 0.5f && renderer->soak_size(k_no_mesh) == 0.0f);
+    renderer->forget_wetness(a);
+    draw();
+    GIANT_CHECK(!renderer->soaked(a) && !renderer->own_wetness(a));
+    // Its marks go once all of it is dry (not before), for memory and the clock's turn.
+    GIANT_CHECK(renderer->soak(a, water));
+    draw();
+    renderer->set_wet_clock(300.0);
+    draw();
+    GIANT_CHECK(renderer->soaked(a));
+    renderer->set_wet_clock(400.0);
+    draw();
+    GIANT_CHECK(!renderer->soaked(a));
+    GIANT_CHECK(renderer->soak(a, water));
+    renderer->remove_mesh(a); // (with water waiting)
+    draw();
+    GIANT_CHECK(renderer->soaks() == 0);
+}
+
+GIANT_TEST("skin: d3d12 what water touched is wet to its line, which goes with the body, and dries") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 64, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A sheet of cloth 1 m across and 2 m high, facing +Z, a corner each 10 cm.
+    geometry::SkinnedTriangleMesh sheet;
+    for (u32 y = 0; y <= 20; ++y) {
+        for (u32 x = 0; x <= 10; ++x) {
+            geometry::Vertex v;
+            v.position = {static_cast<float>(x) * 0.1f - 0.5f, static_cast<float>(y) * 0.1f, 0.0f};
+            v.normal = {0.0f, 0.0f, 1.0f};
+            v.uv = {static_cast<float>(x) * 0.1f, static_cast<float>(y) * 0.05f};
+            sheet.mesh.vertices.push_back(v);
+            geometry::SkinWeights w{};
+            w.weights[0] = 255;
+            sheet.weights.push_back(w);
+        }
+    }
+    for (u32 y = 0; y < 20; ++y) {
+        for (u32 x = 0; x < 10; ++x) {
+            const u32 i = y * 11 + x;
+            for (const u32 k : {i, i + 1, i + 11, i + 11, i + 1, i + 12}) sheet.mesh.indices.push_back(k);
+        }
+    }
+    const MeshId id = renderer->add_skinned_mesh(geometry::build_skinned_clusters(sheet), 1);
+    GIANT_CHECK(id != k_no_mesh);
+    const auto pose = [&](float up) {
+        Mat4 m;
+        m.at(1, 3) = up;
+        return renderer->set_pose(id, std::array<Mat4, 1>{m}, geometry::Sphere{{0.0f, 1.0f + up, 0.0f}, 1.2f});
+    };
+    GIANT_CHECK(pose(0.0f));
+    std::vector<Instance> instances(1);
+    instances[0].mesh = id;
+    instances[0].position = DVec3{300.0, 0.0, 0.0};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame = measured_frame();
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.view.position = {300.0, 1.0, 2.4};
+    frame.view.vertical_fov_degrees = 50.0f;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.0f, 0.8f, 0.6f};
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    frame.instances = instances;
+    frame.materials = materials;
+    double clock = 0.0;
+    // The mean green of a row, metres up (the view spans 2.24 m).
+    std::vector<u8> image;
+    const auto at = [&](double metres) {
+        const usize row = static_cast<usize>(std::clamp(32.0 - (metres - 1.0) * 64.0 / 2.238, 0.0, 63.0));
+        int sum = 0;
+        for (usize x = 26; x < 38; ++x) sum += image.size() > (row * k_w + x) * 4 + 1 ? image[(row * k_w + x) * 4 + 1] : 0;
+        return sum / 12;
+    };
+    const auto draw = [&](const char* what) {
+        renderer->set_wet_clock(clock);
+        for (int i = 0; i < 4; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd == nullptr) return;
+            renderer->render(*cmd, target, frame);
+            device->end_frame();
+        }
+        device->wait_idle();
+        image = device->read_texture(target);
+        std::printf("    %s: at 0.3 m %d, 0.7 %d, 1.3 %d, 1.7 %d\n", what, at(0.3), at(0.7), at(1.3), at(1.7));
+    };
+    Wetness wet;
+    GIANT_CHECK(renderer->set_wetness(id, wet));
+    draw("dry");
+    const int dry = at(0.3);
+    GIANT_CHECK(dry > 60 && std::abs(at(1.7) - dry) <= 12);
+    // In water to 1 m.
+    WaterOver water;
+    water.heights[0] = 1.0f;
+    GIANT_CHECK(renderer->soak(id, water));
+    draw("in to 1 m");
+    GIANT_CHECK(at(0.3) < dry - 12 && at(0.7) < dry - 12 && std::abs(at(1.3) - dry) <= 12 && std::abs(at(1.7) - dry) <= 12);
+    // Raised half a metre out of it: the line goes up with it, and the water's lower one leaves it.
+    GIANT_CHECK(pose(0.5f));
+    water.heights[0] = 0.6f;
+    GIANT_CHECK(renderer->soak(id, water));
+    draw("raised 0.5 m");
+    GIANT_CHECK(at(1.3) < dry - 12 && std::abs(at(1.8) - dry) <= 14);
+    const int soaked = at(1.0);
+    // Laid again as it was four minutes ago, this soon after the clock began (a loaded save): mostly dry.
+    renderer->forget_wetness(id);
+    GIANT_CHECK(renderer->set_wetness(id, wet));
+    water.heights[0] = 1.5f;
+    water.ago = 200.0f;
+    GIANT_CHECK(renderer->soak(id, water));
+    draw("wet since 200 s ago");
+    GIANT_CHECK(at(1.0) > soaked + 5 && at(1.0) < dry - 3);
+    // Dry again, long after.
+    clock += 200.0;
+    draw("200 s on");
+    GIANT_CHECK(std::abs(at(1.3) - dry) <= 12);
+    // Rain all over.
+    wet.rain = 1.0f;
+    GIANT_CHECK(renderer->set_wetness(id, wet));
+    draw("rained on");
+    GIANT_CHECK(at(1.3) < dry - 12 && at(1.8) < dry - 12);
+    GIANT_CHECK(device->validation_errors() == 0);
+}
+
+GIANT_TEST("skin: d3d12 skin, cloth and hair that were wet go back to what they were once dry") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 64, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A sheet of cloth 1 m across and 2 m high, facing +Z, a corner each 10 cm.
+    geometry::SkinnedTriangleMesh sheet;
+    for (u32 y = 0; y <= 20; ++y) {
+        for (u32 x = 0; x <= 10; ++x) {
+            geometry::Vertex v;
+            v.position = {static_cast<float>(x) * 0.1f - 0.5f, static_cast<float>(y) * 0.1f, 0.0f};
+            v.normal = {0.0f, 0.0f, 1.0f};
+            v.uv = {static_cast<float>(x) * 0.1f, static_cast<float>(y) * 0.05f};
+            sheet.mesh.vertices.push_back(v);
+            geometry::SkinWeights w{};
+            w.weights[0] = 255;
+            sheet.weights.push_back(w);
+        }
+    }
+    for (u32 y = 0; y < 20; ++y) {
+        for (u32 x = 0; x < 10; ++x) {
+            const u32 i = y * 11 + x;
+            for (const u32 k : {i, i + 1, i + 11, i + 11, i + 1, i + 12}) sheet.mesh.indices.push_back(k);
+        }
+    }
+    const MeshId id = renderer->add_skinned_mesh(geometry::build_skinned_clusters(sheet), 1);
+    GIANT_CHECK(id != k_no_mesh);
+    GIANT_CHECK(renderer->set_pose(id, std::array<Mat4, 1>{Mat4{}}, geometry::Sphere{{0.0f, 1.0f, 0.0f}, 1.2f}));
+    std::vector<Instance> instances(1);
+    instances[0].mesh = id;
+    instances[0].position = DVec3{300.0, 0.0, 0.0};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame = measured_frame();
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.view.position = {300.0, 1.0, 2.4};
+    frame.view.vertical_fov_degrees = 50.0f;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.0f, 0.8f, 0.6f};
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    frame.instances = instances;
+    frame.materials = materials;
+    const std::vector<SkinLook> skins(1);
+    const std::vector<HairCardLook> hairs(1);
+    frame.skin_looks = skins;
+    frame.hair_card_looks = hairs;
+    frame.settings.subsurface_scattering = false;
+    frame.settings.skin_relief = false;
+    double clock = 0.0;
+    // The mean green of the sheet's middle: lit from above (how dark it is) and from behind the eye
+    // (the sun's highlight in it: how it shines).
+    struct Seen {
+        int aside = 0, shine = 0;
+    };
+    const auto look = [&](const char* what, const char* when) {
+        renderer->set_wet_clock(clock);
+        Seen seen;
+        for (const bool shine : {false, true}) {
+            frame.lighting.sun_direction = shine ? Vec3{0.0f, 0.0f, 1.0f} : Vec3{0.0f, 0.8f, 0.6f};
+            frame.lighting.sun_light = shine ? Vec3{1.5f, 1.5f, 1.5f} : Vec3{3.0f, 3.0f, 3.0f};
+            for (int i = 0; i < 4; ++i) {
+                rhi::CommandList* cmd = device->begin_frame(nullptr);
+                GIANT_CHECK(cmd != nullptr);
+                if (cmd == nullptr) return seen;
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+            device->wait_idle();
+            const std::vector<u8> image = device->read_texture(target);
+            GIANT_CHECK(image.size() >= k_w * k_h * 4);
+            if (image.size() < k_w * k_h * 4) return seen;
+            int sum = 0;
+            for (usize y = 28; y < 36; ++y) {
+                for (usize x = 28; x < 36; ++x) sum += image[(y * k_w + x) * 4 + 1];
+            }
+            (shine ? seen.shine : seen.aside) = sum / 64;
+        }
+        std::printf("    %s, %s: lit from above %d, highlight %d\n", what, when, seen.aside, seen.shine);
+        return seen;
+    };
+    const auto same = [](const Seen& a, const Seen& b) { return std::abs(a.aside - b.aside) <= 2 && std::abs(a.shine - b.shine) <= 2; };
+    Wetness wet;
+    wet.dry_seconds = 20.0f;
+    WaterOver water;
+    water.heights[0] = 2.5f; // (all of it)
+    for (const char* what : {"skin", "cloth", "hair"}) {
+        const bool skin = what[0] == 's', hair = what[0] == 'h';
+        materials[0].roughness = skin ? 0.5f : 0.9f;
+        materials[0].skin_look = skin ? 0u : k_no_skin_look;
+        materials[0].hair_card_look = hair ? 0u : k_no_hair_card_look;
+        renderer->forget_wetness(id);
+        GIANT_CHECK(renderer->set_wetness(id, wet));
+        const Seen dry = look(what, "dry");
+        GIANT_CHECK(dry.aside > 5 && dry.shine > 5);
+        // In it for eight seconds: it dries from when it left.
+        GIANT_CHECK(renderer->soak(id, water));
+        look(what, "in the water");
+        clock += 8.0;
+        GIANT_CHECK(renderer->soak(id, water));
+        const Seen soaked = look(what, "soaked");
+        if (skin) GIANT_CHECK(soaked.shine > dry.shine + 15);
+        else GIANT_CHECK(soaked.aside < dry.aside - 8);
+        clock += 12.0;
+        const Seen drying = look(what, "12 s on");
+        GIANT_CHECK(!same(drying, dry));
+        // Bare skin within 1.3 times the drying time, cloth and hair within four.
+        clock += 28.0;
+        const Seen later = look(what, "40 s on");
+        if (skin) GIANT_CHECK(same(later, dry));
+        clock += 39.0;
+        GIANT_CHECK(same(look(what, "79 s on"), dry));
+        GIANT_CHECK(renderer->soaked(id)); // (its marks are still there: it is the shading that dried)
+        clock += 21.0;
+        GIANT_CHECK(same(look(what, "100 s on"), dry));
+        // Rained on, then out of the rain.
+        wet.rain = 1.0f;
+        GIANT_CHECK(renderer->set_wetness(id, wet));
+        GIANT_CHECK(!same(look(what, "in the rain"), dry));
+        wet.rain_since = 79.0f;
+        GIANT_CHECK(renderer->set_wetness(id, wet));
+        GIANT_CHECK(same(look(what, "79 s after the rain"), dry));
+        wet.rain = wet.rain_since = 0.0f;
+    }
+    GIANT_CHECK(device->validation_errors() == 0);
 }

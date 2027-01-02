@@ -317,12 +317,31 @@ struct MeshEntry {
     float bounds[4];
     // The box round its vertices (mesh units): centre, then half sizes; half x < 0: none
     // (skinned meshes: a pose moves them), only the sphere is tested.
-    float box_center[4];
+    float box_center[3];
+    u32 wet; // a character's own wetness (WetBody): bytes from this table's start; 0: none
     float box_half[3];
     // The colour painted on it (geometry::pack_paint; 0: white): one for the whole mesh, or bit 0: each
     // vertex's own, in its grow word (skinned meshes; geometry::k_paint_in_words).
     u32 paint;
 };
+// How wet a skinned mesh is (common.slang's WetBody), after the mesh table.
+struct WetBody {
+    u32 marks; // read descriptor, or k_no_descriptor
+    u32 tick;
+    float dry;
+    float rain;
+    float rain_since;
+    float snow;
+    float frost;
+    u32 source; // read descriptor: SkinVertex each
+    float low;  // at bind (mesh units)
+    float tall;
+    u32 pad[2];
+};
+static_assert(sizeof(WetBody) == 48);
+inline constexpr double k_wet_ticks = 16.0; // the wet clock's, a second
+inline constexpr u32 k_wet_tick_mask = 0xFF'FFFFu;
+inline constexpr float k_wet_none = -1e7f; // no water there (skin_wet.slang's heights)
 inline constexpr u32 k_not_resident = 0xFFFF'FFFFu;
 static_assert(sizeof(MeshEntry) == 80 && offsetof(MeshEntry, paint) == 76);
 
@@ -494,6 +513,31 @@ struct SkinPush {
     u32 pad[3];
 };
 static_assert(sizeof(SkinPush) == 64);
+
+// skin_wet.slang's cs_wet: marks what of a skinned mesh is under water.
+struct WetPush {
+    u32 source;
+    u32 marks;
+    u32 matrices;
+    u32 matrix_offset;
+    u32 joint_count;
+    u32 morph_ranges;
+    u32 morph_entries;
+    u32 weight_offset;
+    u32 morph_count;
+    u32 vertex_count;
+    u32 water;
+    u32 water_offset;
+    u32 across;
+    float band;
+    u32 tick;
+    u32 forget;
+    float x0;
+    float z0;
+    float cell;
+    u32 pad;
+};
+static_assert(sizeof(WetPush) == 80);
 
 // A skinned mesh's vertex at bind, in the skin source.
 // Normal and tangent packed as in geometry::PackedVertex.

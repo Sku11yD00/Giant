@@ -174,6 +174,17 @@ void WeatherState::set_zone_ground(const std::string& name, const world::Ground&
     m_zone_ground.emplace_back(name, held(ground));
 }
 
+WeatherState::FallingAt WeatherState::falling_at(double x, double z) const {
+    if (!m_dry) return {};
+    world::Weather w = *m_dry;
+    for (const Zone& zone : m_zones) {
+        const float here = world::weather_zone_weight(zone.zone, x, z) * zones_share();
+        if (here > 0.0f) w = world::weather_into(w, zone.zone.weather, here);
+    }
+    w.precipitation = std::max(w.precipitation, world::storm_rain(*m_dry, x, z, m_storm_offset, m_time));
+    return {world::falling(w), w.temperature};
+}
+
 world::Ground WeatherState::ground_at(double x, double z) const {
     world::Ground g = m_ground;
     for (const Zone& one : m_zones) {
@@ -313,6 +324,7 @@ void WeatherState::update(const std::optional<world::Weather>& target, double se
         m_wind.advance(world::ground_wind(world::Weather{}), seconds);
         m_shown.reset();
         m_outside.reset();
+        m_dry.reset();
         m_base.reset();
         m_storm_rain = 0.0f;
         m_from.reset();
@@ -379,6 +391,7 @@ void WeatherState::update(const std::optional<world::Weather>& target, double se
         m_zones_on_left = 0.0;
     }
     world::Weather outside = *m_shown;
+    m_dry = outside;
     for (Zone& z : m_zones) {
         z.here = world::weather_zone_weight(z.zone, camera.x, camera.z) * zones_share();
         if (z.here > 0.0f) m_shown = world::weather_into(*m_shown, z.zone.weather, z.here);

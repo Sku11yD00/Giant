@@ -57,6 +57,7 @@ giant_shaders(render
     shaders/cull.slang:cs_traverse:compute:cull_traverse_cs
     shaders/cull.slang:cs_retest:compute:cull_retest_cs
     shaders/skin.slang:cs_skin:compute:skin_cs
+    shaders/skin_wet.slang:cs_wet:compute:skin_wet_cs
     shaders/relief_build.slang:cs_step:compute:relief_step_cs
     shaders/relief_build.slang:cs_pick:compute:relief_pick_cs
     shaders/relief_build.slang:cs_need:compute:relief_need_cs

@@ -9315,7 +9315,8 @@ the map is on. The film goes where a wet decal's does (`wet_surface`):
 porous ground, earth and sand, darkens, smooth ground glosses, metal
 neither, so a bank or beach shows its wet band by what it is made of,
 with nothing set by hand. The band over the water is the ground's and the
-static world's: skin, hair and grass are wet only in the water.
+static world's: grass is wet only in the water, and characters keep a
+wetness of their own (below, "Wet characters").
 A fall itself is a sheet (`WaterMeshes::fall_sheets`: every run of a
 flowing river's stretches dropping 0.35 m a metre or more, 1.5 m or more in
 all, is drawn as one, in place of its flat stretches): the water leaves
@@ -13755,6 +13756,41 @@ roughness: wetting adds none; `wet_surfaces` off leaves wet decals on).
 `get_physics` reports `wet`. Not yet: wet voxel colours,
 kinematic bodies; what stands near a wet thing inside its box (the
 ground under a crate's corner) is wetted with it.
+
+Wet characters. Each character drawn with a pose of its own
+(`AnimationState`'s: people, a giantess of any size, the player's body) has
+one wetness, kept by the editor's `WetCharacters` and no longer by the wet
+decals, the ground's weather film, its snow or a shore's band (glasses
+too). What water touches is remembered point by point: a skinned mesh has
+a word for each vertex of its skin source (`Renderer::soak`, skin_wet.slang's
+`cs_wet`), the play clock's tick when water last reached it and how far
+under it was (in bands of 6% of the character's size, four either way). It
+is written only while it stands in water, from the same pose and morphs
+the mesh is drawn with, 20 times a second near and 4 far, 48 characters or
+2 million vertices a frame at most, the longest waiting first; out of the
+water it costs nothing but the lookup where it is drawn, as shading works
+out how dry each point is from its age. So the line stays where it ran
+on her legs as she walks out, sits or lies down. The marks are freed once
+all is dry. The water's surface comes as up to 9 x 9 heights: one water
+about a person (the one at their middle), and for a giant the waters her
+lowest joints stand in, so a stream under one foot wets that foot and a
+lake on the hill beside her wets nothing. Each is asked for where it is
+drawn (its walker's, ragdoll's or growth's place).
+What falls is one amount each: rain soaks in over 40 s in a downpour and
+stays as they go indoors, snow settles over 150 s and melts into wet over
+90 s, frost takes what is wet under -2 degrees. A roof is looked for from
+the highest joint twice a second. One first seen in rain is as wet as the
+ground.
+`wet_body` (resolve.slang) draws it, by what each surface is: skin a shade
+darker under a film (smooth, its edges mirror), cloth up to half as bright
+by how porous it is (rough and not metal; leather and metal only take a
+film), drawing water up half a band over the line, hair darker in clumps
+along its strands and shinier. Skin dries first, hair takes 2.5 times and
+cloth 3 times as long, the top of the body before its feet, in patches.
+Snow lies on what faces up (little on skin), rime on frozen cloth and hair.
+`wet_character` wets or dries one; saves keep it (the `wet` section: the
+waterline goes back on level). Not yet: strand hair (`add_groom`), far
+figures (pose bakes), what is worn as another entity.
 
 Drop-in lip sync. `AudioState::load` gives a sound with no `.lipsync`
 beside it (and `auto_lips`, at most 120 s) lip sync of its own on a

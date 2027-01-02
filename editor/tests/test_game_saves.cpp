@@ -24,6 +24,7 @@
 #include "../src/scatter_placer.h"
 #include "../src/trigger_state.h"
 #include "../src/use_state.h"
+#include "../src/wet_characters.h"
 #include "../src/walker_state.h"
 #include "../src/weather_state.h"
 #include "../src/world_streaming.h"
@@ -1303,6 +1304,61 @@ GIANT_TEST("game saves: walkers walk on from where the save had them; one arrive
                 std::ofstream(e.path(), std::ios::binary) << "{\"walkers\": [{\"entity\": 1}]}";
         }
         GIANT_CHECK(!run("load_game", {{"slot", "walk"}, {"wait", true}}).ok);
+    }
+    std::error_code error;
+    std::filesystem::remove_all(folder, error);
+}
+
+GIANT_TEST("game saves: who is wet is as wet when loaded; a save without it is dry, a bad one refused") {
+    const std::filesystem::path folder = fresh_folder();
+    {
+        PhysicsState physics;
+        WorldStreaming streaming;
+        GameSaves saves;
+        WetCharacters wet;
+        EditorState state;
+        state.physics = &physics;
+        state.world = &streaming;
+        state.saves = &saves;
+        state.wet_characters = &wet;
+        ai::CommandRegistry commands;
+        register_scene_commands(commands, state);
+        register_physics_commands(commands, state);
+        register_save_commands(commands, state);
+        const auto run = [&](const char* name, const Json& args = Json::object()) { return commands.execute(name, args, {}); };
+        world::Entity e;
+        e.transform.position = {20.0, 1.0, 64.0};
+        const world::EntityId a = state.scene.add(e);
+        GIANT_CHECK(streaming.create(folder, state.scene, state.scene_generation, {}).error.empty());
+        const auto frame = [&] {
+            physics.update(state.scene, state.scene.take_changes(), 1.0 / 60.0);
+            saves.update(state, 1.0 / 60.0);
+        };
+        frame();
+        GIANT_CHECK(run("simulate", {{"on", true}}).ok);
+        frame();
+        GIANT_CHECK(run("save_game", {{"slot", "dry"}, {"wait", true}}).ok);
+        WetCharacters::Wet w;
+        w.line = 1.05f;
+        w.since = 20.0f;
+        w.rain = 0.5f;
+        w.rain_since = 3.0f;
+        w.snow = 0.25f;
+        w.frost = 0.125f;
+        wet.set(a, w);
+        GIANT_CHECK(run("save_game", {{"slot", "wet"}, {"wait", true}}).ok);
+        wet.clear();
+        GIANT_CHECK(run("load_game", {{"slot", "wet"}, {"wait", true}}).ok);
+        GIANT_CHECK(wet.find(a) != nullptr && *wet.find(a) == w);
+        // What is wet in the game left does not stay in the one loaded.
+        GIANT_CHECK(run("load_game", {{"slot", "dry"}, {"wait", true}}).ok && wet.find(a) == nullptr);
+        usize spoiled = 0;
+        for (const auto& f : std::filesystem::directory_iterator(folder / "saves" / "wet" / "sections")) {
+            if (f.path().filename().string().rfind("wet.", 0) != 0) continue;
+            std::ofstream(f.path(), std::ios::binary) << "{\"wet\": [{\"entity\": 1, \"line\": -5}]}";
+            ++spoiled;
+        }
+        GIANT_CHECK(spoiled == 1 && !run("load_game", {{"slot", "wet"}, {"wait", true}}).ok);
     }
     std::error_code error;
     std::filesystem::remove_all(folder, error);

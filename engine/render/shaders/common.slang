@@ -355,6 +355,7 @@ struct MeshEntry {
     float4 bounds; // whole mesh: centre, radius
     float3 box_center; // the box round its vertices (mesh units)
     float3 box_half;   // x < 0: none (skinned): only the sphere is tested
+    uint wet; // a character's own wetness (WetBody): bytes from the mesh table's start; 0: none
 };
 static const uint k_mesh_bytes = 80;
 static const uint k_mesh_paint_at = 76; // gpu::MeshEntry::paint
@@ -372,7 +373,9 @@ MeshEntry load_mesh(ByteAddressBuffer b, uint at) {
     m.levels = c.z;
     m.pose_reach = asfloat(c.w);
     m.bounds = load4(b, at + 32);
-    m.box_center = asfloat(b.Load3(at + 48));
+    const uint4 box = b.Load4(at + 48);
+    m.box_center = asfloat(box.xyz);
+    m.wet = box.w;
     m.box_half = asfloat(b.Load3(at + 64));
     return m;
 }
@@ -381,6 +384,44 @@ MeshEntry load_mesh(ByteAddressBuffer b, uint at) {
 uint group_offset(MeshEntry m, uint group) {
     return read_buffer_nonuniform(m.residency).Load(group * 4);
 }
+
+// How wet a character is (gpu::WetBody, after the mesh table): what water touched, vertex by vertex
+// (skin_wet.slang's cs_wet), and what fell on all of it.
+struct WetBody {
+    uint marks;       // read descriptor: a word per vertex of its skin source; k_no_descriptor: no water touched it
+    uint tick;        // the wet clock now
+    float dry;        // seconds bare skin takes to dry
+    float rain;       // how soaked the rain left it, 0 to 1
+    float rain_since; // seconds since it last rained on it
+    float snow;       // what snow lies on it, 0 to 1
+    float frost;      // how far what is wet on it has frozen, 0 to 1
+    uint source;      // read descriptor: its skin source (each vertex at bind)
+    float low;        // at bind, its lowest and how high it stands (mesh units): what dries first
+    float tall;
+};
+static const uint k_wet_body_bytes = 48;
+static const float k_wet_reach = 4.0; // bands a mark tells how far under or over the water it was, either way
+static const uint k_wet_tick_mask = 0xFFFFFFu;
+static const float k_wet_ticks = 16.0; // a second (gpu::k_wet_ticks)
+WetBody load_wet_body(ByteAddressBuffer b, uint at) {
+    WetBody w;
+    const uint4 a = b.Load4(at);
+    const uint4 c = b.Load4(at + 16);
+    const uint2 d = b.Load2(at + 32);
+    w.marks = a.x;
+    w.tick = a.y;
+    w.dry = asfloat(a.z);
+    w.rain = asfloat(a.w);
+    w.rain_since = asfloat(c.x);
+    w.snow = asfloat(c.y);
+    w.frost = asfloat(c.z);
+    w.source = c.w;
+    w.low = asfloat(d.x);
+    w.tall = asfloat(d.y);
+    return w;
+}
+// How far under the water a vertex's mark was, in bands, -k_wet_reach to k_wet_reach (0: at the surface).
+float wet_depth(uint mark) { return (float(mark & 255u) - 128.0) * (k_wet_reach / 127.0); }
 
 struct Cluster {
     uint vertex_offset;   // bytes, from its group's geometry
