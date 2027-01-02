@@ -1719,8 +1719,13 @@ GIANT_TEST("water render: d3d12 lily pads lie on a lake's shallows, not its deep
     std::printf("    plankton in a wake: %.0f red and %.0f blue more by night, %.0f and %.0f by day; by night from %.0f to %.0f a pixel\n",
                 night[0], night[1], day[0], day[1], dimmest, brightest);
     GIANT_CHECK(night[1] > 10000.0 && night[1] > 2.0 * night[0] && std::abs(day[1]) < 0.05 * night[1]);
-    // (In clouds and sparks: under an even wake no even glow.)
+    // (In clouds: under an even wake no even glow. And from close by, where a spark is wider than a pixel, sparks.)
     GIANT_CHECK(brightest > 3.0 * std::max(dimmest, 1.0));
+    const double clouds = brightest;
+    frame.view.position = {0.0, 0.5, 0.0};
+    brighter();
+    std::printf("    from half a metre up at most %.0f a pixel\n", brightest);
+    GIANT_CHECK(brightest > 1.5 * clouds);
     device->destroy(target);
 }
 

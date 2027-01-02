@@ -660,25 +660,39 @@ float3 wake_at(WaterChop c, float2 xz, float footprint) {
 }
 
 // How bright glowing plankton is at the world's `at` in water stirred by `lights` (0 to 1), a pixel `footprint` wide:
-// it drifts in clouds, here thick, there none, and close by each is a spark of its own that flares and dies. (About as
-// much light over a few metres however far off it is seen.)
+// it lies in clouds, here thick, there none, and close by many a one is seen as a spark of its own that flares and dies.
+// (The clouds' cells lie turned to one another, in whole numbers, which keeps them the same where the place wraps: all
+// three along the axes showed as squares.)
 float plankton_lit(float2 at, float lights, float footprint) {
-    const float clouds = 0.5 * weather_noise(at, 1.1, 131u) + 0.3 * weather_noise(at, 0.31, 137u) + 0.2 * weather_noise(at, 0.09, 139u);
-    const float haze = lights * lights * (3.0 - 2.0 * lights) * lerp(smoothstep(0.36, 0.68, clouds), 0.5, saturate(footprint / 0.6));
-    const float near = saturate(2.0 - footprint / (0.5 * k_spark_cell));
+    const float far = saturate(footprint / 0.6);
+    float cloud = 0.5;
+    if (far < 1.0) {
+        const float thick = 0.5 * weather_noise(at, 1.0, 131u) + 0.3 * weather_noise(float2(2.0 * at.x - at.y, at.x + 2.0 * at.y), 1.0, 137u) +
+                            0.2 * weather_noise(float2(3.0 * at.x - 2.0 * at.y, 2.0 * at.x + 3.0 * at.y), 0.5, 139u);
+        cloud = lerp(smoothstep(0.30, 0.74, thick), 0.45, far);
+    }
+    const float haze = lights * lights * (3.0 - 2.0 * lights) * cloud;
+    // (Only while a spark is wider than a pixel: smaller ones would shimmer.)
+    const float near = saturate(2.0 - footprint / (0.3 * k_spark_cell));
     float spark = 0.0;
     if (near > 0.0) {
         const float2 g = at / k_spark_cell;
-        const int2 cell = int2(floor(g));
-        const uint3 key = uint3(uint(cell.x), uint(cell.y), 149u);
-        const float turn = frac(push.surf_clock * k_spark_turns / k_surf_period + weather_unit(key));
-        const float2 middle = 0.3 + 0.4 * float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u)));
-        const float2 off = (g - floor(g) - middle) / 0.28;
+        const int2 cell = int2(floor(g)) & int(k_weather_wrap / k_spark_cell - 1.0); // (the place wraps)
+        uint3 key = uint3(uint(cell.x), uint(cell.y), 149u);
+        // Each flares at once and fades over a third of its turn; another place, and another chance, each turn.
+        const float time = push.surf_clock * k_spark_turns / k_surf_period + weather_unit(key);
+        const float turn = frac(time);
+        key.z += 8u * ((uint(floor(time)) & (uint(k_spark_turns) - 1u)) + 1u);
+        const float2 middle = 0.2 + 0.6 * float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u)));
+        const float2 off = (g - floor(g) - middle) / 0.2;
         const float round = saturate(1.0 - dot(off, off));
-        // (The more it is stirred the more of them: each flares at once and fades over a third of its turn.)
-        spark = weather_unit(key + uint3(0u, 0u, 3u)) < 0.6 * lights ? round * round * saturate(1.0 - 3.0 * turn) * saturate(turn * 20.0) : 0.0;
+        const float one = weather_unit(key + uint3(0u, 0u, 3u));
+        const float flares = round * round * saturate(1.0 - 3.0 * turn) * saturate(turn * 20.0);
+        const float strong = weather_unit(key + uint3(0u, 0u, 4u));
+        // (The more where more of it is and the more it is stirred; few of them bright.)
+        spark = flares * saturate((0.9 * lights * (0.3 + 1.4 * cloud) - one) * 10.0) * (0.3 + 1.7 * strong * strong * strong);
     }
-    return haze * lerp(1.0, 0.6, near) + near * 7.0 * spark;
+    return haze * lerp(1.0, 0.7, near) + near * 12.0 * spark;
 }
 
 // The ripples on water that is no wind sea, at `xz` (camera-relative; `world` its place in the world, wrapped
@@ -3797,7 +3811,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float dark = sky_on ? sky_night(sky) : 1.0 - saturate(2.0 * dot(f.sun_light.rgb, float3(0.2126, 0.7152, 0.0722)) * saturate(l.y));
         const float lights = max(stirred, max(caps, max(surf_foam, parted_all * saturate(speed / 0.3))) * edge);
         if (lights * dark > 0.001) {
-            own += k_plankton_glow * (look.plankton * dark * plankton_lit(at, saturate(lights), pixel_width) * (1.0 - frozen) * (1.0 - littered));
+            own += k_plankton_glow * (look.plankton * dark * plankton_lit(at, saturate(lights), footprint) * (1.0 - frozen) * (1.0 - littered));
         }
     }
     // Ice over it: lit as a rough surface (clear ice darker: the light goes
