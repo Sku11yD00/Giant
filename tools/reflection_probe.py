@@ -58,7 +58,9 @@ def broken_wall(editor, tool, feet):
     tool("set_render_settings", {"auto_exposure": False, "gi_bricks_per_frame": 32})
 
     def both(moment):
-        for quick, name in ((True, "quick"), (False, "whole"), (True, "again")):  # (again: what only time changed)
+        # (again: what only time changed. REFLECT_TURNED=1: off, on, off instead, to hold against a run the other way)
+        turned = os.environ.get("REFLECT_TURNED", "") == "1"
+        for quick, name in ((not turned, "first"), (turned, "second"), (not turned, "third")):
             tool("set_render_settings", {SETTING: quick})
             tool("capture_screenshot", {"max_width": 3840, "file_name": f"reflect_broken_{moment}_{name}"})
     both("0_before")
