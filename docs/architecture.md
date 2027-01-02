@@ -4557,7 +4557,9 @@ again, another mesh) keeps the body it has until the new one is there, so what
 stands on it stands. What rolls (balls, capsules) uses Jolt's enhanced internal
 edge removal: without it a ball hopped half its height on level ground at the
 seams between triangles. Rubble and ragdolls do not: with it they kept
-rocking. A falling shape of sheets with no thickness weighs 1 kg a square
+rocking. And the terrain only ever pushes such a capsule (a trunk, a log) up: one
+driven into a crest to its middle was pushed down one step and up the next, and
+hopped for good. What is under the ground (a cellar, a tunnel) is left alone. A falling shape of sheets with no thickness weighs 1 kg a square
 metre.
 
 Simulated motion never goes into the scene. The dynamic bodies' places
