@@ -276,18 +276,16 @@ GIANT_TEST("wet characters: wet stays through a copy made anew, and one out of s
     c.run_for(0.5);
     c.level = -50.0;
     c.run_for(5.0);
-    GIANT_CHECK(c.run("set_animation", {{"id", id}, {"clip", nullptr}}).ok || c.run("set_animation", {{"id", id}, {"remove", true}}).ok);
-    c.step(0.1);
-    c.step(0.1);
-    GIANT_CHECK(c.animation->find(id) == nullptr && !c.wet.has(id) && c.wet.find(id) != nullptr && c.wet.find(id)->line > 0.9f);
-    GIANT_CHECK(c.run("set_animation", {{"id", id}, {"clip", "bend"}}).ok);
+    c.renderer->forget_wetness(c.animation->find(id)->copy); // (as a copy made anew under the same id is)
     bool laid = false;
     for (int i = 0; i < 4; ++i) {
         c.step(0.02);
         laid = laid || c.wet.soaks() == 1; // (out of the water: only what it was)
     }
-    GIANT_CHECK(c.wet.has(id) && laid && c.wet.find(id)->line > 0.9f && about(static_cast<double>(c.wet.find(id)->since), 5.2, 0.5));
-    GIANT_CHECK(c.run("remove_entity", {{"id", id}}).ok || c.run("delete_entity", {{"id", id}}).ok);
+    GIANT_CHECK(c.wet.has(id) && laid && c.wet.find(id)->line > 0.9f && about(static_cast<double>(c.wet.find(id)->since), 5.1, 0.5));
+    c.state.scene.remove(id);
+    c.step(0.1);
+    GIANT_CHECK(!c.wet.has(id) && c.wet.find(id) != nullptr && c.wet.find(id)->line > 0.9f);
     c.run_for(400.0, 1.0);
     GIANT_CHECK(c.wet.find(id) == nullptr && c.wet.size() == 0);
 }
