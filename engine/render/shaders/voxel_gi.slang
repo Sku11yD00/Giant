@@ -88,12 +88,12 @@ float3 voxel_lamp(VoxelWorld w, uint slot) {
 // Snow lying on a voxel (Frame::snow): how much of its face `n` it whitens, `centre` and `size` its own
 // (camera-relative). Faces that look up, in the open: with nothing over them in the weather's cover map
 // (a metre a texel, 128 m round the camera; past it all is open), by more than the voxel's own height,
-// so a floor under a roof stays as it is. What is met from under cover (`origin`: where the cone or the ray,
-// along `dir`, starts) and has something over it higher than that place is as good as under the same roof, and has none: a
-// coarse voxel as tall as a room, floor and roof in one; the voxels where a wall meets the roof, which face between
-// the two, 45 degrees up (a long hall's depth was a sixth lighter with snow on its roof). Only what stands 2 m and more
-// over that cover, and is looked up at, still shows its own: the top of a white hillside seen from a porch (what of
-// it lies between shows none: a little too dark rather than a leak).
+// so a floor under a roof stays as it is. What is looked at from under cover, and has something as high over it, is under
+// the same roof as far as is known, and has none: a coarse voxel as tall as a room, floor and roof in one; the
+// voxels where a wall meets the roof, which face between the two, 45 degrees up (a long hall's depth was a sixth
+// lighter with snow on its roof). Under cover: something over the way there (from `origin` along `dir`), a metre
+// on or halfway: an outer wall's cone is out from under its own roof's texel by then, and one going up a slope is over
+// the ground. What stands well above that cover keeps its snow, a hillside seen from a porch; what of it is lower loses it.
 // (The weather is the camera's: a weather zone's edge is not looked for. Water and its ice stay water.)
 static const float3 k_snow_bounce = float3(0.82, 0.85, 0.9);
 static const uint k_snow_map = 256u; // texels a side, a metre each (sky_common.slang k_cover_size)
@@ -104,9 +104,8 @@ float snow_map(Frame f, float2 at) {
                ? read_texture_float(asuint(f.snow.y)).Load(int3(t, 0)) + f.snow.z
                : -1.0e9;
 }
-static const float k_snow_under = 0.5;   // metres the cover over the origin is above it at least
-static const float k_snow_over = 0.25;   // ...and what lies over the voxel
-static const float k_snow_beyond = 2.0;  // what is higher than that cover by this is another thing
+static const float k_snow_under = 0.25; // metres of something over a place before it is under it
+static const float k_snow_beyond = 2.0; // higher than that cover by this: another thing
 float snowed_at(Frame f, float3 n, float3 centre, float size, float3 origin, float3 dir) {
     const float up = f.snow.x > 0.0 ? smoothstep(0.35, 0.8, n.y) : 0.0;
     if (up <= 0.0) {
@@ -116,9 +115,10 @@ float snowed_at(Frame f, float3 n, float3 centre, float size, float3 origin, flo
     if (top > centre.y + 0.5 * size + 1.0) {
         return 0.0;
     }
-    [branch] if (top > origin.y + k_snow_over) { // (what lies lower than the origin, as most of it does, asks no more of the map)
-        const float cover = snow_map(f, origin.xz);
-        if (cover > origin.y + k_snow_under && (dir.y < 0.0 || top < cover + k_snow_beyond)) {
+    [branch] if (top > origin.y + k_snow_under) { // (most of it lies lower than that: no more asked of the map)
+        const float3 on = origin + dir * min(1.0, 0.5 * length(centre - origin));
+        const float cover = snow_map(f, on.xz);
+        if (cover > on.y + k_snow_under && top < cover + k_snow_beyond) {
             return 0.0;
         }
     }

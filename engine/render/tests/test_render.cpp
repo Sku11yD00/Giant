@@ -3772,6 +3772,18 @@ GIANT_TEST("render: d3d12 snow on the ground lights what stands by it, and none 
     GIANT_CHECK(open_bare > 0.02 && open_snow > 1.12 * open_bare); // (1.32 by an exact ray trace of it)
     GIANT_CHECK(std::abs(open_after - open_bare) < 0.05 * open_bare);
     GIANT_CHECK(under_bare > 0.002 && std::abs(under_snow - under_bare) < 0.1 * under_bare);
+    // A wall under a porch before a snowed yard: the yard's snow lights it, whatever is over its own head.
+    const double yard = 400.0;
+    const usize before = instances.size();
+    cube(yard, -t / 2.0, 8.0, 24.0f, t, 24.0f);
+    cube(yard, 2.0, -4.0 - t / 2.0, 12.0f, 4.0f, t);
+    cube(yard, 2.9, -3.0, 8.0f, 0.2f, 2.0f);
+    const std::vector<Instance> porch(instances.begin() + static_cast<std::ptrdiff_t>(before), instances.end());
+    instances.resize(before);
+    frame.view.position = origin + DVec3{yard, 1.5, -1.0};
+    const double porch_bare = seen(porch, 0.0f), porch_snow = seen(porch, 1.0f);
+    std::printf("under a porch by a snowed yard %.4f, with snow %.4f\n", porch_bare, porch_snow);
+    GIANT_CHECK(porch_bare > 0.02 && porch_snow > 1.4 * porch_bare); // (1.8 times the light by a model of the cones)
     frame.view.position = origin + DVec3{hall, 2.1, -7.0};
     const std::span<const Instance> hall_only = std::span<const Instance>(instances).subspan(shed);
     // (Its depth is so dark, 0.0002 under this sky, less than a step of the picture, that it is seen under a sky
