@@ -17397,7 +17397,12 @@ near as it gets. One at the end of a way it was given, a storey off, looks on
 the map once for the rest of it: a trip's road may not know the stairs. A person's trip fails likewise (`PeopleTravel::give_up`). One on a
 deck or roof without a way down does not step off: the map has no floor there,
 so its way begins on the ground below (`Walker::cut_off`), and held up once at
-the edge (three times among others) it fails with "no way down there". On
+the edge (three times among others) it fails with "no way down there". A crowd
+pressing on there would push each other over: half a second at the edge is
+enough, whoever comes up behind one who has said so says so too, 3 s among
+them without getting on as well, and none slips through them. A way looked for
+from another height (`sought_elsewhere`: in the air over that roof, or on a
+higher one it was shoved off) says nothing of it and is looked for again. On
 what moves, as a lift, it waits as before, and what begins to move under it
 later (a lift nothing drove until then) sends it on its way again,
 also after a saved game is loaded, but not one told to stay (`stay`).
