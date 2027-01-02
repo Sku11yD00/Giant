@@ -1054,6 +1054,21 @@ an offline cooker can use it without a device.
   block the rest; detail waits while any of it waits) and is never evicted;
   a mesh draws once all of it is in. Geometry comes from a CPU
   copy for now; world streaming (cells, from disk) will feed the same path.
+  A frame's loads are held to `stream_bytes_per_frame` (32 MiB) and to
+  what copying them into staging memory, on the frame's thread, was last
+  seen to do in `stream_ms_per_frame` (1 ms; the copies are timed alone,
+  once a megabyte has gone), never under `stream_least_bytes_per_frame`
+  (4 MiB): a slower PC streams detail in more slowly instead of hitching
+  (`streaming.budget_bytes`, `streamed_bytes` in the stats). An update
+  looks only at the meshes that need it (coarsest levels still to load,
+  residency tables to upload, posed meshes), and the usage marks and the
+  room-making are looked at only for meshes with detail loaded, so a
+  streamed world's tens of thousands of settled meshes cost it next to
+  nothing (20,000 meshes: 0.39 ms a frame on the development machine
+  before, 0.04 after). Requests culling made of a mesh whose id was
+  handed to another mesh since (tiles are rebuilt all the time) are
+  dropped, not loaded for the new one. `test_streaming_stress.cpp` stresses
+  all this at world scale with `GIANT_STREAM_STRESS=1`.
 - **Kits and shared materials (N1 part 5).** A kit is a named group of
   pieces (meshes, shapes, decals) kept in the scene; kit entities place it
   any number of times, and changing the kit changes every placement. The
@@ -17382,11 +17397,14 @@ window is such a one, as Windows may give it less time than one in front). Where
   share triangles on the caller's thread, over every triangle of every
   level (some tens of milliseconds for a character of millions of
   triangles): at load, a hitch if a character is first added mid-game
-  (to move to where its clusters are built). The 32 MiB per frame streaming budget is set by hand, not yet
-  tuned from those GPU timings; what callers create in one frame is not
+  (to move to where its clusters are built). The geometry streaming budget (32 MiB a frame, held to about 1 ms
+  of copying) is not yet tuned from those GPU timings; what callers create in one frame is not
   budgeted by the device, so a big batch of meshes added mid-frame uploads
   all their metadata (clusters, groups, LOD tree) in that frame (the
-  world's cell streaming spreads it, N3); the streamer's zero-filled usage
+  world's cell streaming spreads it, N3); the geometry streamer's per-frame
+  budget counts the CPU's copying into staging, not the GPU's copy over the
+  bus (about 0.7 ms for 8 MiB on a PCIe 3 RTX 3060, as worked out, not
+  measured); the streamer's zero-filled usage
   table, when it grows, is uploaded outside the streaming budget (rare: on
   doubling, and small); the editor's mesh import runs between frames (its
   buffers no longer wait for the GPU once frames run, see Uploads; a

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cstring>
 #include <queue>
 #include <string>
@@ -276,11 +277,14 @@ bool GeometryStreamer::start(u32 mesh, MeshState m, bool posed) {
     m_stats.total_groups += static_cast<u32>(groups);
     m.live = true;
     m.table_dirty = false; // made all "not loaded"
+    m.added = ++m_added;
     if (mesh >= m_meshes.size()) {
         m_meshes.resize(mesh + 1);
     }
-    m_device.destroy(m_meshes[mesh].table);
+    remove(mesh); // (a live mesh at this id: added again without a remove)
     m_meshes[mesh] = std::move(m);
+    m_pending_roots.insert(std::lower_bound(m_pending_roots.begin(), m_pending_roots.end(), mesh), mesh);
+    if (posed) m_posed.push_back(mesh);
     return true;
 }
 
@@ -320,10 +324,19 @@ void GeometryStreamer::give_groups(u32 base, u32 count) {
     }
 }
 
+void GeometryStreamer::forget(u32 mesh) {
+    if (mesh >= m_meshes.size() || !m_meshes[mesh].live) return;
+    const auto at = std::lower_bound(m_pending_roots.begin(), m_pending_roots.end(), mesh);
+    if (at != m_pending_roots.end() && *at == mesh) m_pending_roots.erase(at);
+    std::erase(m_posed, mesh);
+    // (m_dirty may keep it: an entry whose mesh is no longer dirty is passed over.)
+}
+
 void GeometryStreamer::remove(u32 mesh) {
     if (mesh >= m_meshes.size() || !m_meshes[mesh].live) {
         return;
     }
+    forget(mesh);
     MeshState& m = m_meshes[mesh];
     for (u32 g = 0; g < m.resident.size(); ++g) {
         if (m.resident[g] != 0) {
@@ -388,6 +401,29 @@ void GeometryStreamer::came_to_show(MeshState& m, u32 group) {
     m.came = std::max(m.came, e >= 0.0f ? e : geometry::k_terminal_error);
 }
 
+void GeometryStreamer::mark_dirty(MeshState& m) {
+    m.table_dirty = true;
+    if (!m.listed_dirty) {
+        m.listed_dirty = true;
+        m_dirty.push_back(static_cast<u32>(&m - m_meshes.data()));
+    }
+}
+
+void GeometryStreamer::note_copy(u64 bytes, double ms) {
+    if (bytes == 0 || !(ms >= 0.0)) return;
+    const double rate = std::clamp(static_cast<double>(bytes) / std::max(ms, 1e-3), 1.0e5, 1.0e8);
+    m_copy_rate = m_copy_rate * 0.75 + rate * 0.25;
+}
+
+u64 GeometryStreamer::bytes_this_frame() const {
+    if (!(m_budget.ms_per_frame > 0.0)) return m_budget.bytes_per_frame;
+    const u64 least = std::min(m_budget.least_bytes_per_frame, m_budget.bytes_per_frame);
+    const double timed = m_budget.ms_per_frame * m_copy_rate;
+    const u64 cap = timed >= static_cast<double>(m_budget.bytes_per_frame) ? m_budget.bytes_per_frame
+                                                                            : static_cast<u64>(timed);
+    return std::max(cap, least);
+}
+
 void GeometryStreamer::set_floor(MeshState& m, u32 floor) {
     if (floor == m.floor) {
         return;
@@ -403,14 +439,14 @@ void GeometryStreamer::set_floor(MeshState& m, u32 floor) {
         }
         m.shown[g] = shown;
     }
-    m.table_dirty = true;
+    mark_dirty(m);
 }
 
 void GeometryStreamer::move_floors(u32 frame_number) {
     // Raising looks at every group of a mesh: only every few updates.
     const bool raise = m_updates % k_usage_interval == 0;
-    for (MeshState& m : m_meshes) {
-        if (!m.live || !m.posed) continue;
+    for (const u32 mesh : m_posed) {
+        MeshState& m = m_meshes[mesh];
         if (m.aim < m.floor) {
             set_floor(m, m.aim);
             continue;
@@ -436,7 +472,7 @@ u32 GeometryStreamer::group_base(u32 mesh) const { return mesh < m_meshes.size()
 
 void GeometryStreamer::want(u32 mesh, std::span<const u32> groups) {
     for (const u32 g : groups) {
-        m_wanted.push_back({mesh, g});
+        m_wanted.push_back({mesh, g, m_added});
     }
 }
 
@@ -461,7 +497,7 @@ void GeometryStreamer::take_gpu_requests(u32 slot, u32 count) {
     for (u32 i = 0; i < n; ++i) {
         u32 pair[2];
         std::memcpy(pair, bytes + u64{i} * sizeof(pair), sizeof(pair));
-        m_wanted.push_back({pair[0], pair[1]}); // checked in update
+        m_wanted.push_back({pair[0], pair[1], m_request_asked[slot % 3]}); // checked in update
     }
 }
 
@@ -491,8 +527,12 @@ bool GeometryStreamer::load(rhi::CommandList& cmd, MeshState& m, u32 mesh, u32 g
         }
     }
     const u64 bytes = units * k_unit;
+    // (Timed alone, copying into staging: what the copy rate is of.)
+    const auto copy_began = std::chrono::steady_clock::now();
     const rhi::TransientMemory upload =
         cmd.upload({m.lay->blob.data() + m.lay->blob_offsets[group], static_cast<usize>(bytes)});
+    m_copy_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - copy_began).count();
+    m_copy_bytes += bytes;
     if (upload.data == nullptr) {
         m_alloc.free(at, units);
         return false;
@@ -514,7 +554,8 @@ bool GeometryStreamer::load(rhi::CommandList& cmd, MeshState& m, u32 mesh, u32 g
     for (const u32 p : m.lay->links.parents_of(group)) {
         ++m.loaded_children[p];
     }
-    m.table_dirty = true;
+    m.detail_resident += m.lay->root[group] == 0 ? 1u : 0u;
+    mark_dirty(m);
     ++m_stats.loaded;
     return true;
 }
@@ -533,7 +574,8 @@ void GeometryStreamer::evict(MeshState& m, u32 group, u32 frame_number) {
     for (const u32 p : m.lay->links.parents_of(group)) {
         --m.loaded_children[p];
     }
-    m.table_dirty = true;
+    --m.detail_resident; // (never a terminal group)
+    mark_dirty(m);
     ++m_stats.evicted;
 }
 
@@ -552,7 +594,7 @@ bool GeometryStreamer::make_room(u64 units, u32 frame_number) {
         m_candidates.clear();
         for (u32 mi = 0; mi < m_meshes.size(); ++mi) {
             const MeshState& m = m_meshes[mi];
-            if (!m.live) continue;
+            if (!m.live || m.detail_resident == 0) continue; // (terminal groups never go)
             for (u32 g = 0; g < m.resident.size(); ++g) {
                 if (evictable(m, g, frame_number)) m_candidates.push_back({frame_number - m.last_used[g], mi, g});
             }
@@ -647,7 +689,10 @@ void GeometryStreamer::read_usage() {
         return;
     }
     for (MeshState& m : m_meshes) {
-        if (!m.live) continue;
+        // Marks decide which loaded detail goes first, and where a posed mesh's
+        // floor is: a mesh with only its terminal groups loaded (most of a
+        // streamed world, far off) has nothing they decide.
+        if (!m.live || (!m.posed && m.detail_resident == 0)) continue;
         for (u32 g = 0; g < m.last_used.size(); ++g) {
             const u64 global = u64{m.group_base} + g;
             if (global >= m_usage_readback_groups) break;
@@ -660,6 +705,7 @@ void GeometryStreamer::read_usage() {
 
 void GeometryStreamer::update(rhi::CommandList& cmd, u32 frame_number) {
     m_stats.loaded = 0;
+    m_stats.loaded_bytes = 0;
     m_stats.evicted = 0;
     m_stats.waiting = 0;
     m_tables_current = true;
@@ -680,7 +726,8 @@ void GeometryStreamer::update(rhi::CommandList& cmd, u32 frame_number) {
     for (const Request& r : m_wanted) {
         if (r.mesh >= m_meshes.size()) continue;
         MeshState& m = m_meshes[r.mesh];
-        if (!m.live || r.group >= m.resident.size()) continue;
+        // (Asked of a mesh removed since, whose id another took: not this one's.)
+        if (!m.live || r.group >= m.resident.size() || static_cast<i32>(r.asked - m.added) < 0) continue;
         stack.push_back(r);
         while (!stack.empty()) {
             const Request q = stack.back();
@@ -714,8 +761,9 @@ void GeometryStreamer::update(rhi::CommandList& cmd, u32 frame_number) {
     // the budget still loads (alone).
     u64 bytes = 0;
     u32 groups = 0;
+    const u64 byte_budget = bytes_this_frame();
     const auto fits = [&](u64 size) {
-        return groups == 0 || (groups < m_budget.groups_per_frame && bytes + size <= m_budget.bytes_per_frame);
+        return groups == 0 || (groups < m_budget.groups_per_frame && bytes + size <= byte_budget);
     };
     // Terminal groups first: without them a mesh is not drawn (ready() stays
     // false, so neither culling path sees its instances). Many meshes added
@@ -724,9 +772,10 @@ void GeometryStreamer::update(rhi::CommandList& cmd, u32 frame_number) {
     // next frame). A mesh the pool cannot hold yet does not block the rest.
     // While any terminal group waits for the budget, detail waits too.
     bool roots_full = false;
-    for (u32 mi = 0; mi < m_meshes.size(); ++mi) {
+    usize still_pending = 0;
+    for (usize k = 0; k < m_pending_roots.size(); ++k) {
+        const u32 mi = m_pending_roots[k];
         MeshState& m = m_meshes[mi];
-        if (!m.live || m.roots_loaded) continue;
         bool all = true;
         bool no_room = false;
         for (u32 g = 0; g < m.lay->root.size(); ++g) {
@@ -751,12 +800,14 @@ void GeometryStreamer::update(rhi::CommandList& cmd, u32 frame_number) {
             }
         }
         m.roots_loaded = all;
+        if (!all) m_pending_roots[still_pending++] = mi;
         if (no_room && !m_roots_logged) {
             m_roots_logged = true;
             log_error("render", "the geometry pool cannot hold a mesh's coarsest level; it is not drawn "
                                 "(raise the pool size)");
         }
     }
+    m_pending_roots.resize(still_pending);
 
     std::sort(todo.begin(), todo.end(), [this](const Request& a, const Request& b) {
         const u32 da = m_meshes[a.mesh].lay->depth[a.group];
@@ -792,10 +843,24 @@ void GeometryStreamer::update(rhi::CommandList& cmd, u32 frame_number) {
         }
     }
 
+    m_stats.loaded_bytes = bytes;
+    m_stats.budget_bytes = byte_budget;
+    // Copies are timed once a megabyte has gone, over as many frames as
+    // that takes (less is too short to time well, and a low budget still
+    // gets timed again).
+    if (m_copy_bytes >= (1u << 20)) {
+        note_copy(m_copy_bytes, m_copy_ms);
+        m_copy_bytes = 0;
+        m_copy_ms = 0.0;
+    }
+
     // Residency tables of meshes whose groups changed.
     std::vector<u32> table;
-    for (MeshState& m : m_meshes) {
-        if (!m.live || !m.table_dirty) continue;
+    usize kept_dirty = 0;
+    for (usize k = 0; k < m_dirty.size(); ++k) {
+        MeshState& m = m_meshes[m_dirty[k]];
+        if (!m.live || !m.table_dirty || !m.listed_dirty) continue;
+        m.listed_dirty = false; // (an id listed twice, removed and added again between updates: once)
         table.assign(m.resident.size(), gpu::k_not_resident);
         for (u32 g = 0; g < m.resident.size(); ++g) {
             if (m.shown[g] != 0) {
@@ -807,6 +872,8 @@ void GeometryStreamer::update(rhi::CommandList& cmd, u32 frame_number) {
             // Out of memory (the device is as good as lost): the GPU's table
             // no longer matches the pool, so nothing may draw this frame.
             m_tables_current = false;
+            m.listed_dirty = true;
+            m_dirty[kept_dirty++] = m_dirty[k]; // tried again next update
             continue;
         }
         cmd.barrier(m.table, rhi::ResourceState::copy_dest);
@@ -814,6 +881,7 @@ void GeometryStreamer::update(rhi::CommandList& cmd, u32 frame_number) {
         cmd.barrier(m.table, rhi::ResourceState::shader_read);
         m.table_dirty = false;
     }
+    m_dirty.resize(kept_dirty);
     cmd.barrier(m_pool, rhi::ResourceState::shader_read);
 
     m_stats.used_bytes = m_alloc.used() * k_unit;
@@ -822,6 +890,7 @@ void GeometryStreamer::update(rhi::CommandList& cmd, u32 frame_number) {
 void GeometryStreamer::after_cull(rhi::CommandList& cmd, u32 slot, u64 frame_index) {
     cmd.barrier(m_requests, rhi::ResourceState::copy_source);
     cmd.copy_buffer(m_request_readback[slot % 3], 0, m_requests, 0, u64{k_request_capacity} * sizeof(gpu::Entry));
+    m_request_asked[slot % 3] = m_added;
     ++m_culls_since_usage;
     const u32 groups = std::min(m_total_groups, m_usage_capacity);
     if (m_usage.valid() && m_usage_readback.valid() && m_usage_readback_frame == ~u64{0} &&
