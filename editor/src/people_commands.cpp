@@ -530,6 +530,9 @@ void apply(world::Scene& scene, const PeopleChange& change, bool forward) {
     edit_listed(scene.person_looks, change.look, world::k_max_person_looks, &Person::look, ListedBy::look);
     edit_listed(scene.routines, change.routine, world::k_max_routines, &Person::routine, ListedBy::routine);
     edit_listed(scene.behaviours, change.behaviour, world::k_max_behaviours, &Person::behaviour, ListedBy::behaviour);
+    // A group taken out with its members: they go first (a group people are in is never taken out).
+    const bool group_goes = change.group.any && !(forward ? change.group.after : change.group.before);
+    if (group_goes) swap_people(scene, forward ? change.out : change.in, forward ? change.in : change.out);
     if (apply(scene.groups, change.group, forward, world::k_max_groups, scene.people, &Person::group)) {
         // Others feel about it as before.
         const std::string& from = forward ? change.group.before->name : change.group.after->name;
@@ -539,7 +542,7 @@ void apply(world::Scene& scene, const PeopleChange& change, bool forward) {
                 if (r.group == from) r.group = to;
             }
         }
-    } else if (change.group.any && !(forward ? change.group.after : change.group.before)) {
+    } else if (group_goes) {
         // Taken out: others no longer list it.
         const std::string& gone = forward ? change.group.before->name : change.group.after->name;
         if (world::find_group(scene.groups, gone) == nullptr) {
@@ -548,7 +551,7 @@ void apply(world::Scene& scene, const PeopleChange& change, bool forward) {
             }
         }
     }
-    swap_people(scene, forward ? change.out : change.in, forward ? change.in : change.out);
+    if (!group_goes) swap_people(scene, forward ? change.out : change.in, forward ? change.in : change.out);
     if (forward) scene.next_person_id = std::max(scene.next_person_id, change.next_after);
 }
 

@@ -169,7 +169,7 @@ GIANT_TEST("group commands: spawns by rule and by hand, people join and leave by
     GIANT_CHECK(!f.run("set_person", {{"id", one}, {"group", "Pink"}}).ok);
     GIANT_CHECK(f.run("create_people", {{"people", {{{"look", "thug"}, {"position", at(0, 0, 0)}, {"group", "Red"}}}}}).ok && f.members("Red") == 6);
     GIANT_CHECK(f.run("get_people", {{"group", "Red"}, {"limit", 0}}).value["count"] == 6);
-    GIANT_CHECK(f.run("get_people", {{"text", "red"}, {"limit", 0}}).value["count"] == 6);
+    GIANT_CHECK(f.run("get_people", {{"text", "red"}, {"limit", 0}}).value["count"] == 7); // (the one who left keeps its name)
 }
 
 GIANT_TEST("group commands: stress, 65,536 people spawned in 4,096s stay quick to make, list, save and undo") {
