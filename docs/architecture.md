@@ -8924,8 +8924,11 @@ deck it gives way, by the deck's cover, to a grey as bright as the
 ambient table's light from overhead (which has the deck in it; by night
 the 0.33 of it the clouds are drawn at), so overcast water is grey, not
 the blue of the clear sky behind the clouds (`clouded_sky`, water.slang). The
-high clouds are mirrored themselves, each where it stands (`open_sky`), where
-the mirror is a fortieth of the pixel or more. Seen from below: W3.
+high clouds are mirrored themselves, each where it stands (`open_sky`,
+`high_clouds_mirrored`: one read a kind and the frame's own sun on them,
+`SkyParams::high_sun`), where the mirror is a fortieth of the pixel or more
+(`RenderSettings::water_high_clouds`, default on, off on Medium and Low: 0.2 ms
+at 4K on an RTX 5090, a lake over half the view). Seen from below: W3.
 
 Lit as the scene is (W2b): the pass reads shading's own extras (the same
 `gpu::ResolveExtras` upload, shading_extras.slang shared with

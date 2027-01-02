@@ -159,6 +159,9 @@ GIANT_TEST("mirrors: an entity's mirror is a reflector on its face, scaled and t
                 f.run("get_render_settings").value["planar_water_distance"] == 80.0 &&
                 f.run("get_render_settings").value["planar_water_far"] == 500.0);
     GIANT_CHECK(f.run("get_render_settings").value["planar_water_cone"] == false);
+    GIANT_CHECK(f.run("get_render_settings").value["water_high_clouds"] == true);
+    GIANT_CHECK(f.run("set_render_settings", {{"water_high_clouds", false}}).ok && !f.state.render_settings.water_high_clouds);
+    GIANT_CHECK(f.run("set_render_settings", {{"water_high_clouds", true}}).ok && f.state.render_settings.water_high_clouds);
     GIANT_CHECK(f.run("set_render_settings", {{"planar_water_cone", true}}).ok && f.state.render_settings.planar_water_cone);
     GIANT_CHECK(f.run("set_render_settings", {{"planar_water_cone", false}}).ok && !f.state.render_settings.planar_water_cone);
     GIANT_CHECK(f.run("set_render_settings", {{"planar_water_far", 0.0}}).ok && f.state.render_settings.planar_water_far == 0.0f);

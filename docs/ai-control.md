@@ -766,6 +766,8 @@ LOD error in pixels, debug view (`lit`, `clusters`, `lod_levels`, `triangles`, `
   image, default 250; 0: no limit, dearer)
 - `planar_water` (lakes and seas mirror the world the same way, default on:
   needs `planar_reflections` and `water`; one view a frame, a mirror's or a water's)
+- `water_high_clouds` (water mirrors the high clouds, the sky's `high_clouds`, over it, default on;
+  Medium and Low graphics leave it out)
 - `planar_water_scale` (0.25 to 1, default 0.5: its image's size, of the frame's)
 - `planar_water_distance` (metres within which water gets its image, default 150; for a sea,
   the camera's height over it)

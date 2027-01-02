@@ -1,6 +1,6 @@
 // The sun's light at a height above the ground, through the air over it: sky_common.slang's
-// sun_transmittance, sum for sum. It is one for the whole layer of high clouds, so the frame works
-// it out once here (SkyParams::high_sun); every pixel of sky did, and it was most of their cost.
+// sun_transmittance, sum for sum. It is one for the whole layer of high clouds, so for their
+// mirror in water the frame works it out once here (SkyParams::high_sun).
 #pragma once
 
 #include "giant/core/types.h"

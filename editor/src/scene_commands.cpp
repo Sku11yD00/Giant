@@ -1454,6 +1454,7 @@ Json render_settings_json(const EditorState& state) {
             {"planar_reflection_distance", state.render_settings.planar_reflection_distance},
             {"planar_reflection_far", state.render_settings.planar_reflection_far},
             {"planar_water", state.render_settings.planar_water},
+            {"water_high_clouds", state.render_settings.water_high_clouds},
             {"planar_water_scale", state.render_settings.planar_water_scale},
             {"planar_water_distance", state.render_settings.planar_water_distance},
             {"planar_water_far", state.render_settings.planar_water_far},
@@ -4918,6 +4919,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "how many specks drift in it (0: none, 1: by its turbidity, default, to 3). "
          "water_line: with the view half under, how broad the band of water clinging to the lens is (0: a hard edge, 1: as real, "
          "default, to 3; last_frame.sky.water_line says whether it was drawn). "
+         "water_high_clouds: water mirrors the high clouds (the sky's high_clouds) over it (default on; Medium and Low "
+         "graphics leave it out). "
          "water_foam_pictures: foam is drawn through built-in pictures of real foam, a sea's lace and a river's white "
          "water (default on; off: through a pattern of cells worked out, which read as a honeycomb where foam lay thin). "
          "water_parts_off: for measuring what the water's shading costs, the parts of it left out, bits added: 1 what "
@@ -4950,6 +4953,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"planar_reflection_far",
                  number(0, 100000, "Metres past which nothing is drawn into a mirror's image. Default 250; 0: no limit.")},
                 {"planar_water", {{"type", "boolean"}}},
+                {"water_high_clouds", {{"type", "boolean"}}},
                 {"planar_water_cone", {{"type", "boolean"}}},
                 {"planar_water_scale", number(0.25, 1, "Water's mirror image, of the frame's size. Default 0.5.")},
                 {"planar_water_distance", number(0, 10000, "Metres within which water gets its mirror image. Default 150.")},
@@ -5147,6 +5151,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.planar_reflection_distance = args.value("planar_reflection_distance", r.planar_reflection_distance);
              r.planar_reflection_far = args.value("planar_reflection_far", r.planar_reflection_far);
              r.planar_water = args.value("planar_water", r.planar_water);
+             r.water_high_clouds = args.value("water_high_clouds", r.water_high_clouds);
              r.planar_water_scale = args.value("planar_water_scale", r.planar_water_scale);
              r.planar_water_distance = args.value("planar_water_distance", r.planar_water_distance);
              r.planar_water_far = args.value("planar_water_far", r.planar_water_far);
