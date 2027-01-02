@@ -212,6 +212,7 @@ void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& 
              std::vector<world::WeatherZone> to = state.scene.weather_zones;
              auto at = find_named(to, name);
              const bool made = at == to.end();
+             if (made && args.contains("existing")) return CommandResult::failure("the zone is gone"); // (again_with below)
              if (made) {
                  if (to.size() >= world::k_max_weather_zones) {
                      return CommandResult::failure("there are " + std::to_string(world::k_max_weather_zones) +
@@ -298,6 +299,10 @@ void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& 
                                                       std::pair{"wetness", w0.wetness}, std::pair{"snow_cover", w0.snow_cover}, std::pair{"ice", w0.ice}})
                          filled[key] = value;
                  }
+                 context.again_with(std::move(filled));
+             } else {
+                 Json filled = args;
+                 filled["existing"] = true; // (the game's own goes with the game: none is made of it then)
                  context.again_with(std::move(filled));
              }
              if (to != state.scene.weather_zones) put_zones(state, context, std::move(to));

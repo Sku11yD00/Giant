@@ -586,7 +586,7 @@ CommandResult stroke_step(EditorState& state, CommandContext& context, std::shar
     // One copy per tile a step: a run joining a stroke's step adds
     // only tiles it had not changed yet.
     const bool joins =
-        context.merging() && stroke != nullptr && stroke->group == context.merge_group();
+        context.merging() && !context.game_between() && stroke != nullptr && stroke->group == context.merge_group();
     if (!joins) {
         stroke = std::make_shared<SculptStroke>();
         stroke->group = context.merge_group();
@@ -915,8 +915,8 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              // nothing freed, however many tiles (4,096 are 200 MB).
              const std::shared_ptr<TileStates> held = keep(state, take_tiles(t, cells));
              const auto out = std::make_shared<bool>(false); // the terrain has them (undone)
-             context.record(scene_change(
-                 state,
+             context.record(ground_change(
+                 state, nullptr, false,
                  [&state, held, out, samples = t.samples()] {
                      Terrain& ground = state.scene.terrain;
                      if (ground.empty()) ground.set_samples(samples);
@@ -2022,8 +2022,8 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              state.scene.recipe = recipe;
              if (waters_change) state.scene.water = *water_is;
              remember(*maps_now);
-             context.record(scene_change(
-                 state,
+             context.record(ground_change(
+                 state, nullptr, false,
                  [&state, before, was, maps_then, remember, water_was, waters_change] {
                      put_back(state.scene.terrain, *before, edit_jobs(state));
                      state.scene.recipe = *was;

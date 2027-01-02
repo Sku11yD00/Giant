@@ -59,7 +59,7 @@ void leave_level_as_it_was(ai::CommandRegistry& registry, EditorState& state) {
                                 return left;
                             },
                             [&state] {
-                                if (state.scene.entities_by_game() != 0) return false;
+                                if (state.scene.game_touched()) return false;
                                 state.scene.forget_entities();
                                 return true;
                             },

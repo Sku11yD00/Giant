@@ -759,8 +759,8 @@ std::vector<std::string> AudioState::names() const {
     return out;
 }
 
-bool AudioState::recorded_again(const std::string& path) const {
-    const auto at = m_written.find(path);
+bool AudioState::recorded_again(audio::SoundId id, const std::string& path) const {
+    const auto at = m_written.find(id);
     std::error_code error;
     const auto now = std::filesystem::last_write_time(path_from_utf8(path), error);
     return !error && at != m_written.end() && at->second != now;
@@ -768,12 +768,12 @@ bool AudioState::recorded_again(const std::string& path) const {
 
 std::string AudioState::load_in_place(const std::string& name, const std::string& path) {
     const auto was = m_paths.find(name);
-    if (was == m_paths.end() || (was->second == path && !recorded_again(path))) return load(name, path);
+    if (was == m_paths.end() || (was->second == path && !recorded_again(m_names.at(name), path))) return load(name, path);
     const std::string before = was->second;
     const audio::SoundId id = m_names.at(name);
     // (What plays of it plays on; another world's file by the name again is the one read then.)
     m_put_aside[before] = id;
-    if (const auto again = m_put_aside.find(path); again != m_put_aside.end() && !recorded_again(path)) {
+    if (const auto again = m_put_aside.find(path); again != m_put_aside.end() && !recorded_again(again->second, path)) {
         m_names[name] = again->second;
         m_paths[name] = path;
         return {};
@@ -793,7 +793,7 @@ std::string AudioState::load(const std::string& name, const std::string& path, b
     if (m_names.contains(name)) {
         // (The same file again: it is there, as when scripts that loaded it are started again.)
         if (const auto at = m_paths.find(name); at != m_paths.end() && at->second == path) {
-            if (!recorded_again(path)) return {};
+            if (!recorded_again(m_names.at(name), path)) return {};
             return load_in_place(name, path); // (the file is another now: read anew)
         }
         return "a sound is already called " + name + " (another file's)";
@@ -808,7 +808,7 @@ std::string AudioState::load(const std::string& name, const std::string& path, b
     m_names[name] = id;
     m_paths[name] = path;
     std::error_code no_time;
-    if (const auto at = std::filesystem::last_write_time(path_from_utf8(path), no_time); !no_time) m_written[path] = at;
+    if (const auto at = std::filesystem::last_write_time(path_from_utf8(path), no_time); !no_time) m_written[id] = at;
     // Its lip sync beside it, if any (a bad one is said, and the sound still loads).
     if (auto sync = read_lipsync(path_from_utf8(audio::lipsync_path_for(path)), true)) {
         m_lipsync[id] = std::move(sync);

@@ -1053,6 +1053,7 @@ void Scene::keep(EntityId id) {
     if (!m_keeping || id == 0 || id > k_max_entity_id) return;
     const auto [at, first] = m_kept.try_emplace(id);
     at->second.taken = false; // (one put back since is here)
+    m_game_touched |= m_keeping_games;
     if (m_keeping_games && !at->second.by_game) {
         at->second.by_game = true;
         ++m_kept_by_game;
@@ -1082,12 +1083,15 @@ namespace {
 // place of the machine (or, by "//server/...", of another).
 bool in_working_folder(std::string_view path) {
     if (path.find_first_of(":\\") != std::string_view::npos || path.starts_with('/')) return false;
+    bool in = path.empty(); // (none named)
     for (usize at = 0; at <= path.size();) {
         const usize end = std::min(path.find('/', at), path.size());
-        if (path.substr(at, end - at) == "..") return false;
+        const std::string_view part = path.substr(at, end - at);
+        if (part == "..") return false;
+        in |= !part.empty() && part != "."; // (the folder itself is no file in it)
         at = end + 1;
     }
-    return true;
+    return in;
 }
 } // namespace
 
@@ -1138,6 +1142,7 @@ std::vector<EntityId> Scene::ids_by_game() const {
 
 void Scene::forget_entities() {
     m_keeping = false;
+    m_game_touched = false;
     m_kept_by_game = 0;
     m_kept.clear();
     m_kept_order.clear();

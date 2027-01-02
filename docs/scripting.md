@@ -260,6 +260,9 @@ their state:
 
 `load_scripts` with `"fresh": true` (Restart in the Engine panel) instead
 gives every old script `OnStop`, unloads, and starts the new ones fresh.
+When the world they came with is closed, they get `OnStop` after another is open: every
+command is refused then (`CommandFailedException`), so nothing is done to that one. There
+is nothing to put back either: a closed world is as it was before play.
 Another file than the loaded one always loads fresh, once it has loaded:
 a file that cannot load (not an assembly, a name mistyped) leaves the
 running scripts as they are. The file is read

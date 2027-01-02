@@ -485,8 +485,8 @@ private:
     std::unique_ptr<platform::AudioOutput> m_output; // after the mixer: closed first
     std::map<std::string, audio::SoundId> m_names;
     std::map<std::string, audio::SoundId> m_put_aside; // by path: read before, their names another file's since (load_in_place)
-    std::map<std::string, std::filesystem::file_time_type> m_written; // when each file loaded was written, as read
-    bool recorded_again(const std::string& path) const;
+    std::unordered_map<audio::SoundId, std::filesystem::file_time_type> m_written; // when each one's file was written, as read
+    bool recorded_again(audio::SoundId id, const std::string& path) const;
     static constexpr usize k_most_put_aside = 256;
     std::map<std::string, std::string> m_paths;
     std::map<audio::SoundId, std::shared_ptr<const audio::LipSync>> m_lipsync;

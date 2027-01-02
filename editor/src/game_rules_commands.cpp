@@ -110,9 +110,27 @@ bool worlds_own_scripts(EditorState& state) {
     return c.same;
 }
 
+bool worlds_scripts_leave(EditorState& state) {
+    if (!state.scripts_by_world && !state.scripts_asked_by_world) return false;
+    const u64 session = state.world != nullptr && state.world->active(state.scene_generation) ? state.world->session() : 0;
+    // (Saved as another world: the scene and its scripts go on.)
+    if (session == state.game_scripts_asked || (session != 0 && state.game_scripts_scene == state.scene_generation)) return false;
+    if (state.scripts_asked_by_world) {
+        state.scripts_asked_by_world = false;
+        state.scripts_request.reset();
+        state.scripts_to_load.clear();
+    }
+    if (!state.scripts_by_world) return false;
+    state.scripts_by_world = false;
+    state.scripts_unload_requested = true;
+    return true;
+}
+
 void follow_game_rules(EditorState& state) {
     const GameRules& to = state.scene.game_rules;
-    if (!(to == state.game_followed)) {
+    const u64 session = state.world != nullptr && state.world->active(state.scene_generation) ? state.world->session() : 0;
+    const bool opened = session != state.game_scripts_asked;
+    if (!(to == state.game_followed) || opened) {
         if (state.play != nullptr) {
             // (The usual height is the usual push, to the last digit: 5 metres a second.)
             const GameRules plain;
@@ -122,7 +140,8 @@ void follow_game_rules(EditorState& state) {
         }
         if (state.audio != nullptr) {
             for (const GameRules::Sound& sound : to.sounds) {
-                if (std::find(state.game_followed.sounds.begin(), state.game_followed.sounds.end(), sound) != state.game_followed.sounds.end()) continue;
+                // (Opened anew: all of them, each read only if its file is another now.)
+                if (!opened && std::find(state.game_followed.sounds.begin(), state.game_followed.sounds.end(), sound) != state.game_followed.sounds.end()) continue;
                 if (const std::string error = state.audio->load_in_place(sound.name, sound.path); !error.empty())
                     log_warning("audio", "the world's sound " + sound.name + ": " + error);
             }
@@ -131,18 +150,12 @@ void follow_game_rules(EditorState& state) {
     }
     // Its scripts: once an opening of the world, when none are loaded (a game's own are named by its game.json).
     // They go with the world: those of the one before, and the question whether they may run, are not this one's.
-    const u64 session = state.world != nullptr && state.world->active(state.scene_generation) ? state.world->session() : 0;
-    if (session == state.game_scripts_asked) return;
+    if (!opened) return;
+    (void)worlds_scripts_leave(state);
     state.game_scripts_asked = session;
     const bool same_scene = state.game_scripts_scene == state.scene_generation;
     state.game_scripts_scene = state.scene_generation;
     if (same_scene && session != 0) return; // (saved as another world: the scene and its scripts go on)
-    if (state.scripts_by_world) {
-        state.scripts_by_world = false;
-        state.scripts_request.reset();
-        state.scripts_to_load.clear();
-        state.scripts_unload_requested = true;
-    }
     const bool none = (state.scripts_loaded.empty() || state.scripts_unload_requested) && state.scripts_to_load.empty() && !state.scripts_request;
     if (session == 0 || to.scripts.empty() || state.game_mode || !none) return;
     if (state.scripts_consent == ScriptsConsent::by_command) {
@@ -151,7 +164,7 @@ void follow_game_rules(EditorState& state) {
         return;
     }
     const bool others = state.scripts_unload_requested;
-    if (const CommandResult asked = request_scripts(state, to.scripts, true); asked.ok) state.scripts_by_world = true;
+    if (const CommandResult asked = request_scripts(state, to.scripts, true); asked.ok) state.scripts_asked_by_world = true;
     else log_warning("script", "the world's scripts were not loaded: " + asked.error);
     state.scripts_unload_requested = others; // (those of the world before go first, whether these load or not)
 }

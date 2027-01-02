@@ -4221,9 +4221,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              }
              WorldStreaming& w = *state.world;
              // (A game played ends first: what it changed is no edit. Not for a world that is not there.)
+             const char* stopped = "";
              if (std::error_code none; state.play != nullptr && state.play->playing() &&
                                        std::filesystem::exists(utf8_path(args["folder"].get<std::string>()) / "world.json", none)) {
                  state.play->stop(state.camera);
+                 stopped = " (the game being played was stopped)";
              }
              // The dents of simulating are not edits (back as they were for the check).
              const PhysicsState::GroundAsSaved as_saved(state.physics, state.scene);
@@ -4232,18 +4234,18 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                      if (const u32 n = w.unsaved_cells(state.scene); n > 0) {
                          return CommandResult::failure(
                              "the open world has " + std::to_string(n) +
-                             " cells with unsaved edits: save_world first, or pass discard_unsaved: true");
+                             " cells with unsaved edits: save_world first, or pass discard_unsaved: true" + stopped);
                      }
                      if (w.unsaved_settings(state.scene)) {
                          return CommandResult::failure(
-                             "the open world's lighting, how much breaking makes, how it runs (autosave, loading distances), kits, scatter, weather, clock, player start, key binds, characters' animation files, water, people, routes, sound emitters or reverb zones have unsaved changes: "
-                             "save_world first, or pass discard_unsaved: true");
+                             std::string("the open world's lighting, how much breaking makes, how it runs (autosave, loading distances), kits, scatter, weather, clock, player start, key binds, characters' animation files, water, people, routes, sound emitters or reverb zones have unsaved changes: "
+                             "save_world first, or pass discard_unsaved: true") + stopped);
                      }
                  } else if (w.is_open()) {
                      return CommandResult::failure(
                          "the world in " + path_to_utf8(w.folder()) +
                          " is open, its scene replaced (undo brings it back): save it, close_world, or pass "
-                         "discard_unsaved: true");
+                         "discard_unsaved: true" + stopped);
                  }
              }
              const std::filesystem::path folder = utf8_path(args["folder"].get<std::string>());

@@ -19,6 +19,7 @@
 #include "giant/rhi/rhi.h"
 #include "giant/world/scene.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -30,6 +31,7 @@
 #include <random>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace giant;
@@ -648,6 +650,54 @@ GIANT_TEST("game logic: ground a person shapes where a game digs is theirs alone
     }
 }
 
+GIANT_TEST("game logic: a brush drag that comes to ground a game dug meanwhile keeps none of the digging") {
+    Stage s;
+    GIANT_CHECK(s.run("create_terrain", {{"from", {-64, -64}}, {"to", {63, 63}}, {"samples", 16}, {"height", 0}}).ok && s.run("play", {{"on", true}}).ok);
+    s.frame();
+    const world::CellCoord near_cell{0, 0}, other_cell{-1, 0};
+    const auto lowest = [&s](world::CellCoord c) {
+        const auto* h = s.state.scene.terrain.find(c);
+        return h == nullptr ? -1000.0f : *std::min_element(h->begin(), h->end());
+    };
+    const auto drag = [&s](int x) {
+        return s.commands.execute("sculpt_terrain", {{"points", {{x, 32}}}, {"op", "raise"}, {"radius", 10}, {"strength", 1}}, {77, true}).ok;
+    };
+    GIANT_CHECK(drag(32) && s.game("sculpt_terrain", {{"points", {{-50, 50}}}, {"op", "lower"}, {"radius", 8}, {"strength", 2}}).ok);
+    GIANT_CHECK(lowest(other_cell) < -0.5f && drag(-20) && drag(-22) && s.run("play", {{"on", false}}).ok);
+    s.frames(2);
+    GIANT_CHECK(lowest(other_cell) == 0.0f && lowest(near_cell) == 0.0f);
+    GIANT_CHECK(s.run("undo").ok && s.state.scene.terrain.find(near_cell) != nullptr); // (one step, as one drag is)
+    for (const world::CellCoord c : {near_cell, other_cell}) {
+        const auto& h = *s.state.scene.terrain.find(c);
+        GIANT_CHECK(std::all_of(h.begin(), h.end(), [](float v) { return v == 0.0f; }));
+    }
+}
+
+GIANT_TEST("game logic: what a game takes away or changes and nothing else leaves no trace, nor does undoing what was done to its things") {
+    Stage s;
+    const std::string before = s.level();
+    // The person's own, taken away by the game.
+    GIANT_CHECK(s.run("play", {{"on", true}}).ok);
+    const u64 mine = s.run("create_entity", {{"shape", "cube"}, {"name", "Mine"}, {"position", {2, 1, 2}}}).value["id"].get<u64>();
+    GIANT_CHECK(s.game("delete_entities", {{"ids", {mine}}}).ok && s.run("play", {{"on", false}}).ok);
+    s.frames(2);
+    GIANT_CHECK(s.state.scene.find(mine) != nullptr && s.run("undo").ok && s.level() == before);
+    // The game's own, taken away by the person.
+    GIANT_CHECK(s.run("play", {{"on", true}}).ok);
+    const u64 its = s.game("create_entity", {{"shape", "cube"}, {"position", {2, 1, 2}}}).value["id"].get<u64>();
+    GIANT_CHECK(s.run("delete_entities", {{"ids", {its}}}).ok && s.run("play", {{"on", false}}).ok);
+    s.frames(2);
+    GIANT_CHECK(!s.run("undo").ok && s.level() == before);
+    // The game's weather zone and fall limit, changed by the person.
+    GIANT_CHECK(s.run("play", {{"on", true}}).ok);
+    GIANT_CHECK(s.game("set_weather_zone", {{"name", "g"}, {"position", {500, 0, 500}}}).ok && s.game("set_fall_limit", {{"height", -50}}).ok);
+    GIANT_CHECK(s.run("set_weather_zone", {{"name", "g"}, {"strength", 0.5}}).ok && s.run("set_fall_limit", {{"fade", 1}}).ok);
+    GIANT_CHECK(!s.run("set_fall_limit", {{"fade", 1}, {"existing", true}}).ok); // (not for anyone to say)
+    GIANT_CHECK(s.run("play", {{"on", false}}).ok);
+    s.frames(2);
+    GIANT_CHECK(s.level() == before);
+}
+
 GIANT_TEST("game logic: a person's step on several things, one of them the game's own, is done to the level's as the level has them") {
     Stage s;
     GIANT_CHECK(s.run("play", {{"on", true}}).ok);
@@ -682,6 +732,7 @@ GIANT_TEST("game logic: a world's scripts go with it, as does the question about
     // (Given in full, or as Windows writes it: kept from the working folder.)
     GIANT_CHECK(s.run("set_game_rules", {{"scripts", path_to_utf8(std::filesystem::absolute(file))}}).value["scripts"] == file);
     GIANT_CHECK(s.run("set_game_rules", {{"scripts", "./" + dir + "/../" + dir + "//Game.dll"}}).value["scripts"] == file);
+    GIANT_CHECK(!s.run("set_game_rules", {{"include", {"./"}}}).ok && !s.run("set_game_rules", {{"include", {dir + "/.."}}}).ok);
     GIANT_CHECK(!s.run("set_game_rules", {{"scripts", "//server/share/Game.dll"}}).ok && !s.run("set_game_rules", {{"scripts", "../" + file}}).ok);
     GIANT_CHECK(!s.run("set_ui_font", {{"name", "text"}, {"path", "//server/share/a.ttf"}}).ok);
     GIANT_CHECK(s.run("set_game_rules", {{"scripts", dir + "\\Game.dll"}}).value["scripts"] == file && s.run("save_world").ok);
@@ -691,18 +742,22 @@ GIANT_TEST("game logic: a world's scripts go with it, as does the question about
         s.frames(2);
     };
     opened();
-    GIANT_CHECK(s.state.scripts_request == script_file_key(path_from_utf8(file)) && s.state.scripts_by_world);
+    GIANT_CHECK(s.state.scripts_request == script_file_key(path_from_utf8(file)) && s.state.scripts_asked_by_world);
     // Another scene: the question is withdrawn.
     GIANT_CHECK(s.run("new_scene").ok);
     s.frames(2);
-    GIANT_CHECK(!s.state.scripts_request && !s.state.scripts_by_world);
+    GIANT_CHECK(!s.state.scripts_request && !s.state.scripts_by_world && !s.state.scripts_asked_by_world);
     // Allowed and loaded: gone with the world too.
     opened();
     (void)answer_scripts_request(s.state, true);
     const auto load = [&] { // (as the main loop does)
         if (s.state.scripts_unload_requested) s.state.scripts_loaded.clear();
+        if (s.state.scripts_unload_requested) s.state.scripts_by_world = false;
         s.state.scripts_unload_requested = false;
-        if (!s.state.scripts_to_load.empty()) s.state.scripts_loaded = std::move(s.state.scripts_to_load);
+        if (!s.state.scripts_to_load.empty()) {
+            s.state.scripts_loaded = std::move(s.state.scripts_to_load);
+            s.state.scripts_by_world = std::exchange(s.state.scripts_asked_by_world, false);
+        }
         s.state.scripts_to_load.clear();
     };
     load();
@@ -710,8 +765,12 @@ GIANT_TEST("game logic: a world's scripts go with it, as does the question about
     // Built again and read again: the world's still. Another world that names the same: read afresh, those before gone first.
     GIANT_CHECK(s.run("load_scripts", {{"path", s.state.scripts_loaded}}).ok && s.state.scripts_by_world);
     load();
+    // Asked about another and told no: the world's are its still.
+    GIANT_CHECK(worlds_own_scripts(s.state) && s.state.scripts_by_world && s.run("load_scripts", {{"path", other}}).value["asked"] == true);
+    (void)answer_scripts_request(s.state, false);
+    GIANT_CHECK(s.state.scripts_by_world && !worlds_scripts_leave(s.state));
     opened();
-    GIANT_CHECK(s.state.scripts_by_world && s.state.scripts_unload_requested && s.state.scripts_fresh && !s.state.scripts_to_load.empty());
+    GIANT_CHECK(s.state.scripts_asked_by_world && !s.state.scripts_by_world && s.state.scripts_unload_requested && s.state.scripts_fresh && !s.state.scripts_to_load.empty());
     load();
     GIANT_CHECK(worlds_own_scripts(s.state));
     GIANT_CHECK(s.run("new_scene").ok);

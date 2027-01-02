@@ -828,7 +828,8 @@ struct EditorState {
     world::GameRules game_followed;  // what follow_game_rules last put in force
     u64 game_scripts_asked = 0;      // the world session whose scripts were loaded or asked about
     u64 game_scripts_scene = 0;      // the scene's generation then
-    bool scripts_by_world = false;   // the scripts loaded, loading or asked about are so by the world's rules, not by a command
+    bool scripts_by_world = false;   // the scripts loaded are so by the world's rules, not by a command
+    bool scripts_asked_by_world = false; // those loading or asked about are
     struct ScriptsCompared {         // (worlds_own_scripts)
         std::string loaded, named;
         bool same = true;
@@ -885,6 +886,9 @@ void follow_run_settings(EditorState& state);
 // The same for its game's rules (world::GameRules): how the player moves, the sounds loaded with it, and its
 // scripts, which are loaded as load_scripts would (asked about in the editor's window first).
 void follow_game_rules(EditorState& state);
+// The scripts loaded, or asked about, for a world that is no longer the one open: their question is withdrawn, and
+// they are asked to unload (true). Called before scripts hear or do anything in a frame.
+bool worlds_scripts_leave(EditorState& state);
 // Whether the scripts loaded are the file the world's rules name (or neither). Cheap each frame.
 bool worlds_own_scripts(EditorState& state);
 void register_game_rules_commands(ai::CommandRegistry& registry, EditorState& state);

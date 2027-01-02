@@ -2005,6 +2005,7 @@ public:
     void put_back(Journal journal);
     usize entities_kept() const { return m_kept.size(); }
     usize entities_by_game() const { return m_kept_by_game; } // of those, the ones the game itself touched
+    bool game_touched() const { return m_game_touched; }      // ever since keep_entities, also what is gone again
     bool made_by_game(EntityId id) const; // it was not there before
     std::vector<EntityId> ids_by_game() const; // them, by id (not in the scene: it took them away)
 
@@ -2209,6 +2210,7 @@ private:
     u64 m_list_edits = 0;
     SceneChanges m_changes{{}, true};
     bool m_keeping_games = false;
+    bool m_game_touched = false;
     usize m_kept_by_game = 0;
     bool m_keeping = false; // (not copied nor moved with the scene)
     std::unordered_map<EntityId, Kept> m_kept;

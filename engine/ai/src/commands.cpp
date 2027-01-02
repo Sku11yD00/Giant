@@ -185,6 +185,7 @@ CommandResult CommandRegistry::execute(std::string_view name, const Json& args_i
     context.m_merge_group = merge_group;
     context.m_merging = merge_group != 0 && options.record_history && !m_undo.empty() && m_redo.empty() &&
                         m_undo.back().merge_group == merge_group && m_undo.back().what.command == command_name;
+    context.m_game_between = context.m_merging && m_keeping && !m_happened.empty() && m_happened.back().what == Happened::What::game;
     CommandResult result;
     const bool play_logic = m_keeping && !options.record_history && !read_only;
     {
@@ -244,6 +245,10 @@ CommandResult CommandRegistry::execute(std::string_view name, const Json& args_i
             // Same drag: extend the step. Undo runs every change newest first,
             // so it lands back on the state before the drag began.
             Entry& entry = m_undo.back();
+            if (context.m_game_between) {
+                happened(Happened::What::more);
+                m_happened.back().from = entry.changes.size();
+            }
             for (Change& change : context.changes()) {
                 entry.changes.push_back(std::move(change));
             }
@@ -416,6 +421,18 @@ void CommandRegistry::take_back_play() {
             m_undo.pop_back();
             m_redo = std::move(h.ended_redo);
             break;
+        case Happened::What::more: {
+            ok = !m_undo.empty() && h.from <= m_undo.back().changes.size();
+            if (!ok) break;
+            Entry& entry = m_undo.back();
+            const auto from = entry.changes.begin() + static_cast<std::ptrdiff_t>(h.from);
+            std::vector<Change> later(std::make_move_iterator(from), std::make_move_iterator(entry.changes.end()));
+            entry.changes.erase(from, entry.changes.end());
+            ok = undo_all(later);
+            std::move(entry.wound.begin(), entry.wound.end(), std::back_inserter(later));
+            entry.wound = std::move(later);
+            break;
+        }
         case Happened::What::undone:
             ok = !m_redo.empty() && redo_all(m_redo.back().changes);
             if (!ok) break;
@@ -430,10 +447,19 @@ void CommandRegistry::take_back_play() {
             break;
         }
     }
+    const auto whole_again = [](auto& entries) {
+        for (Entry& e : entries) {
+            std::move(e.wound.begin(), e.wound.end(), std::back_inserter(e.changes));
+            e.wound.clear();
+        }
+    };
+    whole_again(done);
+    whole_again(m_undo);
+    whole_again(m_redo);
     if (keeper.take_back) keeper.take_back();
     // And the person's own again, in order.
     for (const Happened& h : all) {
-        if (!ok || h.what == Happened::What::game) continue;
+        if (!ok || h.what == Happened::What::game || h.what == Happened::What::more) continue;
         if (h.what == Happened::What::done) {
             do_again(done.back(), keeper);
             m_undo.push_back(std::move(done.back()));

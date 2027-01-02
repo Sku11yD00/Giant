@@ -167,6 +167,7 @@
 #include <string_view>
 #include <system_error>
 
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -439,16 +440,24 @@ public:
 
     void update(float delta_seconds) {
         std::string tried; // (the scripts loaded this frame, or not)
+        // (Another world is open: its own scripts go before they hear or do anything more, and what they do as
+        // they stop is not done to that one. What the old one's game still had to tell is told to nobody.)
+        const bool leaving = editor::worlds_scripts_leave(m_state);
+        if (leaving) m_state.logic.waiting.clear();
         if (m_state.scripts_unload_requested) {
             m_state.scripts_unload_requested = false;
+            m_refuse = leaving;
             if (m_host != nullptr) {
                 m_host->unload_scripts();
             }
+            m_refuse = false;
             m_state.scripts_loaded.clear();
+            m_state.scripts_by_world = false;
         }
         if (!m_state.scripts_to_load.empty()) {
             const std::string path = std::move(m_state.scripts_to_load);
             m_state.scripts_to_load.clear();
+            const bool by_world = std::exchange(m_state.scripts_asked_by_world, false);
             tried = path;
             if (start()) {
                 const std::filesystem::path file(std::u8string(path.begin(), path.end()));
@@ -473,6 +482,7 @@ public:
                     }
                 } else if (m_host->load_scripts(file)) {
                     m_state.scripts_loaded = path;
+                    m_state.scripts_by_world = by_world;
                     // (Loaded into a game begun already: told of its beginning, as those there before it were.)
                     const std::vector<editor::GameLogic::Event>& waiting = m_state.logic.waiting;
                     if (m_state.play != nullptr && m_state.play->playing() &&
@@ -485,6 +495,7 @@ public:
                     kept = m_host->kept_scripts();
                     if (!kept) m_state.scripts_loaded.clear();
                 }
+                if (m_state.scripts_loaded.empty()) m_state.scripts_by_world = false;
                 if (m_state.mods_scripts_loaded.empty() && !kept) {
                     // (Scripts hear of what happens from when they are loaded; beside mods' scripts, what those have yet to hear too.)
                     m_events_told = m_state.routines != nullptr ? m_state.routines->changes() : 0;
@@ -525,7 +536,9 @@ private:
         m_mods_loaded = want;
         m_mods_partly = false;
         if (m_host != nullptr) {
+            m_refuse = true; // (they were of the world that is gone: nothing they do as they stop is done to this one)
             m_host->unload_added_scripts(); // (whatever was added: also one that did not start)
+            m_refuse = false;
         }
         m_state.mods_scripts_loaded.clear();
         if (want == editor::ModsScriptsKey{}) {
@@ -601,6 +614,7 @@ private:
         if (const std::filesystem::path own = platform::executable_dir() / "dotnet"; script::has_dotnet(own)) desc.dotnet_root = own;
         // Scripts are game logic: their changes skip the editor's undo history.
         desc.commands = [this](std::string_view name, std::string_view args) {
+            if (m_refuse) return script::CommandReply{false, "the world these scripts belong to is closed"};
             const ai::CommandResult result = editor::run_for_script(m_commands, name, args);
             return result.ok ? script::CommandReply{true, ai::to_json_text(result.value)}
                              : script::CommandReply{false, result.error};
@@ -617,6 +631,7 @@ private:
     u64 m_events_told = 0;
     bool m_events_missed = false;
     editor::ModsScriptsKey m_mods_loaded; // which opening's mods' scripts are loaded ({}: none)
+    bool m_refuse = false; // what the scripts ask for is not done (scripts of a closed world, stopping)
     bool m_mods_partly = false;           // loading them was broken off: loaded anew next frame, whatever the key
     std::vector<editor::PeopleRoutines::Change> m_changes; // (kept: nothing is allocated a frame)
     std::vector<script::PersonEvent> m_events;

@@ -67,6 +67,7 @@ std::string answer_scripts_request(EditorState& state, bool allow) {
     const std::string file = *state.scripts_request;
     state.scripts_request.reset();
     if (!allow) {
+        state.scripts_asked_by_world = false;
         return "the scripts of " + file + " were not allowed";
     }
     // (As load_scripts would say now: the world may have been opened since the question was put.)
@@ -172,10 +173,13 @@ void register_script_commands(ai::CommandRegistry& registry, EditorState& state)
          [&state](const Json& args, CommandContext&) {
              // (Another file than the world's is the person's, and stays when the world goes; the world's own rebuilt is its still.)
              const std::string path = args["path"].get<std::string>();
-             const std::string worlds = state.scripts_request ? *state.scripts_request : !state.scripts_to_load.empty() ? state.scripts_to_load : state.scripts_loaded;
-             const bool same = !worlds.empty() && script_file_key(path_from_utf8(worlds)) == script_file_key(path_from_utf8(path));
+             const auto is = [key = script_file_key(path_from_utf8(path))](const std::string& file) {
+                 return !file.empty() && script_file_key(path_from_utf8(file)) == key;
+             };
+             const bool worlds = (state.scripts_by_world && is(state.scripts_loaded)) ||
+                                 (state.scripts_asked_by_world && is(state.scripts_request ? *state.scripts_request : state.scripts_to_load));
              CommandResult asked = request_scripts(state, path, args.value("fresh", false));
-             if (asked.ok && !same) state.scripts_by_world = false;
+             if (asked.ok) state.scripts_asked_by_world = worlds;
              return asked;
          }});
 
@@ -185,7 +189,7 @@ void register_script_commands(ai::CommandRegistry& registry, EditorState& state)
          [&state](const Json&, CommandContext&) {
              state.scripts_unload_requested = true;
              state.scripts_to_load.clear(); // the latest request wins
-             state.scripts_by_world = false;
+             state.scripts_by_world = state.scripts_asked_by_world = false;
              state.scripts_request.reset(); // (and a file the person is still asked about is no longer wanted)
              return CommandResult::success({{"unloading", !state.scripts_loaded.empty()}});
          }});

@@ -593,7 +593,7 @@ void EditorPanels::draw_scripts_request() {
     const std::string key = "scripts\n" + file;
     const int pressed = question_window(
         "Load these scripts?", key, question_ready(key, k_scripts_ask_seconds),
-        [&file, by_world = m_state.scripts_by_world] {
+        [&file, by_world = m_state.scripts_asked_by_world] {
             ImGui::TextWrapped("%s", by_world ? "The world you opened names these scripts as its game's, to be loaded and run:" : "A command asked the editor to load and run the scripts in");
             ImGui::TextWrapped("%s", file.c_str());
             ImGui::Spacing();

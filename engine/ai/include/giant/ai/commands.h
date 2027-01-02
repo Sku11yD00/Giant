@@ -83,12 +83,16 @@ public:
     // A command may then keep one copy of its state per step (a stroke)
     // instead of one per run.
     bool merging() const { return m_merging; }
+    // While a game is played: it changed something since that step's last run, so what this run keeps of how
+    // things were is not that step's (a brush drag begins another record; the step stays one).
+    bool game_between() const { return m_game_between; }
 
 private:
     friend class CommandRegistry;
     std::vector<Change> m_changes;
     u64 m_merge_group = 0;
     bool m_merging = false;
+    bool m_game_between = false;
     Json m_again; // null: the arguments
 };
 
@@ -206,6 +210,7 @@ private:
         std::vector<Change> changes;
         u64 merge_group = 0;
         u64 step = 0;
+        std::vector<Change> wound{}; // as the play is wound back: its later changes, undone already
         std::vector<Json> runs{}; // done while a game is played: what each run of it is run again with (a drag has many)
     };
 
@@ -215,9 +220,10 @@ private:
     // What happened while a game is played, in order: a change of its logic, or a person's step done
     // (with the redo list it ended), undone or redone.
     struct Happened {
-        enum class What : u8 { game, done, undone, redone } what = What::game;
+        enum class What : u8 { game, done, more, undone, redone } what = What::game;
         Change change{};
         std::deque<Entry> ended_redo{};
+        usize from = 0; // more: a run joined the newest step after the game changed something, its changes from here on
     };
     void happened(Happened::What what, std::deque<Entry> ended_redo = {});
     void do_again(Entry& entry, const PlayKeeper& keeper); // as the play is wound back: its command run again, else its changes redone
