@@ -499,7 +499,7 @@ GIANT_TEST("game logic: a person's edits while a game plays are what they would 
         GIANT_CHECK(before == twin.level());
         GIANT_CHECK(s.run("play", {{"on", true}}).ok);
         s.frame();
-        int made = 0, steps = 0;
+        int steps = 0;
         u64 group = 0;
         std::string last;
         // (The level's own alone, and what a person can do to both.)
@@ -540,7 +540,6 @@ GIANT_TEST("game logic: a person's edits while a game plays are what they would 
             case 16: if (steps > 0) person(pick(3) != 0 ? "undo" : "redo", Json::object(), false); break;
             default: s.frame(); break;
             }
-            ++made;
         }
         GIANT_CHECK(s.run("play", {{"on", false}}).ok);
         s.frames(2);

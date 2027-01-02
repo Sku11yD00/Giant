@@ -90,7 +90,8 @@ void this_game(EditorState& state, Texts& held, DetailsEdit& edit) {
     };
 
     ImGui::SeparatorText("Its sounds");
-    std::optional<usize> gone;
+    constexpr usize k_none = ~usize{0};
+    usize gone = k_none;
     for (usize i = 0; i < now.sounds.size(); ++i) {
         ImGui::PushID(static_cast<int>(i));
         if (ImGui::SmallButton("x")) gone = i;
@@ -100,7 +101,7 @@ void this_game(EditorState& state, Texts& held, DetailsEdit& edit) {
         ImGui::TextWrapped("%s: %s%s", now.sounds[i].name.c_str(), now.sounds[i].path.c_str(), in ? "" : " (could not be loaded: see the log)");
         ImGui::PopID();
     }
-    if (gone) set_sounds(*gone, nullptr);
+    if (gone != k_none) set_sounds(gone, nullptr);
     if (now.sounds.empty()) hint("None: only the engine's own (thud, tone, wind and the like).");
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
     ImGui::InputTextWithHint("##sound name", "name", held.sound_name.data(), held.sound_name.size());
@@ -119,7 +120,7 @@ void this_game(EditorState& state, Texts& held, DetailsEdit& edit) {
     item_help("Add sound", "Loads it now and whenever this world is opened, and takes it along when it is exported.");
 
     ImGui::SeparatorText("Files its scripts load");
-    gone.reset();
+    gone = k_none;
     for (usize i = 0; i < now.include.size(); ++i) {
         ImGui::PushID(1000 + static_cast<int>(i));
         if (ImGui::SmallButton("x")) gone = i;
@@ -128,7 +129,7 @@ void this_game(EditorState& state, Texts& held, DetailsEdit& edit) {
         ImGui::TextWrapped("%s", now.include[i].c_str());
         ImGui::PopID();
     }
-    if (gone) set_files(*gone, nullptr);
+    if (gone != k_none) set_files(gone, nullptr);
     if (now.include.empty()) hint("None: what the world itself names is always taken along.");
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.3f);
     ImGui::InputTextWithHint("##include", "assets/screens", held.include.data(), held.include.size());
