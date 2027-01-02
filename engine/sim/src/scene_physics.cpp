@@ -1,6 +1,7 @@
 // ScenePhysics: entities and ground tiles as bodies, kept in step.
 #include "giant/sim/scene_physics.h"
 
+#include "hull_contact.h"
 #include "hull_distance.h"
 
 #include "giant/sim/stress.h"
@@ -327,7 +328,6 @@ constexpr u64 k_strain_steps = 5;
 // up to k_give_passes of them in the steps of one (k_quick_steps each at least).
 constexpr float k_give_at_once = 2.0f;
 constexpr u64 k_quick_steps = 2;
-constexpr float k_hang_slack = 0.25f; // metres over what it may hang (stress.h) before it is let go
 constexpr u32 k_give_passes = 6;
 // Fewer for a large building, by its pieces (the answer is waited for at its step): 6 up to 1,000 pieces,
 // 3 at 2,000, 2 at 3,000 and one over that, as before.
@@ -487,35 +487,260 @@ bool boxes_meet(const TurnedBox& a, const TurnedBox& b, float slack) {
 
 } // namespace
 
+// A kit's joints as they are weighed: where two pieces cut from one thing lie against each other, by the
+// hulls they are solid as. Their bounds (StressBond as Broken makes it) meet otherwise: a slanted piece's
+// reach over its neighbours, or past them by a sliver, and a wall weighed so gave for one piece out.
+// Worked out once by the first to need it, on a worker.
+struct Seams {
+    mutable std::vector<std::vector<Vec3>> hulls; // in the kit's frame (let go once measured)
+    std::vector<u32> first;               // by piece, its first of `hulls`; one more at the end
+    std::vector<float> across;            // by piece, corner to corner of its bounds (m)
+    std::vector<StressBond> bounds;       // (and what a piece that is no hull keeps)
+
+    struct Real {
+        std::vector<StressBond> bonds; // by bond, as `bounds`
+        std::vector<u8> apart;         // by bond: k_parted where the two do not meet
+        std::vector<float> far;        // and how far from each other (m; 0 where they do)
+    };
+    const Real& real() const {
+        std::call_once(m_once, [&] { measure(); });
+        return m_real;
+    }
+
+private:
+    void measure() const;
+    mutable std::once_flag m_once;
+    mutable Real m_real;
+};
+
+// An edge or a corner that meets is no joint: it is as long as a share of the smaller piece's reach, and as
+// wide as that or a share of the thinner one's thickness.
+constexpr float k_least_seam = 0.01f;
+constexpr float k_least_seam_thin = 0.25f;
+// Of what hangs together by its bounds alone: joints so much farther than the nearest hold too (m, and a share of it).
+constexpr float k_gap_slack = 0.01f;
+constexpr float k_gap_share = 0.5f;
+
+void Seams::measure() const {
+    m_real.bonds = bounds;
+    m_real.apart.assign(bounds.size(), 0);
+    m_real.far.assign(bounds.size(), 0.0f);
+    std::vector<HullFaces> faces;
+    std::vector<std::pair<Vec3, Vec3>> reach;
+    faces.reserve(hulls.size());
+    reach.reserve(hulls.size());
+    for (const std::vector<Vec3>& h : hulls) {
+        faces.push_back(hull_faces(h));
+        Vec3 lo = h.front(), hi = h.front();
+        for (const Vec3& p : h) {
+            lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+            hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+        }
+        reach.push_back({lo, hi});
+    }
+    for (u32 k = 0; k < bounds.size(); ++k) {
+        StressBond& bond = m_real.bonds[k];
+        if (bond.a >= across.size() || bond.b >= across.size()) continue;
+        if (first[bond.a] == first[bond.a + 1] || first[bond.b] == first[bond.b + 1]) continue; // (a cube, a ball: by its bounds)
+        // (Square pieces edge to edge: their bounds say so too, and the little that holds. Cubes do so.)
+        float thin = std::numeric_limits<float>::max();
+        for (const u32 piece : {bond.a, bond.b}) {
+            for (u32 i = first[piece]; i < first[piece + 1]; ++i) {
+                if (!faces[i].normals.empty()) thin = std::min(thin, faces[i].thin);
+            }
+        }
+        const float least = k_least_seam * std::min(across[bond.a], across[bond.b]);
+        const float least_area = least * std::min(least, k_least_seam_thin * thin);
+        if (!(bond.size[(bond.axis + 1u) % 3u] * bond.size[(bond.axis + 2u) % 3u] > least_area)) continue;
+        std::vector<HullContact> met;
+        std::array<float, 3> area{};
+        bool known = true;
+        for (u32 i = first[bond.a]; i < first[bond.a + 1]; ++i) {
+            for (u32 j = first[bond.b]; j < first[bond.b + 1]; ++j) {
+                const auto &[alo, ahi] = reach[i];
+                const auto &[blo, bhi] = reach[j];
+                const float gap = std::max({alo.x - bhi.x, blo.x - ahi.x, alo.y - bhi.y, blo.y - ahi.y, alo.z - bhi.z, blo.z - ahi.z});
+                if (gap > k_touching) continue;
+                if (faces[i].normals.empty() || faces[j].normals.empty()) {
+                    known = false;
+                    continue;
+                }
+                const HullContact c = hull_contact(faces[i], faces[j], k_touching);
+                if (c.apart > k_touching || !(c.area > 0.0f)) continue;
+                met.push_back(c);
+                area[c.axis] += c.area;
+            }
+        }
+        if (!known) continue; // (a flat hull: by its bounds)
+        const float all = area[0] + area[1] + area[2];
+        if (!(all > least_area)) {
+            m_real.apart[k] = k_parted;
+            float nearest = std::numeric_limits<float>::max();
+            for (u32 i = first[bond.a]; i < first[bond.a + 1]; ++i) {
+                for (u32 j = first[bond.b]; j < first[bond.b + 1]; ++j) nearest = std::min(nearest, hull_contact(faces[i], faces[j], nearest).apart);
+            }
+            m_real.far[k] = std::max(nearest, 0.0f);
+            continue;
+        }
+        // (Hulls of one piece meet the other's side by side: one patch, through it the way most of it goes.)
+        const u8 axis = area[0] >= area[1] && area[0] >= area[2] ? u8{0} : area[1] >= area[2] ? u8{1} : u8{2};
+        const u32 t1 = (axis + 1u) % 3u, t2 = (axis + 2u) % 3u;
+        const auto of = [](const Vec3& p, u32 n) { return n == 0 ? p.x : n == 1 ? p.y : p.z; };
+        Vec3 at{};
+        float lo1 = std::numeric_limits<float>::max(), hi1 = -lo1, lo2 = lo1, hi2 = -lo1, sum = 0.0f;
+        for (const HullContact& c : met) {
+            at = at + c.at * (c.area / all);
+            if (c.axis != axis) continue;
+            sum += c.area;
+            lo1 = std::min(lo1, of(c.at, t1) - c.wide[0] * 0.5f);
+            hi1 = std::max(hi1, of(c.at, t1) + c.wide[0] * 0.5f);
+            lo2 = std::min(lo2, of(c.at, t2) - c.wide[1] * 0.5f);
+            hi2 = std::max(hi2, of(c.at, t2) + c.wide[1] * 0.5f);
+        }
+        const float less = std::sqrt(std::min(1.0f, sum / std::max((hi1 - lo1) * (hi2 - lo2), 1.0e-12f)));
+        bond.at = at;
+        bond.axis = axis;
+        bond.size[axis] = 0.0f;
+        bond.size[t1] = (hi1 - lo1) * less;
+        bond.size[t2] = (hi2 - lo2) * less;
+    }
+    hulls = {};
+}
+
 // A breakable kit's pieces as the stress solver sees them (engine/sim/stress.h), at one placement
 // size: shared by every placement of it.
 struct ScenePhysics::Frame {
     std::vector<StressBlock> blocks; // by piece
     std::vector<StressBond> bonds;
+    // Whose seams those are, and how it is turned here (a building joined out of several kits: each its own);
+    // by bond, which of those and which bond there (k_by_bounds: of two kits, as `bonds` has it).
+    struct Of {
+        std::shared_ptr<const Seams> seams;
+        Vec3 at{};
+        Quat turned{};
+    };
+    static constexpr u32 k_by_bounds = ~0u;
+    std::vector<Of> of;
+    std::vector<std::pair<u32, u32>> seam_of;
+    void take_from(const Frame& other) {
+        blocks = other.blocks;
+        bonds = other.bonds;
+        of = other.of;
+        seam_of = other.seam_of;
+    }
+    // `bonds` as they are weighed (Seams). On a worker.
+    const Seams::Real& real() const {
+        std::call_once(m_real_once, [&] {
+            m_real.bonds = bonds;
+            m_real.apart.assign(bonds.size(), 0);
+            m_real.far.assign(bonds.size(), 0.0f);
+            for (usize k = 0; k < bonds.size() && k < seam_of.size(); ++k) {
+                if (seam_of[k].first >= of.size()) continue;
+                const Of& o = of[seam_of[k].first];
+                const Seams::Real& its = o.seams->real();
+                const u32 n = seam_of[k].second;
+                if (n >= its.bonds.size()) continue;
+                const StressBond& own = its.bonds[n];
+                StressBond& here = m_real.bonds[k];
+                m_real.apart[k] = its.apart[n];
+                m_real.far[k] = its.far[n];
+                here.at = o.at + rotate(o.turned, own.at);
+                // (Turned about anything but a quarter: each way to the axis it is nearest.)
+                std::array<std::array<float, 3>, 3> to{};
+                for (u32 i = 0; i < 3; ++i) {
+                    const Vec3 w = rotate(o.turned, {i == 0 ? 1.0f : 0.0f, i == 1 ? 1.0f : 0.0f, i == 2 ? 1.0f : 0.0f});
+                    to[i] = {std::fabs(w.x), std::fabs(w.y), std::fabs(w.z)};
+                }
+                std::array<bool, 3> had{}, used{};
+                for (u32 round = 0; round < 3; ++round) {
+                    u32 from = 3, onto = 3;
+                    for (u32 i = 0; i < 3; ++i) {
+                        for (u32 j = 0; j < 3; ++j) {
+                            if (!had[i] && !used[j] && (from == 3 || to[i][j] > to[from][onto])) {
+                                from = i;
+                                onto = j;
+                            }
+                        }
+                    }
+                    had[from] = used[onto] = true;
+                    here.size[onto] = own.size[from];
+                    if (own.axis == from) here.axis = static_cast<u8>(onto);
+                }
+            }
+            keep_whole();
+        });
+        return m_real;
+    }
     std::vector<float> holds; // by bond, times what it takes (a building joined out of several kits: each its own; empty: 1)
     // What each bond takes, from what it carries in the whole thing standing upright: worked out
     // by the first to need it (on a worker).
     const std::vector<float>& capacity(float hold) const {
         std::call_once(m_once, [&] {
-            StressSolver whole(blocks, bonds);
-            const StressSolver::Result r = whole.solve();
+            StressSolver whole(blocks, real().bonds);
+            const StressSolver::Result r = whole.solve({}, real().apart);
             if (r.settled()) m_capacity = taking(r.bonds, hold);
         });
         return m_capacity;
     }
     // How far out each block may hang (stress.h), from how it stands whole and upright.
     const std::vector<float>& may_hang(float hold) const {
-        std::call_once(m_hangs_once, [&] { m_hangs = sim::may_hang(blocks, bonds, overhang(blocks, bonds), hold, holds); });
+        std::call_once(m_hangs_once, [&] { m_hangs = sim::may_hang(blocks, real().bonds, overhang(blocks, real().bonds, {}, real().apart), hold, holds); });
         return m_hangs;
     }
     // Likewise, from what they carry (0: never gives).
     std::vector<float> taking(std::span<const BondStress> intact, float hold) const {
-        std::vector<float> out = bond_capacity(bonds, intact, hold);
+        std::vector<float> out = bond_capacity(real().bonds, intact, hold);
         for (usize k = 0; k < holds.size() && k < out.size(); ++k) out[k] *= holds[k];
         return out;
     }
 
 private:
+    // What hangs together by its bounds alone (a file cut with gaps, hulls a little short of each other)
+    // keeps the nearest of those: nothing whole comes apart for being measured.
+    void keep_whole() const {
+        std::vector<std::pair<float, u32>> parted; // how far, which
+        for (u32 k = 0; k < bonds.size(); ++k) {
+            if (m_real.apart[k] != 0) parted.push_back({m_real.far[k], k});
+        }
+        if (parted.empty()) return;
+        std::vector<u32> group(blocks.size());
+        for (u32 i = 0; i < group.size(); ++i) group[i] = i;
+        const auto root = [&](u32 i) {
+            while (group[i] != i) i = group[i] = group[group[i]];
+            return i;
+        };
+        for (usize k = 0; k < bonds.size(); ++k) {
+            if (m_real.apart[k] == 0) group[root(bonds[k].a)] = root(bonds[k].b);
+        }
+        u32 ground = ~0u; // (each that stands on it holds itself)
+        for (u32 i = 0; i < blocks.size(); ++i) {
+            if (!blocks[i].fixed) continue;
+            if (ground == ~0u) ground = i;
+            group[root(i)] = root(ground);
+        }
+        std::sort(parted.begin(), parted.end());
+        std::vector<u32> was(group.size());
+        for (u32 i = 0; i < was.size(); ++i) was[i] = root(i);
+        std::vector<float> nearest(group.size(), -1.0f); // by group, as they were (each bond in turn, nearest first)
+        for (const auto& [far, k] : parted) {
+            const u32 a = was[bonds[k].a], b = was[bonds[k].b];
+            if (a == b) continue;
+            bool holds_it = false;
+            for (const u32 g : {a, b}) {
+                if (nearest[g] < 0.0f) nearest[g] = far;
+                // (What stands on the ground needs no other.)
+                if (ground != ~0u && g == was[ground]) continue;
+                holds_it = holds_it || far <= nearest[g] + std::max(k_gap_slack, k_gap_share * nearest[g]);
+            }
+            const u32 x = root(a), y = root(b);
+            if (!holds_it && x == y) continue;
+            group[x] = y;
+            m_real.apart[k] = 0;
+        }
+    }
+
+    mutable std::once_flag m_real_once;
+    mutable Seams::Real m_real;
     mutable std::once_flag m_once;
     mutable std::vector<float> m_capacity; // empty: not to be had
     mutable std::once_flag m_hangs_once;
@@ -538,6 +763,7 @@ struct ScenePhysics::Strain {
     u64 pushed = 0;
     struct Job {
         std::vector<u32> gives; // the bonds overloaded
+        std::vector<u32> parted; // bonds of bounds alone (Seams) that something loose by now hung by: nothing holds there
         std::vector<u32> lets;  // bonds given before, where what hung out too far is let go now: no steel holds there either
         usize let_go = ~usize{0}; // and from this one on, those of what hung out too far: no steel holds it (k_let_go)
         std::shared_ptr<const Broken> of; // what was weighed
@@ -572,7 +798,7 @@ struct ScenePhysics::Broken {
     float bend_of(const world::Kit& kit, u32 piece) const { return piece < bends.size() ? bends[piece] : kit.bend; }
     std::shared_ptr<const Frame> frame;
     std::vector<u8> cut; // bonds given way, by bond (empty: none); k_let_go: and nothing hangs by it
-    static constexpr u8 k_let_go = 2;
+    static constexpr u8 k_let_go = k_parted;
     std::vector<u32> standing_parts; // the standing body's parts: which piece each is
     BodyId lies = k_no_body;         // the kept and resting pieces', till something touches them (ScenePhysics::lay_kept)
     std::vector<u32> lying_parts;    // its parts, likewise
@@ -609,9 +835,12 @@ struct ScenePhysics::Broken {
         }
         float bottom = std::numeric_limits<float>::max();
         std::vector<Part> scratch;
+        const auto seams = of.empty() ? std::make_shared<Seams>() : nullptr;
+        if (seams != nullptr) seams->first.assign(kit.pieces.size() + 1, 0);
         for (usize i = 0; i < kit.pieces.size(); ++i) {
             const world::KitPiece& p = kit.pieces[i];
             scratch.clear();
+            if (seams != nullptr) seams->first[i + 1] = seams->first[i];
             const Vec3 offset{static_cast<float>(p.transform.position.x) * at.scale.x,
                               static_cast<float>(p.transform.position.y) * at.scale.y,
                               static_cast<float>(p.transform.position.z) * at.scale.z};
@@ -646,6 +875,13 @@ struct ScenePhysics::Broken {
             }
             piece.collides = true;
             bottom = std::min(bottom, piece.lo.y);
+            for (Part& part : scratch) {
+                auto* hull = std::get_if<ConvexShape>(&part.shape);
+                if (hull == nullptr || hull->points.empty()) continue;
+                for (Vec3& q : hull->points) q = part.offset + rotate(part.rotation, q);
+                seams->hulls.push_back(std::move(hull->points));
+                ++seams->first[i + 1];
+            }
             standing_parts.insert(standing_parts.end(), scratch.size(), static_cast<u32>(i));
         }
         for (usize i = 0; i < pieces.size(); ++i) {
@@ -677,6 +913,12 @@ struct ScenePhysics::Broken {
             made->blocks[i] = {(p.lo + p.hi) * 0.5f, std::max(p.volume, 1e-6f) * world::surface_density(kit.pieces[i].material.surface),
                                p.footing, {}};
         }
+        for (const Own& one : of) {
+            // (Its own are one kit's, turned by nothing.)
+            const std::vector<Frame::Of>& its = one.alone->frame->of;
+            const Vec3 to{static_cast<float>(one.at.position.x), static_cast<float>(one.at.position.y), static_cast<float>(one.at.position.z)};
+            made->of.push_back({its.empty() ? nullptr : its.front().seams, to, one.at.rotation});
+        }
         std::sort(order.begin(), order.end(), [this](u32 a, u32 b) {
             return pieces[a].lo.x < pieces[b].lo.x || (pieces[a].lo.x == pieces[b].lo.x && a < b);
         });
@@ -689,24 +931,35 @@ struct ScenePhysics::Broken {
                     b.lo.z > a.hi.z + k_touching) {
                     continue;
                 }
+                std::pair<u32, u32> seam{Frame::k_by_bounds, 0u};
                 if (!of.empty()) {
                     const Own &x = of[owner[order[oi]]], &y = of[owner[order[oj]]];
                     if (&x == &y) {
                         const auto& its = x.alone->pieces[order[oi] - x.from].touching;
                         const auto to = std::lower_bound(its.begin(), its.end(), std::pair<u32, u32>{order[oj] - x.from, 0u});
                         if (to == its.end() || to->first != order[oj] - x.from) continue;
+                        if (made->of[owner[order[oi]]].seams != nullptr) seam = {owner[order[oi]], to->second};
                     } else if (!boxes_meet(x.box(order[oi] - x.from), y.box(order[oj] - y.from), k_touching)) {
                         continue;
                     }
                 }
                 const u32 k = static_cast<u32>(made->bonds.size());
                 made->bonds.push_back(bond_between(order[oi], order[oj], a, b, kit));
+                made->seam_of.push_back(of.empty() ? std::pair<u32, u32>{0u, k} : seam);
                 pieces[order[oi]].touching.push_back({order[oj], k});
                 pieces[order[oj]].touching.push_back({order[oi], k});
             }
         }
         // (In piece order, as the pairs were once found: the same walks.)
         for (Piece& p : pieces) std::sort(p.touching.begin(), p.touching.end());
+        if (seams != nullptr) {
+            seams->bounds = made->bonds;
+            seams->across.resize(pieces.size());
+            for (usize i = 0; i < pieces.size(); ++i) {
+                seams->across[i] = length(pieces[i].hi - pieces[i].lo);
+            }
+            made->of.push_back({seams, {}, {}});
+        }
         frame = made;
     }
 
@@ -2882,8 +3135,7 @@ std::optional<std::vector<u32>> ScenePhysics::hold_pane(Tracked& t, const world:
     }
     if (changed && any_holds) {
         const auto frame = std::make_shared<Frame>();
-        frame->blocks = b.frame->blocks;
-        frame->bonds = b.frame->bonds;
+        frame->take_from(*b.frame);
         frame->holds = b.frame->holds;
         for (usize i = 0; i < b.pieces.size(); ++i) {
             if (b.pieces[i].collides) frame->blocks[i].fixed = b.pieces[i].footing;
@@ -4226,8 +4478,7 @@ void ScenePhysics::take_strengths(world::EntityId id, Joined& j) {
     for (const StressBond& k : b.frame->bonds) by_bond.push_back(std::min(holds[k.a], holds[k.b]));
     if (b.frame->holds == by_bond) return;
     const auto frame = std::make_shared<Frame>(); // (a weighing on its way has the old one)
-    frame->blocks = b.frame->blocks;
-    frame->bonds = b.frame->bonds;
+    frame->take_from(*b.frame);
     frame->holds = std::move(by_bond);
     b.frame = frame;
 }
@@ -4331,29 +4582,40 @@ void ScenePhysics::append(world::EntityId in, std::vector<Joining>& parts) {
     const auto frame = std::make_shared<Frame>();
     frame->blocks = fresh->frame->blocks;
     if (had == 0) {
-        frame->bonds = fresh->frame->bonds;
+        frame->take_from(*fresh->frame);
         t.broken = fresh;
     } else {
         // (What it had as it is now, the bends hung from it and all.)
         Broken& b = *t.broken;
         frame->bonds = b.frame->bonds;
+        frame->of = b.frame->of;
+        frame->seam_of = b.frame->seam_of;
+        frame->seam_of.resize(frame->bonds.size(), {Frame::k_by_bounds, 0u});
+        std::vector<u32> owned(fresh->frame->of.size(), Frame::k_by_bounds); // (only those the new bonds are of)
         b.pieces.resize(fresh->pieces.size());
         for (u32 i = 0; i < b.pieces.size(); ++i) {
             if (is_new[i] == 0) continue;
             // (What held it where it was holds it no more.)
             for (const auto& [other, bond] : b.pieces[i].touching) {
                 if (b.cut.empty()) b.cut.assign(frame->bonds.size(), 0);
-                b.cut[bond] = 1;
+                b.cut[bond] = Broken::k_let_go;
                 if (is_new[other] == 0) std::erase_if(b.pieces[other].touching, [bond](const auto& k) { return k.second == bond; });
             }
             b.pieces[i] = std::move(fresh->pieces[i]);
             b.pieces[i].touching.clear();
             if (i < b.lying_hulls.size()) b.lying_hulls[i] = {};
         }
-        for (const StressBond& k : fresh->frame->bonds) {
+        for (usize n = 0; n < fresh->frame->bonds.size(); ++n) {
+            const StressBond& k = fresh->frame->bonds[n];
             if (is_new[k.a] == 0 && is_new[k.b] == 0) continue;
             const u32 bond = static_cast<u32>(frame->bonds.size());
             frame->bonds.push_back(k);
+            const auto [whose, which] = fresh->frame->seam_of[n];
+            if (whose < owned.size() && owned[whose] == Frame::k_by_bounds) {
+                owned[whose] = static_cast<u32>(frame->of.size());
+                frame->of.push_back(fresh->frame->of[whose]);
+            }
+            frame->seam_of.push_back({whose < owned.size() ? owned[whose] : Frame::k_by_bounds, which});
             b.pieces[k.a].touching.push_back({k.b, bond});
             b.pieces[k.b].touching.push_back({k.a, bond});
         }
@@ -4430,7 +4692,7 @@ void ScenePhysics::append(world::EntityId in, std::vector<Joining>& parts) {
                     if (!was.gave(bond)) continue;
                     if (b.cut.empty()) b.cut.assign(frame->bonds.size(), 0);
                     for (const auto& [there, k] : to.touching) {
-                        if (there == from + other) b.cut[k] = 1;
+                        if (there == from + other) b.cut[k] = was.cut[bond];
                     }
                 }
             }
@@ -4976,11 +5238,13 @@ usize ScenePhysics::settle_strains() {
                                         pushes = s.pushes] {
                 StressSettings how;
                 how.gravity = down;
-                StressSolver solver(frame->blocks, frame->bonds, how);
+                const std::vector<StressBond>& bonds = frame->real().bonds;
+                const std::vector<u8>& apart = frame->real().apart;
+                StressSolver solver(frame->blocks, bonds, how);
                 std::vector<float> own;
                 const bool upright = down.y < -9.8f;
                 if (!upright) {
-                    const StressSolver::Result whole = solver.solve();
+                    const StressSolver::Result whole = solver.solve({}, apart);
                     if (whole.settled()) own = frame->taking(whole.bonds, hold);
                 }
                 const std::vector<float>& takes = upright ? frame->capacity(hold) : own;
@@ -4997,9 +5261,14 @@ usize ScenePhysics::settle_strains() {
                 // (k_give_at_once: a ground floor blown out from under five storeys) only says so, and is
                 // weighed again sooner (Strain::quick).
                 std::vector<u8> cuts = cut;
+                const auto parted = [&] { // (cut, or never met)
+                    std::vector<u8> out = apart;
+                    for (usize k = 0; k < cuts.size() && k < out.size(); ++k) out[k] = out[k] != 0 || cuts[k] != 0 ? 1 : 0;
+                    return out;
+                };
                 bool calm = true; // nothing far overloaded is left to give next time, and the answer is sure
                 {
-                    const StressSolver::Result r = solver.solve(alive, cuts);
+                    const StressSolver::Result r = solver.solve(alive, parted());
                     float worst = 1.0f;
                     const auto over = [&](usize k) { return takes[k] > 0.0f ? r.bonds[k].most() / takes[k] : 0.0f; };
                     if (takes.empty() || !r.settled()) { // (no sure answer: nothing gives, nothing is let go)
@@ -5027,16 +5296,20 @@ usize ScenePhysics::settle_strains() {
                 // its joints would bear (stress.h, overhang). Not under a hand: what a grip bends stays weighed.
                 if (pushes.empty() && !takes.empty() && calm) {
                     std::vector<float> own_may;
-                    if (!upright) own_may = sim::may_hang(frame->blocks, frame->bonds, overhang(frame->blocks, frame->bonds, {}, {}, down), hold, frame->holds);
+                    if (!upright) own_may = sim::may_hang(frame->blocks, bonds, overhang(frame->blocks, bonds, {}, apart, down), hold, frame->holds);
                     const std::vector<float>& may = upright ? frame->may_hang(hold) : own_may;
                     // (Upright within a degree or two: measured as the whole was, straight down.)
-                    const std::vector<float> hangs = overhang(frame->blocks, frame->bonds, alive, cuts, upright ? Vec3{0.0f, -1.0f, 0.0f} : down);
+                    // (What gave under its load still bears what lies on it: k_cracked.)
+                    std::vector<u8> gone = apart;
+                    for (usize k = 0; k < cuts.size() && k < gone.size(); ++k) {
+                        gone[k] = std::max(gone[k], cuts[k]);
+                    }
+                    const std::vector<float> hangs = overhang(frame->blocks, bonds, alive, gone, upright ? Vec3{0.0f, -1.0f, 0.0f} : down);
                     job->let_go = job->gives.size();
-                    // (k_hang_slack over: a room one module wide must not go by the last bit of a float.)
-                    const auto far = [&](u32 i) { return hangs[i] < k_hangs_free && hangs[i] > may[i] + k_hang_slack; };
+                    const std::vector<u8> far = hangs_too_far(bonds, hangs, may, gone);
                     for (usize k = 0; k < frame->bonds.size(); ++k) {
                         const StressBond& b = frame->bonds[k];
-                        if (alive[b.a] == 0 || alive[b.b] == 0 || far(b.a) == far(b.b)) continue;
+                        if (alive[b.a] == 0 || alive[b.b] == 0 || far[b.a] == far[b.b]) continue;
                         if (k < cuts.size() && cuts[k] != 0) {
                             job->lets.push_back(static_cast<u32>(k)); // (gave under its load before: the rest of the seam goes now)
                             continue;
@@ -5044,6 +5317,37 @@ usize ScenePhysics::settle_strains() {
                         if (cuts.empty()) cuts.assign(frame->bonds.size(), 0);
                         job->gives.push_back(static_cast<u32>(k));
                         cuts[k] = 1;
+                    }
+                }
+                // What is held by nothing that truly meets it, only by bounds that do: those give too, and it falls.
+                if (std::find(apart.begin(), apart.end(), k_parted) != apart.end()) {
+                    const std::vector<u8> gone = parted();
+                    std::vector<std::vector<u32>> next(alive.size());
+                    std::vector<u32> walk;
+                    std::vector<u8> stands(alive.size(), 0);
+                    for (usize k = 0; k < bonds.size(); ++k) {
+                        if (gone[k] != 0 || alive[bonds[k].a] == 0 || alive[bonds[k].b] == 0) continue;
+                        next[bonds[k].a].push_back(bonds[k].b);
+                        next[bonds[k].b].push_back(bonds[k].a);
+                    }
+                    for (u32 i = 0; i < alive.size(); ++i) {
+                        if (alive[i] == 0 || !frame->blocks[i].fixed) continue;
+                        stands[i] = 1;
+                        walk.push_back(i);
+                    }
+                    while (!walk.empty()) {
+                        const u32 i = walk.back();
+                        walk.pop_back();
+                        for (const u32 j : next[i]) {
+                            if (stands[j] != 0) continue;
+                            stands[j] = 1;
+                            walk.push_back(j);
+                        }
+                    }
+                    for (usize k = 0; k < bonds.size(); ++k) {
+                        if (apart[k] == 0 || (k < cuts.size() && cuts[k] != 0)) continue;
+                        if (alive[bonds[k].a] == 0 || alive[bonds[k].b] == 0 || (stands[bonds[k].a] != 0 && stands[bonds[k].b] != 0)) continue;
+                        job->parted.push_back(static_cast<u32>(k));
                     }
                 }
                 job->done.store(true, std::memory_order_release);
@@ -5057,21 +5361,24 @@ usize ScenePhysics::settle_strains() {
         std::vector<u32> gives = std::move(s.job->gives);
         const usize let_go = s.job->let_go;
         std::vector<u32> lets = std::move(s.job->lets);
+        std::vector<u32> parted = std::move(s.job->parted);
         const bool far = s.job->far;
         if (it->second.broken != nullptr && it->second.broken->frame->bonds.size() != of->frame->bonds.size()) {
             gives.clear();
             lets.clear();
+            parted.clear();
         }
-        const bool again = s.again || !gives.empty() || pushed;
+        const bool calm = gives.empty() && parted.empty();
+        const bool again = s.again || !calm || pushed;
         s.asked = false;
         s.again = false;
         s.job.reset();
-        s.due = gives.empty() && pushed ? now + k_push_again : now;
+        s.due = calm && pushed ? now + k_push_again : now;
         if (!again) {
             m_strains.erase(id);
             continue;
         }
-        if (gives.empty()) continue; // (more came loose since: weighed again next update)
+        if (calm) continue; // (more came loose since: weighed again next update)
         s.quick = far;
         if (it->second.broken == nullptr) it->second.broken = std::make_shared<Broken>(*of);
         Broken& b = *it->second.broken;
@@ -5081,6 +5388,7 @@ usize ScenePhysics::settle_strains() {
             b.cut[k] = std::max<u8>(b.cut[k], n >= let_go ? Broken::k_let_go : u8{1});
             tell_seam(BreakKind::gave, id, b, k, it->second.look.transform);
         }
+        for (const u32 k : parted) b.cut[k] = Broken::k_let_go; // (no crack to tell of: they never met)
         for (const u32 k : lets) {
             if (k < b.cut.size() && b.cut[k] != 0) b.cut[k] = Broken::k_let_go; // (not told again, not counted again)
         }

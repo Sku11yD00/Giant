@@ -20,6 +20,8 @@ V wide(const Vec3& a) { return {static_cast<double>(a.x), static_cast<double>(a.
 double along(const V& v, u32 axis) { return axis == 0 ? v.x : axis == 1 ? v.y : v.z; }
 bool finite(const Vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
+// Pa of pull the mortar of a stone or brick wall stands, whatever it is laid between.
+constexpr float k_mortar = 0.1e6f;
 constexpr double k_least_size = 0.01; // metres: of a contact, of a lever
 constexpr double k_shear_share = 0.4; // shear's stiffness by stretch's
 
@@ -214,8 +216,8 @@ MaterialStrength strength_of(world::Surface surface) {
     // (Pressed, pulled, sheared, stiffness, safety, the least it bears, metres it hangs out. Concrete's pull is with its steel in it; a
     // house's timbers and a frame's steel are built with more to spare, masonry with less.)
     switch (surface) {
-    case world::Surface::stone: return {60.0e6f, 4.0e6f, 8.0e6f, 40.0e9f, 3.0f, 0.02f, 3.0f};
-    case world::Surface::brick: return {12.0e6f, 0.6e6f, 1.2e6f, 12.0e9f, 2.5f, 0.05f, 3.0f};
+    case world::Surface::stone: return {60.0e6f, 4.0e6f, 8.0e6f, 40.0e9f, 3.0f, k_mortar / 4.0e6f, 3.0f};
+    case world::Surface::brick: return {12.0e6f, 0.6e6f, 1.2e6f, 12.0e9f, 2.5f, k_mortar / 0.6e6f, 3.0f};
     case world::Surface::plaster: return {5.0e6f, 0.6e6f, 0.8e6f, 4.0e9f, 2.5f, 0.05f, 2.0f};
     case world::Surface::drywall: return {4.0e6f, 0.8e6f, 0.8e6f, 2.5e9f, 2.5f, 0.05f, 2.5f};
     case world::Surface::glass: return {200.0e6f, 20.0e6f, 20.0e6f, 70.0e9f, 2.5f, 0.02f, 2.0f};
@@ -486,7 +488,7 @@ std::vector<float> overhang(std::span<const StressBlock> blocks, std::span<const
     const auto lives = [&](u32 i) { return i < n && (alive.empty() || (i < alive.size() && alive[i] != 0)); };
     std::vector<u32> first(n + 1, 0);
     const auto usable = [&](usize k) {
-        return (k >= cut.size() || cut[k] == 0) && bonds[k].a != bonds[k].b && lives(bonds[k].a) && lives(bonds[k].b);
+        return (k >= cut.size() || cut[k] <= k_cracked) && bonds[k].a != bonds[k].b && lives(bonds[k].a) && lives(bonds[k].b);
     };
     for (usize k = 0; k < bonds.size(); ++k) {
         if (!usable(k)) continue;
@@ -512,8 +514,16 @@ std::vector<float> overhang(std::span<const StressBlock> blocks, std::span<const
         // (Not edge to edge: two pieces that only touch along a line bear nothing on each other.)
         const float least = std::min(std::fabs(b.size[(b.axis + 1u) % 3u]), std::fabs(b.size[(b.axis + 2u) % 3u]));
         const bool lies = b.axis < 3 && std::fabs(b.axis == 0 ? up.x : b.axis == 1 ? up.y : up.z) > 0.7f && least >= k_stands_on;
-        ways[next[b.a]++] = {b.b, level, lies && rise > 1.0e-3f};
-        ways[next[b.b]++] = {b.a, level, lies && rise < -1.0e-3f};
+        float way = level;
+        bool well = true;
+        if (k < cut.size() && cut[k] == k_cracked) {
+            way = k_hangs_free;
+            const Vec3 off = blocks[rise > 0.0f ? b.b : b.a].center - b.at;
+            const Vec3 face{b.axis == 0 ? 0.0f : b.size[0], b.axis == 1 ? 0.0f : b.size[1], b.axis == 2 ? 0.0f : b.size[2]};
+            well = length(off - up * dot(off, up)) <= 0.5f * length(face) + k_on_crack;
+        }
+        ways[next[b.a]++] = {b.b, way, lies && well && rise > 1.0e-3f};
+        ways[next[b.b]++] = {b.a, way, lies && well && rise < -1.0e-3f};
     }
     std::vector<u32> walk;
     for (u32 i = 0; i < n; ++i) {
@@ -563,6 +573,37 @@ std::vector<float> may_hang(std::span<const StressBlock> blocks, std::span<const
     }
     for (usize i = 0; i < out.size() && i < whole.size(); ++i) {
         out[i] = whole[i] >= k_hangs_free ? k_hangs_free : std::max(out[i], k_hangs_more * whole[i]);
+    }
+    return out;
+}
+
+std::vector<u8> hangs_too_far(std::span<const StressBond> bonds, std::span<const float> hangs, std::span<const float> may,
+                              std::span<const u8> cut) {
+    const usize n = std::min(hangs.size(), may.size());
+    const auto past = [&](u32 i, float by) { return i < n && hangs[i] < k_hangs_free && hangs[i] > may[i] + by; };
+    std::vector<u8> out(hangs.size(), 0);
+    std::vector<u32> walk;
+    for (u32 i = 0; i < n; ++i) {
+        if (!past(i, k_hang_well)) continue;
+        out[i] = 1;
+        walk.push_back(i);
+    }
+    if (walk.empty()) return out;
+    std::vector<std::vector<u32>> next(n); // (few hang so: only theirs)
+    for (usize k = 0; k < bonds.size(); ++k) {
+        const StressBond& b = bonds[k];
+        if (b.a == b.b || (k < cut.size() && cut[k] != 0) || !past(b.a, k_hang_slack) || !past(b.b, k_hang_slack)) continue;
+        next[b.a].push_back(b.b);
+        next[b.b].push_back(b.a);
+    }
+    while (!walk.empty()) {
+        const u32 i = walk.back();
+        walk.pop_back();
+        for (const u32 j : next[i]) {
+            if (out[j] != 0) continue;
+            out[j] = 1;
+            walk.push_back(j);
+        }
     }
     return out;
 }

@@ -4122,7 +4122,8 @@ GIANT_TEST("building roofs stand: simulated, roofs reaching far past the walls h
             ++n;
         }
         std::printf("  %s: roof pieces loose after 1 kg by a wall: %zu with no overhang, %zu at 0.4 m, %zu at 2 m\n", shape, lost[0], lost[1], lost[2]);
-        GIANT_CHECK(lost[1] <= lost[0] + 8 && lost[2] <= lost[0] + 16);
+        // (At 0.4 m a whole row of slabs more hangs past the wall that is hit.)
+        GIANT_CHECK(lost[1] <= lost[0] + 12 && lost[2] <= lost[0] + 16);
     }
 }
 

@@ -6,6 +6,7 @@ giant_module(sim
     src/hair.cpp
     src/hit_shapes.cpp
     src/ballistics.cpp
+    src/hull_contact.cpp
     src/physics.cpp
     src/place_grid.cpp
     src/rope.cpp
@@ -27,6 +28,7 @@ giant_module_tests(sim
     tests/test_character.cpp
     tests/test_dust.cpp
     tests/test_forest.cpp
+    tests/test_hull_contact.cpp
     tests/test_hair.cpp
     tests/test_hit_shapes.cpp
     tests/test_mesh_shapes.cpp

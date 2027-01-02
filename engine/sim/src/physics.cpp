@@ -1,6 +1,7 @@
 // PhysicsWorld on Jolt: layers, the job system bridge and the conversions.
 #include "giant/sim/physics.h"
 
+#include "hull_contact.h"
 #include "hull_distance.h"
 
 #include "giant/core/assert.h"
@@ -14,6 +15,7 @@
 #include <Jolt/Core/IssueReporting.h>
 #include <Jolt/Core/JobSystemWithBarrier.h>
 #include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Geometry/ConvexHullBuilder.h>
 #include <Jolt/Geometry/ConvexSupport.h>
 #include <Jolt/Geometry/GJKClosestPoint.h>
 #include <Jolt/Physics/Body/BodyActivationListener.h>
@@ -89,10 +91,19 @@ bool jolt_assert(const char* expression, const char* message, const char* file, 
 }
 #endif
 
+// Where its memory comes from: told once, and never again while another thread asks for some.
+void jolt_memory() {
+    static const bool told = [] {
+        JPH::RegisterDefaultAllocator();
+        return true;
+    }();
+    (void)told;
+}
+
 void jolt_acquire() {
     const std::lock_guard lock(g_jolt_mutex);
     if (g_jolt_users++ == 0) {
-        JPH::RegisterDefaultAllocator();
+        jolt_memory();
         JPH::Trace = jolt_trace;
 #if defined(JPH_ENABLE_ASSERTS)
         JPH::AssertFailed = jolt_assert;
@@ -5487,6 +5498,41 @@ float distance_to_hull(std::span<const Vec3> corners, const Vec3& scale, const V
     if (apart.IsNearZero()) return 0.0f;
     const float squared = gjk.GetClosestPoints(hull, JPH::PointConvexSupport{JPH::Vec3::sZero()}, 1e-4f, FLT_MAX, apart, on_hull, on_point);
     return squared < FLT_MAX ? std::sqrt(squared) : std::numeric_limits<float>::max();
+}
+
+HullFaces hull_faces(std::span<const Vec3> corners) {
+    HullFaces out;
+    out.corners.assign(corners.begin(), corners.end());
+    if (corners.size() < 4) return out;
+    jolt_memory(); // (there may be no world yet)
+    JPH::ConvexHullBuilder::Positions points;
+    points.reserve(corners.size());
+    const Vec3 from = corners.front(); // (small numbers, and exact)
+    for (const Vec3& c : corners) points.push_back(to_jolt(c - from));
+    JPH::ConvexHullBuilder builder(points);
+    const char* why = nullptr;
+    const JPH::ConvexHullBuilder::EResult made = builder.Initialize(INT_MAX, 1.0e-3f, why);
+    if (made != JPH::ConvexHullBuilder::EResult::Success && made != JPH::ConvexHullBuilder::EResult::MaxVerticesReached) return out;
+    for (const JPH::ConvexHullBuilder::Face* f : builder.GetFaces()) {
+        const float l = f->mNormal.Length();
+        if (!(l > 1.0e-12f)) continue;
+        out.normals.push_back(from_jolt(f->mNormal / l));
+        const JPH::ConvexHullBuilder::Edge* e = f->mFirstEdge;
+        do {
+            if (e->mStartIdx < e->mNextEdge->mStartIdx) out.edges.push_back({static_cast<u32>(e->mStartIdx), static_cast<u32>(e->mNextEdge->mStartIdx)});
+            e = e->mNextEdge;
+        } while (e != f->mFirstEdge);
+    }
+    for (const Vec3& n : out.normals) {
+        float lo = std::numeric_limits<float>::max(), hi = -lo;
+        for (const Vec3& c : corners) {
+            const float d = dot(c - from, n);
+            lo = std::min(lo, d);
+            hi = std::max(hi, d);
+        }
+        out.thin = out.thin > 0.0f ? std::min(out.thin, hi - lo) : hi - lo;
+    }
+    return out;
 }
 
 float PhysicsWorld::mass(BodyId body) const {

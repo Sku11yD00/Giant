@@ -221,6 +221,16 @@ GIANT_TEST("stress: how far out a block hangs is measured level from what stands
         if ((j.a == 8 && j.b == 9) || (j.a == 9 && j.b == 8)) cut[k] = 1;
     }
     GIANT_CHECK(overhang(c.blocks, c.bonds, {}, cut)[8] == 5.0f);
+    // One that gave and still bears: what lies on it stands, what hung by it does not.
+    for (u8& k : cut) k = k_cracked;
+    const std::vector<float> cracked = overhang(c.blocks, c.bonds, {}, cut);
+    GIANT_CHECK(cracked[2] == 0.0f && cracked[3] == 0.0f && cracked[9] == 0.0f && cracked[5] >= k_hangs_free);
+    std::fill(cut.begin(), cut.end(), k_parted);
+    GIANT_CHECK(overhang(c.blocks, c.bonds, {}, cut)[2] >= k_hangs_free);
+    // And only what lies well on it: a slab with its edge on a wall, its middle 2 m out, hangs by nothing.
+    const std::vector<StressBlock> lap{{{0.0f, 0.5f, 0.0f}, 1000.0f, true, {}}, {{2.2f, 1.1f, 0.0f}, 2000.0f, false, {}}};
+    const std::vector<StressBond> edge{{0, 1, {0.25f, 1.0f, 0.0f}, {0.1f, 0.0f, 1.0f}, 1, Surface::concrete}};
+    GIANT_CHECK(overhang(lap, edge)[1] == 0.0f && overhang(lap, edge, {}, std::vector<u8>{k_cracked})[1] >= k_hangs_free);
     const std::vector<float> side = overhang(b.blocks, b.bonds, {}, {}, {-9.81f, 0.0f, 0.0f});
     GIANT_CHECK(side[0] == 0.0f && std::fabs(side[1] - 1.0f) < 1e-4f && std::fabs(side[3] - 3.0f) < 1e-4f && std::fabs(side[9] - 3.0f) < 1e-4f);
     // Nothing, no weight, bad numbers: an answer, nothing read past its end.
@@ -241,6 +251,21 @@ GIANT_TEST("stress: how far out a block hangs is measured level from what stands
     const std::vector<float> short_of = overhang(b.blocks, bad, few, cut_few);
     GIANT_CHECK(short_of.size() == b.blocks.size() && short_of[0] == 0.0f && short_of[3] >= k_hangs_free && short_of[9] >= k_hangs_free);
     GIANT_CHECK(may_hang(b.blocks, bad, short_of).size() == b.blocks.size());
+}
+
+GIANT_TEST("stress: what is a little past what it may hang stays, unless it hangs with what is far past it") {
+    std::vector<StressBond> row;
+    for (u32 i = 0; i + 1 < 6; ++i) row.push_back({i, i + 1, {}, {0.0f, 1.0f, 1.0f}, 0, Surface::concrete});
+    const std::vector<float> may(6, 4.0f);
+    using Far = std::vector<u8>;
+    GIANT_CHECK(hangs_too_far(row, std::vector<float>{0.0f, 4.2f, 5.0f, 5.4f, 5.0f, 0.0f}, may) == (Far{0, 0, 0, 0, 0, 0}));
+    GIANT_CHECK(hangs_too_far(row, std::vector<float>{0.0f, 4.2f, 5.0f, 5.6f, 4.3f, 0.0f}, may) == (Far{0, 0, 1, 1, 1, 0}));
+    // (Another that is a little past it, parted from those by one that is not; one that nothing holds.)
+    GIANT_CHECK(hangs_too_far(row, std::vector<float>{5.0f, 4.0f, 9.0f, k_hangs_free, 5.0f, 5.0f}, may) == (Far{0, 0, 1, 0, 0, 0}));
+    GIANT_CHECK(hangs_too_far({}, {}, {}).empty() && hangs_too_far(row, std::vector<float>{9.0f, 9.0f}, {}) == (Far{0, 0}));
+    GIANT_CHECK(hangs_too_far(row, std::vector<float>{0.0f, 5.0f, 9.0f, 5.0f, 5.0f, 0.0f}, may, std::vector<u8>{0, k_cracked, 0, k_parted}) == (Far{0, 0, 1, 1, 0, 0}));
+    row.push_back({2, 99, {}, {0.0f, 1.0f, 1.0f}, 0, Surface::concrete});
+    GIANT_CHECK(hangs_too_far(row, std::vector<float>{0.0f, 0.0f, 9.0f, 0.0f, 0.0f, 0.0f}, may) == (Far{0, 0, 1, 0, 0, 0}));
 }
 
 GIANT_TEST("stress: a bridge cut in the middle hangs no further than it may, one that loses a pier does") {

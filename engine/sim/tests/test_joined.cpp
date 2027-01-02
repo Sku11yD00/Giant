@@ -70,6 +70,74 @@ world::Kit cut_slab() {
     return k;
 }
 
+// A piece 0.2 m thick, solid as what stands on its outline: a wall's (x, y), or a floor's lying (x, z).
+using Outline = std::vector<std::array<float, 2>>;
+world::KitPiece outlined(const Outline& outline, bool lies, world::Surface surface) {
+    world::KitPiece p;
+    p.shape = world::Shape::mesh;
+    p.mesh = "cut";
+    p.material.surface = surface;
+    for (const auto& c : outline) {
+        for (const float z : {-0.1f, 0.1f}) p.hull.push_back(lies ? Vec3{c[0], 0.1f + z, c[1]} : Vec3{c[0], c[1], z});
+    }
+    return p;
+}
+
+// An outline in twelve as a cutter's are: the biggest halved each time, by a cut through its middle
+// any way round. Each one's bounds reach far into its neighbours'. `gap` m between them.
+std::vector<Outline> cut_up(const Outline& whole, u32 seed, float gap = 0.0f) {
+    std::mt19937 rng(seed);
+    std::vector<Outline> pieces{whole};
+    const auto area = [](const Outline& o) {
+        float sum = 0.0f;
+        for (usize i = 0; i < o.size(); ++i) {
+            const auto &p = o[i], &q = o[(i + 1) % o.size()];
+            sum += 0.5f * (p[0] * q[1] - p[1] * q[0]);
+        }
+        return sum;
+    };
+    while (pieces.size() < 12) {
+        const auto big = std::max_element(pieces.begin(), pieces.end(), [&](const Outline& p, const Outline& q) { return area(p) < area(q); });
+        const Outline was = *big;
+        std::array<float, 2> middle{};
+        for (const auto& c : was) {
+            middle[0] += c[0] / static_cast<float>(was.size());
+            middle[1] += c[1] / static_cast<float>(was.size());
+        }
+        const float turn = static_cast<float>(rng() % 628u) * 0.01f;
+        const float nx = std::cos(turn), ny = std::sin(turn);
+        const auto side = [&](float sign) { // (what is half the gap past the cut on that side)
+            Outline half;
+            for (usize i = 0; i < was.size(); ++i) {
+                const auto &p = was[i], &q = was[(i + 1) % was.size()];
+                const float s = sign * ((p[0] - middle[0]) * nx + (p[1] - middle[1]) * ny) - 0.5f * gap;
+                const float t = sign * ((q[0] - middle[0]) * nx + (q[1] - middle[1]) * ny) - 0.5f * gap;
+                if (s >= 0.0f) half.push_back(p);
+                if ((s < 0.0f) != (t < 0.0f)) half.push_back({p[0] + (q[0] - p[0]) * s / (s - t), p[1] + (q[1] - p[1]) * s / (s - t)});
+            }
+            return half;
+        };
+        const Outline past = side(1.0f);
+        *big = side(-1.0f);
+        pieces.push_back(past);
+    }
+    return pieces;
+}
+// wall() of brick so, and slab().
+world::Kit cut_wall(u32 seed, float gap = 0.0f) {
+    std::vector<world::KitPiece> out;
+    for (const Outline& o : cut_up({{-2, 0}, {2, 0}, {2, 3}, {-2, 3}}, seed, gap)) out.push_back(outlined(o, false, world::Surface::brick));
+    return kit("wall", std::move(out));
+}
+world::Kit cut_floor(u32 seed) {
+    std::vector<world::KitPiece> out;
+    for (const Outline& o : cut_up({{-2, -2}, {2, -2}, {2, 2}, {-2, 2}}, seed)) out.push_back(outlined(o, true, world::Surface::concrete));
+    return kit("floor", std::move(out));
+}
+bool is_foot(const world::KitPiece& p) {
+    return std::any_of(p.hull.begin(), p.hull.end(), [](const Vec3& c) { return c.y < 0.1f; });
+}
+
 struct Town {
     JobSystem jobs{2};
     PhysicsWorld physics{jobs};
@@ -1244,4 +1312,122 @@ GIANT_TEST("joined: a window set in walls that break keeps glass round its hole;
             std::printf("  turned %.1f, sill first %d: in its opening %zu of 64 down\n", static_cast<double>(turned), sill_first, framed.down);
         }
     }
+}
+
+GIANT_TEST("joined: a house of brick walls cut aslant loses the piece struck out of each and few more, turned or not") {
+    usize struck = 0;
+    std::array<usize, 2> down{};
+    for (usize way = 0; way < 2; ++way) {
+        for (u32 seed = 1; seed <= 3; ++seed) {
+            const world::Kit cut = cut_wall(seed);
+            for (u32 i = 0; i < 12; i += 2) {
+                Town t;
+                t.scene.kits[0].pieces = cut.pieces;
+                const std::vector<EntityId> house = t.tower(2, {}, way == 0 ? 0.0f : 0.6f);
+                t.run(5);
+                std::vector<ScenePhysics::Strike> blow;
+                for (usize w = 0; w < 12; ++w) {
+                    if (w % 6 < 4) blow.push_back({house[w], i, 1.0e6f, {0.0f, 0.0f, 1.0f}, 2.0f});
+                }
+                t.follow.strike(blow);
+                t.settle();
+                struck += blow.size();
+                down[way] += t.down(house);
+            }
+        }
+    }
+    std::printf("  %zu struck out, %zu down, %zu turned\n", struck, down[0], down[1]);
+    for (const usize d : down) GIANT_CHECK(d * 2 >= struck && d * 2 < struck + struck / 4);
+}
+
+GIANT_TEST("joined: light blows all along a hall's wall take nothing of the wide floor over it") {
+    // 32 by 16 m, two storeys, walls round the outside only: a way out to the floor's middle a metre longer drops no
+    // piece there; and where a wall is cracked all over its hole (the last, struck harder) the floor lies on it still.
+    usize walls = 0, floors = 0, rounds = 0;
+    for (const u32 seed : {1u, 2u, 3u, 4u, 5u, 6u, 23u}) {
+        Town t;
+        t.scene.kits[0].pieces = cut_wall(seed).pieces;
+        t.scene.kits[1].pieces = cut_floor(seed + 20).pieces;
+        std::vector<EntityId> wall, floor;
+        for (int s = 0; s < 2; ++s) {
+            const double y = 3.2 * s;
+            for (int x = 0; x < 8; ++x) {
+                for (const double z : {0.0, 16.0}) wall.push_back(t.place("wall", {4.0 * x + 2.0, y, z}));
+                for (int z = 0; z < 4; ++z) floor.push_back(t.place("floor", {4.0 * x + 2.0, y + 3.0, 4.0 * z + 2.0}));
+            }
+            for (int z = 0; z < 4; ++z) {
+                for (const double x : {0.0, 32.0}) wall.push_back(t.place("wall", {x, y, 4.0 * z + 2.0}, 0.5f * k_pi));
+            }
+        }
+        t.run(5);
+        std::mt19937 rng(seed);
+        const auto by = [&](double most) { return (static_cast<double>(rng() % 1001u) * 0.002 - 1.0) * most; };
+        for (int x = 0; x < 8; ++x) (void)t.follow.impact({4.0 * x + 2.0 + by(1.5), 1.6 + by(0.8), 0.0}, 0.7f, seed == 23 ? 2500.0f : 1500.0f);
+        t.settle();
+        t.run(30);
+        ++rounds;
+        walls += t.down(wall);
+        floors += t.down(floor);
+    }
+    std::printf("  %zu halls: %zu pieces of the walls down, %zu of the floors\n", rounds, walls, floors);
+    GIANT_CHECK(walls >= rounds * 4 && walls < rounds * 8 * 3 && floors == 0);
+}
+
+GIANT_TEST("joined: a wall moved away holds up the floor it left no more") {
+    // A hall 24 by 16 m with a row of walls through its middle, one of them broken; the row moved beside the outer wall.
+    Town t;
+    std::vector<EntityId> row, floor;
+    for (int x = 0; x < 6; ++x) {
+        for (const double z : {0.0, 16.0}) (void)t.place("wall", {4.0 * x + 2.0, 0.0, z});
+        row.push_back(t.place("wall", {4.0 * x + 2.0, 0.0, 8.0}));
+        for (int z = 0; z < 4; ++z) floor.push_back(t.place("floor", {4.0 * x + 2.0, 3.0, 4.0 * z + 2.0}));
+    }
+    for (int z = 0; z < 4; ++z) {
+        for (const double x : {0.0, 24.0}) (void)t.place("wall", {x, 0.0, 4.0 * z + 2.0}, 0.5f * k_pi);
+    }
+    t.run(5);
+    t.out({row[2]}, 1);
+    t.settle();
+    GIANT_CHECK(t.down(row) == 1 && t.down(floor) == 0);
+    for (const EntityId id : row) {
+        t.scene.modify(id)->transform.position.z = 0.25;
+    }
+    t.run(5);
+    t.out({row[4]}, 1);
+    t.settle();
+    t.run(60);
+    std::printf("  %zu of the floor's 96 down\n", t.down(floor));
+    GIANT_CHECK(t.down(floor) >= 4);
+}
+
+GIANT_TEST("joined: pieces cut with gaps hang together as before: whole, and with one of them out") {
+    // A wall by itself.
+    usize struck = 0, all = 0;
+    for (u32 seed = 1; seed <= 3; ++seed) {
+        const world::Kit cut = cut_wall(seed, 0.03f);
+        for (u32 i = 0; i < 12; ++i) {
+            if (is_foot(cut.pieces[i])) continue;
+            Town t;
+            t.scene.kits[0].pieces = cut.pieces;
+            const EntityId one = t.place("wall", {});
+            t.run(5);
+            t.follow.strike(std::vector<ScenePhysics::Strike>{{one, i, 1.0e6f, {0.0f, 0.0f, 1.0f}, 2.0f}});
+            t.settle();
+            ++struck;
+            all += t.down(one);
+        }
+    }
+    std::printf("  %zu struck out, %zu down in all\n", struck, all);
+    GIANT_CHECK(struck > 12 && all < struck * 2);
+    // A floor of three leaning pieces over two walls, the middle one on neither: a panel out of a wall leaves it.
+    Town t;
+    t.scene.kits[1].pieces = {outlined({{-2, -2}, {-1.03f, -2}, {-0.03f, 2}, {-2, 2}}, true, world::Surface::concrete),
+                              outlined({{-1, -2}, {0, -2}, {1, 2}, {0, 2}}, true, world::Surface::concrete),
+                              outlined({{0.03f, -2}, {2, -2}, {2, 2}, {1.03f, 2}}, true, world::Surface::concrete)};
+    const EntityId left = t.place("wall", {-1.9, 0.0, 0.0}, 0.5f * k_pi), right = t.place("wall", {1.9, 0.0, 0.0}, 0.5f * k_pi);
+    const EntityId floor = t.place("floor", {0.0, 3.0, 0.0});
+    t.run(5);
+    t.follow.strike(std::vector<ScenePhysics::Strike>{{left, 1, 1.0e6f, {1.0f, 0.0f, 0.0f}, 2.0f}});
+    t.settle();
+    GIANT_CHECK(t.down(left) == 1 && t.down(right) == 0 && t.down(floor) == 0);
 }

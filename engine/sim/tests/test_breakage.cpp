@@ -2800,6 +2800,71 @@ GIANT_TEST("collapse: a limb bears on a piece as hard whatever the frame rate, a
     GIANT_CHECK(gave(breaks, 3, 1) > 0 && gave(breaks, 1, 4) > 0);
 }
 
+// A piece of a wall 0.2 m thick, solid as what stands on its outline (x, y).
+world::KitPiece slab_of(const std::vector<std::array<float, 2>>& outline, world::Surface surface) {
+    world::KitPiece p;
+    p.shape = world::Shape::mesh;
+    p.mesh = "cut";
+    p.material.surface = surface;
+    for (const auto& c : outline) {
+        for (const float z : {-0.1f, 0.1f}) p.hull.push_back({c[0], c[1], z});
+    }
+    return p;
+}
+
+GIANT_TEST("collapse: what only its bounds hold falls: a slanted piece past another is not on it") {
+    world::Kit k;
+    k.name = "past";
+    k.breakable = true;
+    k.pieces.push_back(slab_of({{0, 0}, {2, 0}, {0, 2}}, world::Surface::brick));       // stands
+    k.pieces.push_back(slab_of({{2, 0}, {3, 0}, {3, 2}, {2, 2}}, world::Surface::brick)); // stands beside it
+    k.pieces.push_back(slab_of({{2, 1}, {2, 2}, {1, 2}}, world::Surface::brick));       // held by the second alone
+    Site whole(k);
+    whole.settle(120);
+    GIANT_CHECK(whole.down() == 0);
+    Site s(k);
+    s.out({1});
+    s.settle(300);
+    std::printf("  %zu down\n", s.down());
+    GIANT_CHECK(s.down() == 2);
+}
+
+GIANT_TEST("collapse: what never met what it hangs by falls free of it, however hard the rest is weighed") {
+    // A slab over a leaning piece's empty corner, held by a post alone; and a tower in the same kit that loses
+    // most of its ground floor in the same blow (far more than it bears: the answers come quick, nothing is let go).
+    world::Kit k = tower_kit(5);
+    for (world::KitPiece& p : k.pieces) p.transform.position.x += 20.0;
+    k.bend = 1.0f;
+    const u32 first = static_cast<u32>(k.pieces.size());
+    k.pieces.push_back(slab_of({{0, 0}, {2, 0}, {0, 2}}, world::Surface::concrete));
+    k.pieces.push_back(slab_of({{1.4f, 1.2f}, {4, 1.2f}, {4, 1.6f}, {1.4f, 1.6f}}, world::Surface::concrete));
+    k.pieces.push_back(slab_of({{4, 0}, {5, 0}, {5, 2}, {4, 2}}, world::Surface::concrete));
+    Site s(std::move(k));
+    s.out({first + 2, 0, 1, 2, 3, 6, 7, 8});
+    run(s.physics, s.follow, s.scene, 90);
+    const auto it = s.follow.piece_poses().find(s.id);
+    const PiecePose* slab = it == s.follow.piece_poses().end() ? nullptr : loose(s.follow, s.id, first + 1);
+    GIANT_CHECK(slab != nullptr && slab->at.position.y < -0.3);
+}
+
+GIANT_TEST("collapse: a brick house stands with a panel out, and falls with most of its ground floor") {
+    for (const int storeys : {2, 5}) {
+        world::Kit k = tower_kit(storeys);
+        for (world::KitPiece& p : k.pieces) p.material.surface = world::Surface::brick;
+        const usize all = k.pieces.size();
+        std::array<usize, 3> down{};
+        const std::array<std::vector<u32>, 3> out{{{0}, {0, 1, 2, 3, 6}, {0, 1, 2, 3, 6, 7}}};
+        for (usize i = 0; i < 3; ++i) {
+            Site s(k);
+            s.out(out[i]);
+            s.settle();
+            down[i] = s.down();
+        }
+        std::printf("  %d storeys: %zu, %zu, %zu of %zu down\n", storeys, down[0], down[1], down[2], all);
+        GIANT_CHECK(down[0] == 1 && down[2] * 10 > all * 8);
+    }
+}
+
 GIANT_TEST("collapse: a tower of light wood falls with most of its ground floor, as one of concrete does") {
     world::Kit k = tower_kit(2);
     for (world::KitPiece& p : k.pieces) p.material.surface = world::Surface::wood;
