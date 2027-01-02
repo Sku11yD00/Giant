@@ -67,8 +67,10 @@ private:
 // `box_of`: a mesh's box in its own space (false: not known: the piece is moved whole).
 std::optional<world::Kit> bend_kit(const world::Kit& kit, const DVec3& at, const Quat& turn, const RoofField& field, bool wall,
                                    const std::function<bool(const std::string& mesh, Vec3& lo, Vec3& hi)>& box_of);
-// Whether a kit's name is one bend_kit or the tiles' laying gave it; `base`, if given, gets the kit's it was made of.
+// Whether a kit's name is one bend_kit, the tiles' laying or a floor's sawing gave it; `base`, if given, gets the kit's it was made of.
 bool made_for_a_roof(const std::string& kit, std::string* base = nullptr);
+// Whether it is a tile's triangle sawn for a slanting wall (KitMaker::sawn_kit_for).
+bool sawn_kit(const std::string& kit);
 // "<name><mark><twelve hexadecimal digits of `of`>", the name cut short where it must be.
 // Whether a kit in the scene is what one made anew of that name would be, but for how its pieces were summed into place: what
 // it is made of, its strength and its other settings. (Its source changed since: another name is needed.)

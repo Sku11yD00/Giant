@@ -132,6 +132,14 @@ struct PiecePlace {
     // A hip's triangle at its row's far end: a made one's picture is turned to lie as the slabs' there (the
     // triangle itself is the near end's, a quarter turn round).
     bool far_end = false;
+    // A floor's or flat roof's tile cut slanting: a right triangle, its right angle at `at`, `stretch` modules along its x and
+    // `stretch_z` along its z. In the tiles' frame: where its corner lies, metres, and which way its x runs (the picture's place).
+    struct Sawn {
+        double u = 0.0, v = 0.0, x = 1.0, z = 0.0;
+    };
+    std::optional<Sawn> sawn = std::nullopt;
+    // A cut tile's start within the module, millimetres along its x and z: its picture carries on from there.
+    i32 from_x = 0, from_z = 0;
     // Part of a gable or hip roof or its gables, over the walls' top.
     bool on_roof = false;
     // A section of a roof's separate tiles (role roof_tile), its frame as a roof slab's.
@@ -184,6 +192,7 @@ struct PlacedPiece {
     usize variant = 0;
     Vec3 by{1.0f, 1.0f, 1.0f};
     bool far_end = false; // a hip's triangle cut for its row's far end (PiecePlace::far_end)
+    i32 from_x = 0, from_z = 0; // PiecePlace's
 };
 // Whether a gable or hip roof fits the outline: four sides at right angles.
 bool gable_fits(std::span<const DVec3> points);

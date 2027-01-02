@@ -196,13 +196,17 @@ std::string numbered_by(const std::string& name, const char* mark, std::string_v
     return name.substr(0, keep) + mark + digits;
 }
 
+bool sawn_kit(const std::string& kit) {
+    return kit.size() >= 19 && std::string_view(kit).substr(kit.size() - 18, 6) == " sawn " && kit.find_first_not_of("0123456789abcdef", kit.size() - 12) == std::string::npos;
+}
+
 bool made_for_a_roof(const std::string& kit, std::string* base) {
     std::string name = kit;
     bool any = false;
     for (;;) {
         if (name.size() < 19) break;
         const std::string_view tail = std::string_view(name).substr(name.size() - 18);
-        if (!(tail.starts_with(" bent ") || tail.starts_with(" laid ")) || tail.find_first_not_of("0123456789abcdef", 6) != std::string_view::npos) break;
+        if (!(tail.starts_with(" bent ") || tail.starts_with(" laid ") || tail.starts_with(" sawn ")) || tail.find_first_not_of("0123456789abcdef", 6) != std::string_view::npos) break;
         name.resize(name.size() - 18);
         any = true;
     }

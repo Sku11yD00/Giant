@@ -1244,7 +1244,7 @@ std::string MeshLibrary::wedge_path(const Wedge& w) {
     const auto mm = [](float side, float least) { return std::to_string(static_cast<u32>(std::clamp(std::round(std::fabs(side) * 1000.0f), least, k_most_box_mm))); };
     // (A height at one end at least: a sliver rounds to a millimetre there, not to no wedge.)
     const bool sliver = std::round(std::fabs(w.from) * 1000.0f) < 1.0f && std::round(std::fabs(w.to) * 1000.0f) < 1.0f;
-    std::string path = std::string(k_wedge_prefix) + mm(w.width, 1.0f) + "x" + mm(w.from, 0.0f) + "x" + mm(w.to, sliver ? 1.0f : 0.0f) + "x" + mm(w.depth, 1.0f);
+    std::string path = std::string(k_wedge_prefix) + (w.sawn ? std::string(k_sawn) : std::string()) + mm(w.width, 1.0f) + "x" + mm(w.from, 0.0f) + "x" + mm(w.to, sliver ? 1.0f : 0.0f) + "x" + mm(w.depth, 1.0f);
     if (!w.mapped) return path;
     for (usize i = 0; i < 6; ++i) {
         // (Millionths; where the picture starts, c and f, within one repeat; no number: none.)
@@ -1257,7 +1257,8 @@ std::string MeshLibrary::wedge_path(const Wedge& w) {
 
 std::optional<MeshLibrary::Wedge> MeshLibrary::wedge_size(std::string_view path) {
     if (!path.starts_with(k_wedge_prefix)) return std::nullopt;
-    const char* at = path.data() + k_wedge_prefix.size();
+    const bool sawn = path.substr(k_wedge_prefix.size()).starts_with(k_sawn);
+    const char* at = path.data() + k_wedge_prefix.size() + (sawn ? k_sawn.size() : 0);
     const char* const end = path.data() + path.size();
     std::array<u32, 4> mm{};
     for (usize i = 0; i < 4; ++i) {
@@ -1271,6 +1272,7 @@ std::optional<MeshLibrary::Wedge> MeshLibrary::wedge_size(std::string_view path)
     if (mm[0] == 0 || mm[3] == 0 || (mm[1] == 0 && mm[2] == 0)) return std::nullopt;
     Wedge wedge{static_cast<float>(mm[0]) * 0.001f, static_cast<float>(mm[1]) * 0.001f, static_cast<float>(mm[2]) * 0.001f,
                 static_cast<float>(mm[3]) * 0.001f};
+    wedge.sawn = sawn;
     if (at == end) return wedge;
     // Its picture's mapping: six whole numbers (one name a mapping: no "+5", no "007", c and f within a repeat).
     if (*at++ != '~') return std::nullopt;
@@ -1616,7 +1618,7 @@ std::shared_ptr<const geometry::ImportResult> MeshLibrary::given_model(const std
 }
 
 bool MeshLibrary::comes_and_goes(std::string_view path) {
-    return is_model_path(path) || is_block_path(path) || path.find(k_laid_marker) != std::string_view::npos || path.find(k_bend_marker) != std::string_view::npos;
+    return is_model_path(path) || is_block_path(path) || (path.starts_with(k_wedge_prefix) && path.substr(k_wedge_prefix.size()).starts_with(k_sawn)) || path.find(k_laid_marker) != std::string_view::npos || path.find(k_bend_marker) != std::string_view::npos;
 }
 
 void MeshLibrary::superseded(const std::string& path, const world::Scene& scene) { superseded(std::span(&path, 1), scene); }

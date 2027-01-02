@@ -349,8 +349,10 @@ public:
         float width = 1.0f, from = 0.0f, to = 1.0f, depth = 1.0f; // metres
         bool mapped = false;
         std::array<double, 6> uv{}; // a b c d e f
+        bool sawn = false;          // "@wedge/sawn-...": a tile's at a slanting wall, made and let go of as the wall is moved
     };
     static constexpr std::string_view k_wedge_prefix = "@wedge/";
+    static constexpr std::string_view k_sawn = "sawn-"; // (after that)
     // A mesh stretched along its own axes with its picture kept the size it has on the mesh unstretched:
     // "<mesh>#by=<x>x<y>x<z>[@<x>_<y>_<z>]", the factors in whole ten-thousandths (a file, or an object of one).
     // Its corners are moved as a scale would move them; each corner's uv moves on by the picture's own run
