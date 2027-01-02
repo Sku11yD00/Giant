@@ -21,7 +21,7 @@ jobs:
       - shell: bash
         run: |
           exe=$(find build/msvc-release -name giant_render_tests.exe | head -1); bad=0
-          for t in "mirrored in a rough floor" "d3d12 bounce" "d3d12 glow" "d3d12 a mirror"; do
+          for t in "mirrored in a rough floor" "d3d12 bounce" "d3d12 what glows lights the ground" "gi light" "d3d12 a mirror"; do
             echo "== $t"; code=0; "$exe" "$t" > run.txt 2>&1 || code=$?
             grep -a -E "reflections, |FAILED|tests, |rror" run.txt | head -40 || true
             echo "exit $code"; [ $code = 0 ] || bad=1
@@ -50,10 +50,6 @@ jobs:
           cp -r $b/D3D12 $out/; cp $b/d3d10warp.dll $out/; cp -r build/msvc-release/managed $out/; rm -rf $out/managed/tests
           cp tools/*.py $out/
           cp $b/giant_editor.exe $out/giant_editor.exe
-          # The light update before this change, to time it against.
-          git checkout -q 36019354 -- engine editor/src
-          ninja -C build/msvc-release giant_editor
-          cp $b/giant_editor.exe $out/giant_editor_before.exe
           sha256sum $out/*.exe
       - uses: actions/upload-artifact@v4
         with:
