@@ -114,7 +114,7 @@ struct Extras {
     float shore_sea;   // the sea's still level, as the map's levels are; with
     float shore_swash; // how far over it the map's sea stands for its swash (0: none; under 0: for its swell, no swash)
     // Grime by material (gpu::MaterialGrime, grime_count then the default; grime_on bit 0: there are some; bit 1: there
-    // is no sky, but sky_params hold the cover map).
+    // is no sky, but sky_params hold the cover map; bit 2: something is abandoned).
     uint grime;
     uint grime_offset;
     uint grime_count;
@@ -134,6 +134,8 @@ struct Extras {
     uint far_light; // resolve.slang's cs_far: rgb the far field's light, a how far (far_on 0: not made)
     uint4 wear; // the pictures grime lays on walls: clinging snow, rain streaks, algae; w 0: none is read
     uint frost_map; // frost's feathers on glass (r8_unorm, wrapped, with its levels): ps_glass
+    uint near_albedo; // write descriptor: each pixel's diffuse colour left for ambient light (near_light.slang)
+    uint near_on;     // 1: shading writes near_albedo
 };
 
 Extras load_extras(uint descriptor, uint offset) {
@@ -313,6 +315,9 @@ Extras load_extras(uint descriptor, uint offset) {
     o.far_light = rd.w;
     o.wear = b.Load4(offset + 712u);
     o.frost_map = b.Load(offset + 728u);
+    const uint2 nr = b.Load2(offset + 732u);
+    o.near_albedo = nr.x;
+    o.near_on = nr.y;
     return o;
 }
 

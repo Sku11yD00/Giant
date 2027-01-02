@@ -24,7 +24,8 @@ namespace giant::editor {
 class WetThings {
 public:
     static constexpr usize k_most = 256;        // remembered at once (the driest out of the water make way)
-    static constexpr float k_dry_seconds = 90.0f; // from wet to dry, out of the water
+    static constexpr float k_dry_seconds = 90.0f; // from wet to dry, out of the water, unless told
+    float dry_seconds = k_dry_seconds;            // (1 to 3600)
 
     struct Wet {
         sim::BodyId body = sim::k_no_body;

@@ -454,10 +454,21 @@ GIANT_TEST("water: a body or a character falling in is one splash where it broke
         GIANT_CHECK(std::fabs(crate.speed - 9.4f) < 0.4f && std::fabs(crate.point.y) < 1e-6);
         GIANT_CHECK(std::fabs(crate.point.x - 3.0) < 0.01 && std::fabs(crate.point.z + 2.0) < 0.01);
         GIANT_CHECK(std::fabs(crate.mass - 400.0f) < 1.0f && std::fabs(crate.size - 1.0f) < 0.05f);
+        GIANT_CHECK(std::fabs(crate.round - 1.0f) < 0.1f && person.round == person.size);
         GIANT_CHECK(person.character == diver && person.body == 0 && person.speed > 9.0f);
         GIANT_CHECK(std::fabs(person.point.y) < 1e-3 && std::fabs(person.mass - d.mass) < 1e-3f);
     }
     for (const WaterEntry& e : seen) GIANT_CHECK(e.body != set_in);
+    // A log 6 m long and 0.4 m thick, askew: long, but its splash is no ring 6 m across.
+    BodyDesc log = box({-20.0, 3.0, 0.0}, {3.0f, 0.2f, 0.2f}, Motion::dynamic, 500.0f);
+    log.rotation = Quat{0.0f, std::sin(0.3926991f), 0.0f, std::cos(0.3926991f)};
+    const BodyId trunk = physics.add(log);
+    WaterEntry in;
+    for (int i = 0; i < 2 * 60; ++i) {
+        physics.step(1.0 / 60.0);
+        for (const WaterEntry& e : physics.water_entries()) if (e.body == trunk) in = e;
+    }
+    GIANT_CHECK(in.body == trunk && in.size > 4.0f && in.round > 1.2f && in.round < 2.0f);
     // A step() call's entries are its own: none since.
     physics.step(1.0 / 60.0);
     GIANT_CHECK(physics.water_entries().empty());

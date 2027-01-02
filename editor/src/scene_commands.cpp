@@ -688,7 +688,7 @@ Json entity_properties_listed() {
             {"effect", {{"type", "string"},
                         {"maxLength", world::k_max_effect_name_bytes},
                         {"description", "The effect, by name: the scene's (create_effect), else a built-in one "
-                                        "(smoke, fire, sparks, dust_kick, spray, surf_spray, mist, splash, embers, debris_chips, splinters, leaves, rain_splash, grit)."}}},
+                                        "(smoke, fire, sparks, dust_kick, spray, bubbles, drips, surf_spray, mist, splash, splash_crown, splash_drops, embers, debris_chips, splinters, leaves, rain_splash, grit)."}}},
             {"rate", number(0, world::k_max_effect_rate_scale,
                             "Times its emitters' rates (2: twice the smoke). Default 1.")}}},
           {"description", "An effect it runs where it stands while on (chimney smoke, a torch's fire, mist at a "
@@ -1433,6 +1433,8 @@ Json render_settings_json(const EditorState& state) {
             {"glass_back_walls", state.render_settings.glass_back_walls},
             {"ambient_occlusion", state.render_settings.ambient_occlusion},
             {"ambient_occlusion_radius", state.render_settings.ambient_occlusion_radius},
+            {"near_light", state.render_settings.near_light},
+            {"near_light_strength", state.render_settings.near_light_strength},
             {"half_size_bounce", state.render_settings.half_size_bounce},
             {"contact_shadows", state.render_settings.contact_shadows},
             {"contact_shadow_length", state.render_settings.contact_shadow_length},
@@ -1518,6 +1520,9 @@ Json render_settings_json(const EditorState& state) {
             {"water_chop", state.render_settings.water_chop},
             {"water_ripples", state.render_settings.water_ripples},
             {"water_wakes", state.render_settings.water_wakes},
+            {"water_shafts", state.render_settings.water_shafts},
+            {"water_specks", state.render_settings.water_specks},
+            {"water_line", state.render_settings.water_line},
             {"water_foam_pictures", state.render_settings.water_foam_pictures},
             {"water_parts_off", state.render_settings.water_parts_off},
             {"last_frame",
@@ -1582,8 +1587,11 @@ Json render_settings_json(const EditorState& state) {
                 {"bodies", s.gi_bodies}}},
               {"reflections", {{"voxel", s.reflections}, {"screen", s.screen_reflections}, {"glossy", s.glossy_reflections}, {"glass_back_walls", s.glass_back_walls}}},
               {"ambient_occlusion", s.ambient_occlusion},
+              {"near_light", s.near_light},
               {"half_size_bounce", s.half_size_bounce},
               {"sun_pass", s.sun_pass},
+              {"people_pass", s.people_pass},
+              {"people_pixels", s.people_pixels},
               {"open_pass", s.open_pass},
               {"edge_pass", s.edge_pass},
               {"edge_room", s.edge_room},
@@ -1624,7 +1632,7 @@ Json render_settings_json(const EditorState& state) {
                 {"lightning", s.lightning},
                 {"falling", s.falling},
                 {"wet_surfaces", s.wet_surfaces},
-                {"weather_cover", s.weather_cover}, {"air_shelter", s.air_shelter}, {"wet_shores", s.water_shore}, {"water_bed", s.water_bed}, {"water_lips", s.water_lips}, {"water_chop", s.water_chop}, {"water_ripples", s.water_ripples}, {"water_wakes", s.water_wakes}, {"water_sea_ice", s.water_sea_ice},
+                {"weather_cover", s.weather_cover}, {"air_shelter", s.air_shelter}, {"wet_shores", s.water_shore}, {"water_bed", s.water_bed}, {"water_lips", s.water_lips}, {"water_line", s.water_line}, {"water_chop", s.water_chop}, {"water_ripples", s.water_ripples}, {"water_wakes", s.water_wakes}, {"water_sea_ice", s.water_sea_ice},
                  {"cover_bodies", s.weather_cover_bodies}}}}}};
 }
 
@@ -2266,7 +2274,10 @@ CommandResult make_breakable(const Json& args, EditorState& state, CommandContex
         for (u32 n = 2; taken(out); ++n) out = name + " " + std::to_string(n);
         return out;
     };
-    const auto make = [&](const Entity& e, Kind& kind) {
+    const auto make = [&](const Entity& placed, Kind& kind) {
+        // (How abandoned it is stays the placement's own to change: written into its pieces, theirs would win.)
+        Entity e = placed;
+        e.material.grime.abandoned.reset();
         world::Kit kit;
         kit.breakable = true;
         // (What carries a mirror or is drawn as glass is of glass unless it says otherwise.)
@@ -2406,9 +2417,14 @@ CommandResult make_breakable(const Json& args, EditorState& state, CommandContex
         // (A floor every house of a street stands on would make them one building.)
         if (all && std::min(size.x, size.z) > 20.0f && size.y < 0.25f * std::min(size.x, size.z)) { skip("the ground"); continue; }
         std::vector<usize>& like = by_mesh[mesh];
+        // (However abandoned each is: its placement's, not its kit's.)
+        const auto alike = [](world::Material a, const world::Material& b) {
+            a.grime.abandoned = b.grime.abandoned;
+            return a == b;
+        };
         const auto same = std::find_if(like.begin(), like.end(), [&](usize k) {
             const Entity& first = *kinds[k].first;
-            return first.shape == e->shape && first.material == e->material && first.mirror.on == e->mirror.on && first.parts == e->parts && (e->shape == world::Shape::mesh || first.transform.scale == e->transform.scale);
+            return first.shape == e->shape && alike(first.material, e->material) && first.mirror.on == e->mirror.on && first.parts == e->parts && (e->shape == world::Shape::mesh || first.transform.scale == e->transform.scale);
         });
         usize at = 0;
         if (same != like.end()) {
@@ -3053,6 +3069,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              kit.cuts = args.value("cut_ways", kit.cuts);
              kit.in_turn = cut_before != nullptr ? cut_before->in_turn : cut_how.has_value();
              std::vector<EntityId> sources;
+             std::optional<float> abandoned; // (the placement's, of the sources' own)
              DVec3 origin{};
              if (precut) {
                  kit.pieces = std::move(*precut);
@@ -3112,6 +3129,14 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                      p.transform.position = p.transform.position - origin;
                      kit.pieces.push_back(std::move(p));
                  }
+                 // How abandoned they all are is the placement's to say and to change: in its pieces, theirs would win.
+                 // (Where they differ each keeps its own.)
+                 abandoned = kit.pieces.front().material.grime.abandoned;
+                 if (std::all_of(kit.pieces.begin(), kit.pieces.end(), [&](const world::KitPiece& p) { return p.material.grime.abandoned == abandoned; })) {
+                     for (world::KitPiece& p : kit.pieces) p.material.grime.abandoned.reset();
+                 } else {
+                     abandoned.reset();
+                 }
              }
              auto change = std::make_shared<KitChange>();
              change->name = name;
@@ -3127,6 +3152,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                  placed->shape = world::Shape::kit;
                  placed->kit = name;
                  placed->transform.position = origin;
+                 placed->material.grime.abandoned = abandoned;
                  const EntityId id = state.scene.add(*placed);
                  if (id == 0) {
                      change->apply(state.scene, false);
@@ -4684,6 +4710,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "ambient_occlusion: creases, corners and contact darken the ambient light and reflections, found "
          "in this frame's depth out to ambient_occlusion_radius metres (default 1), and the ambient light "
          "comes from the open direction there (default on; lit views; last_frame.ambient_occlusion). "
+         "near_light: light bounced between things nearer than ambient_occlusion_radius, too close for the "
+         "voxel bounce light (a red rug tints a wall's foot), from this frame's lit picture, times "
+         "near_light_strength (0 to 4, default 1); needs ambient_occlusion (default on; the lit view; "
+         "last_frame.near_light). "
          "half_size_bounce: the bounce light (gi) worked out in a pass of its own, once for each 2 x 2 pixels, and "
          "taken up by the pixels round it that show the same surface; any other works its own out (default on; "
          "lit views with gi; last_frame.half_size_bounce). "
@@ -4812,6 +4842,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "last_frame.sky.water_ripples says whether water was drawn with them). "
          "water_wakes: rings round what falls or bobs in the water and wakes behind who wades or swims and what "
          "floats by, with foam behind what is fast (default on; last_frame.sky.water_wakes says whether any were drawn). "
+         "water_shafts, water_specks: under water, how strong the shafts of sunlight are (0: none, 1: as real, default, to 3) and "
+         "how many specks drift in it (0: none, 1: by its turbidity, default, to 3). "
+         "water_line: with the view half under, how broad the band of water clinging to the lens is (0: a hard edge, 1: as real, "
+         "default, to 3; last_frame.sky.water_line says whether it was drawn). "
          "water_foam_pictures: foam is drawn through built-in pictures of real foam, a sea's lace and a river's white "
          "water (default on; off: through a pattern of cells worked out, which read as a honeycomb where foam lay thin). "
          "water_parts_off: for measuring what the water's shading costs, the parts of it left out, bits added: 1 what "
@@ -4865,6 +4899,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"glass_back_walls", {{"type", "boolean"}}},
                 {"ambient_occlusion", {{"type", "boolean"}}},
                 {"ambient_occlusion_radius", number(0.1, 4, "Metres creases and contact are looked for out to. Default 1.")},
+                {"near_light", {{"type", "boolean"}}},
+                {"near_light_strength", number(0, 4, "How much of the near bounce light is added. Default 1.")},
                 {"half_size_bounce", {{"type", "boolean"}}},
                 {"contact_shadows", {{"type", "boolean"}}},
                 {"contact_shadow_length", number(0.05, 2, "Metres contact shadows are looked for towards the sun. Default 0.3.")},
@@ -4946,6 +4982,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"water_chop", {{"type", "boolean"}}},
                 {"water_ripples", {{"type", "boolean"}}},
                 {"water_wakes", {{"type", "boolean"}}},
+                {"water_shafts", {{"type", "number"}, {"minimum", 0}, {"maximum", 3}}},
+                {"water_specks", {{"type", "number"}, {"minimum", 0}, {"maximum", 3}}},
+                {"water_line", {{"type", "number"}, {"minimum", 0}, {"maximum", 3}}},
                 {"water_foam_pictures", {{"type", "boolean"}}},
                 {"water_parts_off", number(0, render::k_water_parts, "Bits. Default 0.")},
                 {"wind_distance", number(0, 100000, "Metres from the camera that swaying materials move in the "
@@ -5051,6 +5090,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.glass_back_walls = args.value("glass_back_walls", r.glass_back_walls);
              r.ambient_occlusion = args.value("ambient_occlusion", r.ambient_occlusion);
              r.ambient_occlusion_radius = args.value("ambient_occlusion_radius", r.ambient_occlusion_radius);
+             r.near_light = args.value("near_light", r.near_light);
+             r.near_light_strength = args.value("near_light_strength", r.near_light_strength);
              r.half_size_bounce = args.value("half_size_bounce", r.half_size_bounce);
              r.contact_shadows = args.value("contact_shadows", r.contact_shadows);
              r.contact_shadow_length = args.value("contact_shadow_length", r.contact_shadow_length);
@@ -5135,6 +5176,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.water_chop = args.value("water_chop", r.water_chop);
              r.water_ripples = args.value("water_ripples", r.water_ripples);
              r.water_wakes = args.value("water_wakes", r.water_wakes);
+             r.water_shafts = std::clamp(args.value("water_shafts", r.water_shafts), 0.0f, 3.0f);
+             r.water_specks = std::clamp(args.value("water_specks", r.water_specks), 0.0f, 3.0f);
+             r.water_line = std::clamp(args.value("water_line", r.water_line), 0.0f, 3.0f);
              r.water_foam_pictures = args.value("water_foam_pictures", r.water_foam_pictures);
              r.water_parts_off = static_cast<u32>(std::clamp(args.value("water_parts_off", static_cast<double>(r.water_parts_off)), 0.0, static_cast<double>(render::k_water_parts)));
              r.wind_distance = args.value("wind_distance", r.wind_distance);

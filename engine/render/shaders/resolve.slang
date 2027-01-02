@@ -83,6 +83,7 @@ static const uint k_material_glass = 64u;     // gpu::k_material_glass (how far 
 static const uint k_material_look_shift = 8u;
 static const uint k_material_season_leaves = 1u << 27; // gpu::k_material_season_leaves (what is green in it turns with the year)
 static const uint k_material_season_grass = 1u << 28;  // gpu::k_material_season_grass (to straw)
+static const uint k_material_people = k_material_skin | k_material_eye | k_material_hair_cards; // left out of the shader for where none are (g_no_people)
 static const uint k_material_soft_reflections = 1u << 29; // gpu::k_material_soft_reflections (a wide glow, no sharp ray)
 static const uint k_material_ground = 0x40000u; // gpu::k_material_ground (the ground itself: what a print is laid on)
 static const uint k_material_blades = 0x10000u; // gpu::k_material_blades (GPU foliage's two-sided: shaded as leaves)
@@ -325,7 +326,7 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     float3 flat0 = float3(0.0, 0.0, 0.0);
     float3 flat1 = float3(0.0, 0.0, 0.0);
     float3 flat2 = float3(0.0, 0.0, 0.0);
-    const bool relief = (vis.y & k_relief_refined) != 0u;
+    const bool relief = !g_no_people && (vis.y & k_relief_refined) != 0u; // (skin's alone)
     // (Relief's: the cluster's own triangle under the refined one, its corners' normals, and where
     // each refined corner lies on it, for the shadow terminator.)
     float3 flat_corners[3] = { float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0) };
@@ -431,7 +432,7 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     // any, the tangent frame only for one with a normal map (skin's
     // detail normals, an eye's cornea and hair cards' strands need both).
     h.textures = read_buffer(push.materials).Load4(material_at + 32);
-    h.flags = read_buffer(push.materials).Load(material_at + 48);
+    h.flags = seen_flags(read_buffer(push.materials).Load(material_at + 48));
     // An eye's normal from the sphere its triangle lies on, not interpolated across the triangle:
     // a wet eye is a near mirror, and interpolated normals bend its reflection at every edge
     // (ripple bands and shards over the white up close; the owner's PC, 2026-12-19).
@@ -651,8 +652,10 @@ float wear_picture(uint picture, WearSpot w, float wide, float v, float high) {
 // half of them roofed counts as under one, a quarter as out in the open, so a wall's own roof before it and the open air
 // behind it, each less than half, change nothing. `up`: over_ground's.
 struct Outdoors {
+    float left;   // 0 to 1: how abandoned it is (gpu::MaterialGrime::wear), told before the rest
     float ground; // 0 to 1: dirt from the ground, and algae (what stands no higher over the ground than a box or a hedge is no roof)
     float rain;   // 0 to 1: what rain brings; 0 with no map to tell by
+    float floors; // 0 to 1: of what faces up: no roof over it (what stands lower than one over it is none)
     float under_top; // 1 right under its own top, where the rain comes over it, to 0 many metres down or with none found
     bool known;   // there is a map
 };
@@ -666,17 +669,19 @@ float4 cover_round(Sky sky, float2 xz, out float4 share) {
                                                    (corner + 1.0) / float2(float(k_cover_size), float(k_cover_rows))) + sky.cover_near.w;
 }
 // How open they say it is, for dirt from the ground (`low`: metres that stands over the ground, of what is no roof) and for rain.
-float2 cover_votes(float4 over, float4 share, float low) {
-    return float2(dot(share, saturate((k_cover_low - over - low) * 2.0 + 0.5)), dot(share, saturate((0.25 - over) * 2.0)));
+// (z: and for what faces up, where all that stands over it is its roof.)
+float3 cover_votes(float4 over, float4 share, float low) {
+    return float3(dot(share, saturate((k_cover_low - over - low) * 2.0 + 0.5)), dot(share, saturate((0.25 - over) * 2.0)),
+                  dot(share, saturate((k_cover_low - over) * 2.0)));
 }
-// `rains`: what rain brings is asked for too (else `rain` and `under_top` stay 0, for a look less).
+// `rains`: what rain brings is asked for too (else `rain`, `floors` and `under_top` stay 0, for a look less).
 Outdoors stands_outdoors(Sky sky, bool sky_on, Hit s, float3 n, float up, bool rains) {
-    Outdoors o = { 1.0, 0.0, 0.0, false };
+    Outdoors o = { 0.0, 1.0, 0.0, 0.0, 0.0, false };
     const float far = length(s.world);
     if (!sky_on || (sky.weather_flags & 4u) == 0u || far >= k_grime_ground_reach * 0.98) {
         return o;
     }
-    const float2 out_from = n.xz / max(length(n.xz), 1e-3);
+    const float2 out_from = n.xz / max(length(n.xz), 0.3); // (a floor: what is over the place itself)
     const bool grounded = up < 1e5;
     // (Further out in the distance: the map is made of voxels, up to a metre there, a wall's own standing out before it.)
     const float before = 1.0 + saturate((far - 24.0) / 64.0);
@@ -684,7 +689,7 @@ Outdoors stands_outdoors(Sky sky, bool sky_on, Hit s, float3 n, float up, bool r
     float4 high = cover_round(sky, s.world.xz + out_from * before, share);
     const float highest = max(max(high.x, high.y), max(high.z, high.w));
     const float low = grounded ? clamp(up, 0.0, 2.0) : 0.0;
-    float2 open = cover_votes(high - s.world.y, share, low);
+    float3 open = cover_votes(high - s.world.y, share, low);
     [branch] if (highest > 128.0) {
         // (A top over 128 m up is met in voxels of 2 m and more, a tower's own standing out before it: as far out. The
         // more open of the two, or a tower across a lane from a low wall roofed it.)
@@ -696,6 +701,7 @@ Outdoors stands_outdoors(Sky sky, bool sky_on, Hit s, float3 n, float up, bool r
     o.known = true;
     [branch] if (rains) {
         o.rain = open.y;
+        o.floors = open.z;
         // (A hand's width inside it: what is on top of the side itself. The bare ground beside a thin wall is not.)
         const float4 over = cover_round(sky, s.world.xz - out_from * 0.25, share) - s.world.y;
         const float4 stands = grounded ? step(0.7, over + up) : step(-0.3, over);
@@ -768,21 +774,33 @@ float4 grime_over(Extras e, Hit s, uint4 weathers, float3 view, float edge_on, f
         over.xyz *= 1.0 + noise * 0.6 * dirt;
         over.w = noise * 0.25 * max(-dirt, 0.0);
     }
-    if (s.blotches_own || takes <= 0.0) {
+    if (s.blotches_own || takes <= 0.0 && outdoors.left <= 0.0) {
         return over;
     }
     const float3 place = s.blotch_at + e.grime_place;
     const float2 splashed = asfloat(weathers.xy); // how much, metres up
-    if (splashed.x * outdoors.ground > 0.0) {
-        const float d = splashed.x * takes * outdoors.ground * ground_dirt(s, up, splashed.y, -dirt, place, footprint);
+    // (Abandoned: indoors the ground's dirt, stains and algae come as they do outdoors, and more of them everywhere.)
+    const float left = outdoors.left;
+    float inside = 0.0; // (of what is abandoned: how far under a roof; none where no map tells)
+    if (left > 0.0) {
+        inside = outdoors.known ? 1.0 - outdoors.rain : 0.0;
+        outdoors.under_top = max(outdoors.under_top, outdoors.known ? 0.5 - 0.5 * outdoors.rain : 0.5);
+        outdoors.ground = max(outdoors.ground, left);
+        outdoors.rain = max(outdoors.rain, left);
+        over.xyz *= 1.0 - 0.18 * left * (1.0 - 0.6 * dirt);
+        over.w += 0.1 * left;
+    }
+    const float splashes = saturate(splashed.x + 0.3 * left);
+    if (splashes * outdoors.ground > 0.0) {
+        const float d = splashes * takes * outdoors.ground * ground_dirt(s, up, splashed.y, -dirt, place, footprint);
         over.xyz *= lerp(float3(1.0, 1.0, 1.0), k_grime_ground_tint, d);
         over.w += 0.3 * d;
     }
-    [branch] if (weathers.w == 0u || e.wear.w == 0u || !outdoors.known) {
+    [branch] if (e.wear.w == 0u || (left <= 0.0 && ((weathers.w & 0xFFFFu) == 0u || !outdoors.known))) {
         return over;
     }
     // (Rain streaks, algae; on its sides, as ground_dirt's.)
-    float2 wear = float2(uint2(weathers.w, weathers.w >> 8u) & 255u) * (1.0 / 255.0);
+    float2 wear = saturate(float2(uint2(weathers.w, weathers.w >> 8u) & 255u) * (outdoors.known ? 1.0 / 255.0 : 0.0) + left * float2(0.45, 0.3));
     wear *= takes * float2(outdoors.rain, outdoors.ground) * (1.0 - smoothstep(80.0, 120.0, length(s.blotch_at))) *
             (1.0 - smoothstep(0.35, 0.8, s.n.y)) * smoothstep(-0.8, -0.35, s.n.y);
     [branch] if (wear.x + wear.y <= 0.0) {
@@ -792,6 +810,7 @@ float4 grime_over(Extras e, Hit s, uint4 weathers, float3 view, float edge_on, f
     // (Where along the wall: turned across the axes, so a wall along either runs through it.)
     const float2 along = float2(w.place.x + w.place.z, w.place.x - w.place.z);
     const bool grows = wear.y > 0.0 && up < 0.7 && up > -0.3;
+    const float often = left > 0.0 ? 0.5 : 0.125; // (abandoned: the stretches are shorter)
     // Each one's noise along the wall and its picture (a loop: shading holds them once).
     float2 along_it = float2(0.0, 0.0);
     float2 drawn = float2(0.0, 0.0);
@@ -800,15 +819,19 @@ float4 grime_over(Extras e, Hit s, uint4 weathers, float3 view, float edge_on, f
         if (first ? wear.x > 0.0 : grows) {
             const float2 one = first ? float2(1.0, 0.0) : float2(0.0, 1.0);
             const float wide = first ? 4.0 : 2.0;
-            along_it += one * grime_noise(first ? float3(along.x, w.place.y, along.y) * 0.125 : float3(along.x, 0.5, along.y) * 0.5,
-                                          k_grime_wrap.xxx, first ? 12u : 11u);
+            along_it += one * grime_noise(first ? float3(along.x, w.place.y, along.y) * float3(often, 0.125, often) : float3(along.x, 0.5, along.y) * 0.5,
+                                          k_grime_wrap * (first ? float3(often, 0.125, often) : float3(0.5, 0.5, 0.5)), first ? 12u : 11u);
             drawn += one * wear_picture(first ? e.wear.y : e.wear.z, w, wide, -w.place.y / wide, wide);
         }
     }
     if (wear.x > 0.0) {
         // Strongest where the water comes over the top, thinning down the wall, never quite gone; more on one stretch
         // than the next (the picture alone would stand in rows up a tower).
-        const float runs = saturate(wear.x * 1.7 * (0.4 + 0.6 * outdoors.under_top)) * (0.35 + 0.9 * along_it.x) * saturate(1.5 * drawn.x);
+        // (Indoors it is a leak here and there, a metre or two of wall under each: all along every wall they read as planks.)
+        // (Their mean before a pixel is as wide as they are.)
+        const float leaks = lerp(0.37, 0.08 + 1.05 * smoothstep(0.5, 0.75, along_it.x), saturate(0.35 / max(length(w.longer.xz), 1e-6) - 0.5));
+        const float much = lerp(0.35 + 0.9 * along_it.x, leaks, inside);
+        const float runs = saturate(wear.x * 1.7 * (0.4 + 0.6 * outdoors.under_top)) * much * saturate(1.5 * drawn.x);
         over.xyz *= lerp(float3(1.0, 1.0, 1.0), float3(0.36, 0.33, 0.29), runs);
         over.w += 0.15 * runs;
     }
@@ -1357,6 +1380,12 @@ float3 hair_shadow_side(float3 surface_n, float3 l) {
     return surface_n * clamp(dot(surface_n, l) * 8.0, -1.0, 1.0);
 }
 
+// What shade() left of the surface's diffuse colour for ambient light (its
+// last call's), and that of a pixel's own surface: shade_pixel writes it
+// for near_light.slang, which adds the near light times it.
+static float3 g_near_weight = float3(0.0, 0.0, 0.0);
+static float3 g_near_own = float3(0.0, 0.0, 0.0);
+
 // Lights a surface: one sun (GGX specular, Lambert diffuse) plus the
 // ambient light, before exposure and tone mapping. `variance`: the
 // normal's change across the pixel (specular AA); `sun`: how much of the
@@ -1463,6 +1492,7 @@ float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough
     const float3 diffuse_weight = diffuse_color * (lobes.film ? 1.0 - f0 : saturate(1.0 - fss_ess - fms_ems));
     color += (diffuse_weight + fms_ems) * ambient_diffuse + spec_weight * ambient_specular;
     diffuse_part += diffuse_weight * ambient_diffuse;
+    g_near_weight = diffuse_weight + fms_ems; // (what near_light.slang's light is multiplied by)
     // (By night the moon's and the sky's light seen as the rods see it; the
     // lamps' light, added after, keeps its colour, and so does what of it
     // the bounce carries or the voxel cone mirrors: the ambient is greyed
@@ -2707,6 +2737,11 @@ static bool g_lean = false;
 // Set by cs_edges (a constant, likewise): how open to the sky a surface stands is looked for in full there
 // too, as cs_sun_open does for the pixels' own; shading itself holds none of it (open_from_pass).
 static bool g_edges = false;
+// Set by what shades where no people are (ps_main and its kin; ps_people and its kin shade the rest): skin, eyes and
+// hair cards are left out of the shader, the card's registers for them too (0.5 to 0.65 ms of the shading at 4K on the
+// owner's PC with nobody in view, 2026-12-31).
+static bool g_no_people = false;
+uint seen_flags(uint flags) { return g_no_people ? flags & ~k_material_people : flags; }
 // How much of a glass surface decals cover (a crack, soot, paint): shade_surface's, for ps_glass.
 static float g_glass_covered = 0.0;
 // Set by ps_mirror, a mirrored view's shading (Renderer::shade_mirror): what it leaves out is left
@@ -2717,6 +2752,7 @@ static bool g_mirror = false;
 // (Off in what shade_mirror hands over as well: turn one on again in both.)
 Extras of_view(Extras e) {
     if (!g_mirror) return e;
+    e.near_on = 0u;
     e.far_on = 0u;
     e.reflect_on = 0u;
     e.ao_on = 0u;
@@ -3099,7 +3135,7 @@ Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, flo
     apply_textures(textured, base, rough, metal, occlusion, skin_shine);
     base *= road_even(extras, s, textured);
     rough = road_dry_rough(extras, s, rough, base_roughness.a);
-    const uint material_flags = materials.Load(material_at + 48);
+    const uint material_flags = seen_flags(materials.Load(material_at + 48));
     const Glow glow = glow_of(extras, textured);
     emissive *= glow.glow;
     // The year's turn of what is green in leaves and grass, each copy by its own tone (its seed's).
@@ -3217,30 +3253,75 @@ Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, flo
     const float seam_up = snow_about ? min(seam_lip(s.flags) * 7.0, 1.1) : seam_lip(s.flags);
     float up = 1e6; // (over_ground's, where asked)
     SeamGround under = no_seam_ground();
-    Outdoors outdoors = { 1.0, 0.0, 0.0, false };
+    Outdoors outdoors = { 0.0, 1.0, 0.0, 0.0, 0.0, false };
     float green = 0.0;
     float4 grime = float4(1.0, 1.0, 1.0, 0.0);
     // (Glass has its own wear alone, ps_glass's.)
     [branch] if (!g_glass_pass && (extras.grime_on != 0u || extras.terrain_on != 0u)) {
         // Its sides that stand in the world. What its own material asks for is told first, by its row: only for that
         // are the ground's heights read, and the cover map only by the ground or where rain streaks may run.
-        const bool stands = !s.laid && !s.blotches_own && !s.blotches_none && (material_flags & k_material_terrain) == 0u &&
-                            abs(s.n.y) < 0.95 && eye_far < k_grime_ground_reach;
+        // (What is abandoned: its floors too, and all of it. grime_on's bit 2: something is, or no floor reads its row.)
+        const bool some_left = (extras.grime_on & 4u) != 0u;
+        const bool side = abs(s.n.y) < 0.95;
         uint4 weathers = uint4(0u, 0u, 0u, 0u);
-        [branch] if (stands) {
+        [branch] if (!s.laid && !s.blotches_own && !s.blotches_none && (material_flags & k_material_terrain) == 0u &&
+                     (side || some_left) && eye_far < k_grime_ground_reach) {
             if ((extras.grime_on & 1u) != 0u) {
                 weathers = read_buffer(extras.grime).Load4(extras.grime_offset + min(s.material, extras.grime_count) * 32u + 16u);
             }
-            const bool runs = extras.wear.w != 0u && (weathers.w & 255u) != 0u;
+            // (How abandoned; gone before the cover map's and the ground's edge.)
+            const float left = some_left ? float((weathers.w >> 16u) & 255u) * (1.0 / 255.0) * (1.0 - smoothstep(85.0, 120.0, eye_far)) : 0.0;
+            const bool runs = left > 0.0 || (side && extras.wear.w != 0u && (weathers.w & 255u) != 0u);
             // How high over the ground any of the rest reaches: its splashes, the soil against it, algae.
-            const float reach = max(max(asfloat(weathers.x) > 0.0 ? asfloat(weathers.y) * 1.9 : 0.0, extras.terrain_on != 0u && !s.paved ? seam_lip(s.flags) : 0.0),
-                                    (weathers.w >> 8u) != 0u ? 0.7 : 0.0);
+            const float reach = !side ? 0.0 : max(max(asfloat(weathers.x) > 0.0 ? asfloat(weathers.y) * 1.9 : 0.0, extras.terrain_on != 0u && !s.paved ? seam_lip(s.flags) : 0.0),
+                                                  ((weathers.w >> 8u) & 255u) != 0u ? 0.7 : 0.0);
+            const float3 side_n = dot(s.face_n, from_eye) > 0.0 ? -s.n : s.n; // (of the side seen)
             [branch] if (runs || reach > 0.0) {
                 // (Streaks ask for it however high: the open air is told by it.)
                 up = over_ground(s, runs ? 1e6 : max(reach, seam_up), under);
                 [branch] if (runs || up < reach) {
-                    outdoors = stands_outdoors(sky, sky_on || (extras.grime_on & 2u) != 0u, s, dot(s.face_n, from_eye) > 0.0 ? -s.n : s.n, up, runs);
+                    outdoors = stands_outdoors(sky, sky_on || (extras.grime_on & 2u) != 0u, s, side_n, up, runs);
                 }
+            }
+            outdoors.left = left;
+            // Dust lies on what faces up where no rain comes, even but for its patches; low over the ground and within two
+            // metres of the open it is scuffed and there is earth, carried in (the map holds tops alone: by a doorway or a
+            // wall, it cannot tell). Over the thing's own colour before its grime, so a floor's blotches run on through it.
+            const float lies = left * smoothstep(0.35, 0.8, side_n.y) * (outdoors.known ? 1.0 - outdoors.floors : 1.0);
+            [branch] if (lies > 0.0) {
+                const float across_floor = max(eye_pixel / max(edge_on, 1e-3), 1e-6);
+                // (Wide drifts of it, and its grain: cells of 2.6 m and 65 cm, of 10 and 2.5 cm, turned across all three axes,
+                // or their blobs lined up along the walls as camouflage. Each fades to its mean before a pixel is as large.)
+                const float3 floor_at = s.blotch_at + extras.grime_place;
+                const float3 across_axes = float3(2.0 * floor_at.x + floor_at.y - floor_at.z, 2.0 * floor_at.y - floor_at.x - floor_at.z,
+                                                  floor_at.x + floor_at.y + 2.0 * floor_at.z);
+                float2 lumps = float2(0.0, 0.0); // (wide, fine)
+                [loop] for (uint j = 0u; j < 4u; ++j) {
+                    const float cells = (j < 2u ? 0.15625 : 4.0) * ((j & 1u) == 0u ? 1.0 : 4.0);
+                    const float weight = ((j & 1u) == 0u ? 1.0 : 0.6) * saturate(0.1 / (cells * across_floor) - 0.5);
+                    if (weight > 0.0) {
+                        const float one = (grime_noise(across_axes * cells, (k_grime_wrap * cells).xxx, 13u + j) - 0.5) * weight;
+                        lumps += j < 2u ? float2(one, 0.0) : float2(0.0, one);
+                    }
+                }
+                const float patches = 0.5 + lumps.x + 0.45 * lumps.y;
+                float near_open = 0.0;
+                const float low_down = up > -0.3 ? 1.0 - smoothstep(0.5, 1.5, up) : 0.0; // (its ground floor alone)
+                if (outdoors.known && low_down > 0.0) {
+                    [loop] for (uint k = 0u; k < 4u; ++k) {
+                        const float away = (k & 1u) == 0u ? 2.0 : -2.0;
+                        float4 share;
+                        const float4 over = cover_round(sky, s.world.xz + (k < 2u ? float2(away, 0.0) : float2(0.0, away)), share) - s.world.y;
+                        near_open += 0.5 * dot(share, saturate((k_cover_low - over) * 2.0));
+                    }
+                    near_open = saturate(near_open) * low_down;
+                }
+                const float earth = lies * near_open * smoothstep(0.25, 0.9, patches);
+                const float dust = lies * (1.0 - 0.6 * near_open) * (0.55 + 0.45 * smoothstep(0.15, 0.85, patches));
+                base = lerp(base, float3(0.31, 0.28, 0.235) * (1.0 + 0.35 * lumps.y), 0.8 * dust);
+                base = lerp(base, float3(0.13, 0.095, 0.06), 0.55 * earth);
+                rough = lerp(rough, 0.95, max(dust, earth));
+                metal *= 1.0 - max(dust, earth);
             }
         }
         grime = grime_over(extras, s, weathers, view, edge_on, eye_pixel, outdoors, up, rough, green);
@@ -3317,8 +3398,8 @@ Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, flo
                                    snowed > 0.0 && extras.wear.w != 0u, foot, soil_part, shade, seam_white, wind);
             }
             if (tn.a <= 1.5) {
-                ground = share * outdoors.ground; // (none under a roof)
-                lies = soil_part * outdoors.ground;
+                ground = share * max(outdoors.ground, outdoors.left); // (none under a roof, but in what is abandoned)
+                lies = soil_part * max(outdoors.ground, outdoors.left);
                 heaped = true;
             }
             if (snowed > 0.0 && extras.wear.w != 0u) {
@@ -3874,6 +3955,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (air.dust) {
         o.radiance.rgb = apply_dust(extras, f, o.radiance.rgb, view_dir, air.distance, through);
     }
+    g_near_weight *= through; // (the near light is added after: as dimmed by the air as the rest)
     if (o.radiance.a > 0.5) { // (a lit surface or the sky: what a half float holds; plain colours as they are)
         o.radiance.rgb = min(o.radiance.rgb, float3(60000.0, 60000.0, 60000.0));
     }
@@ -3942,7 +4024,10 @@ float mix_in(inout Mixed m, Frame f, float4 radiance, float share) {
     return 0.0;
 }
 
-Shaded shade_pixel(float4 position, bool spread) {
+// `people`: skin, eyes and hair cards too (ps_people and its kin), or a shader without them, for a
+// part of the screen that shows none.
+Shaded shade_pixel_turns(float4 position, bool spread, bool people) {
+    g_no_people = !people;
     g_bounce_pass = true;
     const uint2 pixel = uint2(position.xy);
     const uint2 vis = read_texture_uint2(push.vis).Load(int3(int2(pixel), 0));
@@ -3974,7 +4059,9 @@ Shaded shade_pixel(float4 position, bool spread) {
     float4 lent = float4(0.0, 0.0, 0.0, 0.0);
     bool lendable = false;
     SunLent sun_lent = no_sun_lent();
+    g_near_weight = float3(0.0, 0.0, 0.0);
     Shaded o = shade_surface(f, extras, position, vis, s, variance, spread, true, true, lent, lendable, sun_lent);
+    g_near_own = g_near_weight;
     if (groups == 0u || extras.edge_on == 0u) {
         return o;
     }
@@ -4029,6 +4116,20 @@ Shaded shade_pixel(float4 position, bool spread) {
     return plain_output(m.plain + tone_map_screen(f, exposed) * m.lit_share);
 }
 
+// shade_pixel_turns, and for the near light (extras.near_on) the pixel's
+// own surface's diffuse colour left for ambient light: none where the pixel
+// is shown as it is (the background, debug views, a part tone mapped here).
+Shaded shade_pixel(float4 position, bool spread, bool people) {
+    g_near_own = float3(0.0, 0.0, 0.0);
+    const Shaded o = shade_pixel_turns(position, spread, people);
+    const Extras extras = of_view(load_extras(push.extras, push.extras_offset));
+    if (extras.near_on != 0u) {
+        const float3 weight = o.radiance.a > 0.0 ? saturate(g_near_own) : float3(0.0, 0.0, 0.0);
+        write_texture(extras.near_albedo)[uint2(position.xy)] = float4(weight, 1.0);
+    }
+    return o;
+}
+
 struct Output {
     float4 radiance : SV_Target0;
     uint2 gloss : SV_Target1;
@@ -4036,10 +4137,9 @@ struct Output {
 };
 
 // With screen reflections: the three targets for reflect.slang to finish.
-[shader("pixel")]
-Output ps_main(float4 position : SV_Position) {
+Output shade_all(float4 position, bool people) {
     g_lean = true;
-    const Shaded s = shade_pixel(position, false);
+    const Shaded s = shade_pixel(position, false, people);
     Output o;
     o.radiance = s.radiance;
     o.gloss = s.gloss;
@@ -4047,11 +4147,24 @@ Output ps_main(float4 position : SV_Position) {
     return o;
 }
 
+// The screen is shared out between two shaders by its squares (ScreenCells): ps_people and its kin where
+// skin, eyes or hair cards may be, and for all the rest, most of a frame, ps_main and its kin, which
+// hold none of that. Each pixel is shaded once.
+[shader("pixel")]
+Output ps_main(float4 position : SV_Position) { return shade_all(position, false); }
+[shader("pixel")]
+Output ps_people(float4 position : SV_Position) { return shade_all(position, true); }
+
 // Without: the light alone, for post.slang.
 [shader("pixel")]
 float4 ps_direct(float4 position : SV_Position) : SV_Target {
     g_lean = true;
-    return shade_pixel(position, false).radiance;
+    return shade_pixel(position, false, false).radiance;
+}
+[shader("pixel")]
+float4 ps_people_direct(float4 position : SV_Position) : SV_Target {
+    g_lean = true;
+    return shade_pixel(position, false, true).radiance;
 }
 
 // With skin spreading its light (subsurface.slang): the same, and the
@@ -4064,10 +4177,9 @@ struct OutputSpread {
     float4 skin_color : SV_Target4;
 };
 
-[shader("pixel")]
-OutputSpread ps_spread(float4 position : SV_Position) {
+OutputSpread shade_spread(float4 position, bool people) {
     g_lean = true;
-    const Shaded s = shade_pixel(position, true);
+    const Shaded s = shade_pixel(position, true, people);
     OutputSpread o;
     o.radiance = s.radiance;
     o.gloss = s.gloss;
@@ -4076,6 +4188,10 @@ OutputSpread ps_spread(float4 position : SV_Position) {
     o.skin_color = float4(s.skin_color, 1.0);
     return o;
 }
+[shader("pixel")]
+OutputSpread ps_spread(float4 position : SV_Position) { return shade_spread(position, false); }
+[shader("pixel")]
+OutputSpread ps_people_spread(float4 position : SV_Position) { return shade_spread(position, true); }
 
 struct DirectSpread {
     float4 radiance : SV_Target0;
@@ -4083,16 +4199,19 @@ struct DirectSpread {
     float4 skin_color : SV_Target2;
 };
 
-[shader("pixel")]
-DirectSpread ps_direct_spread(float4 position : SV_Position) {
+DirectSpread shade_direct_spread(float4 position, bool people) {
     g_lean = true;
-    const Shaded s = shade_pixel(position, true);
+    const Shaded s = shade_pixel(position, true, people);
     DirectSpread o;
     o.radiance = s.radiance;
     o.subsurface = s.subsurface;
     o.skin_color = float4(s.skin_color, 1.0);
     return o;
 }
+[shader("pixel")]
+DirectSpread ps_direct_spread(float4 position : SV_Position) { return shade_direct_spread(position, false); }
+[shader("pixel")]
+DirectSpread ps_people_direct_spread(float4 position : SV_Position) { return shade_direct_spread(position, true); }
 
 // --- Glass's wear (gpu::MaterialGrime::glass_wear; ps_glass alone) ---------
 
@@ -4371,11 +4490,12 @@ static const uint k_glass_taps = 9u;
 [shader("pixel")]
 float4 ps_mirror(float4 position : SV_Position) : SV_Target {
     g_mirror = true;
-    return shade_pixel(position, false).radiance;
+    return shade_pixel(position, false, true).radiance;
 }
 
 [shader("pixel")]
 float4 ps_glass(float4 position : SV_Position) : SV_Target {
+    g_no_people = true; // (glass is never skin, an eye or hair: to_gpu)
     g_glass_pass = true;
     const int2 pixel = int2(position.xy);
     Texture2D<float4> light = read_texture(push.behind);
