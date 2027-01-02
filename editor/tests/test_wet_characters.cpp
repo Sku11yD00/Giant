@@ -38,6 +38,7 @@ struct Crowd {
     double level = -1000.0; // the water's, everywhere x < shore
     double shore = 1e9;
     double bank = -1e9;
+    double bed = -1e9;
     DVec3 asked_over{};
     std::unordered_map<world::EntityId, DVec3> walked; // where one is drawn, not where the scene has it
     WetCharacters::Sky sky;
@@ -84,8 +85,9 @@ struct Crowd {
         animation->update(state.scene, *meshes, state.scene.take_changes(), seconds);
         wet.update(
             *animation, renderer.get(), seconds, dry,
-            [&](double x, double, double) {
+            [&](double x, double y, double) {
                 ++looks;
+                if (y < bed + 0.01) return std::optional<double>(); // (from in the ground, the ground is a roof: dry)
                 return x < shore && x > bank && level > -999.0 ? std::optional<double>(level) : std::nullopt;
             },
             [&](const DVec3&) { return sky; },
@@ -153,6 +155,7 @@ GIANT_TEST("wet characters: the line is of its own size, a person's or a giant's
     c.run_for(0.5);
     GIANT_CHECK(!c.wet.find(giant)->in_water && c.wet.find(giant)->line == 0.0f);
     c.level = 3.0;
+    c.bed = 0.0; // (her foot's joint stands right on it)
     c.bank = 998.0;
     c.shore = 1002.0;
     c.run_for(0.5);

@@ -148,6 +148,7 @@ bool WetCharacters::water_about(const AnimationState::Animated& a, const world::
     // A giant: the water at each of her lowest joints (a narrow river under one foot is found, a higher
     // lake beside her is not), then its surface about those it reaches.
     const float low = lowest + 0.3f * r;
+    const float clear = 0.1f * r; // (looked for from over the joint: a foot sunk in its bed is not under a roof)
     usize count = 0;
     for (usize j = 0; j < a.model.size(); ++j) count += joint(j).y <= low ? 1u : 0u;
     const usize step = count / k_low_joints + 1;
@@ -155,7 +156,7 @@ bool WetCharacters::water_about(const AnimationState::Animated& a, const world::
     for (usize j = 0; j < a.model.size(); ++j) {
         const Vec3 p = joint(j);
         if (!(p.y <= low) || seen++ % step != 0) continue;
-        const std::optional<float> h = level_at(p);
+        const std::optional<float> h = level_at({p.x, p.y + clear, p.z});
         if (h && *h > p.y - 0.05f * r) top = std::max(top, *h);
     }
     if (a.model.empty()) {
@@ -182,7 +183,7 @@ bool WetCharacters::water_about(const AnimationState::Animated& a, const world::
     for (u32 z = 0; z < over.across; ++z) {
         for (u32 x = 0; x < over.across; ++x) {
             const std::optional<float> h =
-                level_at({over.x0 + over.cell * static_cast<float>(x), lowest, over.z0 + over.cell * static_cast<float>(z)});
+                level_at({over.x0 + over.cell * static_cast<float>(x), lowest + clear, over.z0 + over.cell * static_cast<float>(z)});
             over.heights[z * over.across + x] = h.value_or(render::WaterOver::k_none);
         }
     }
