@@ -1291,7 +1291,7 @@ struct SkyParams {
     float under[4];            // x: how far under the ground the camera is, 0 to 1 (its haze is lit over the land only; negative: no fog_light.slang to tell where); yzw: the read descriptors of the high clouds' three kinds, as numbers
     float shelter[4];          // xyz: the frame's camera in air_shelter.slang's cells (metres from their lowest corner); w: their read descriptor, as a number (-1: none)
     // The cover map's near square: camera-relative x, z of its corner; then metres to add to the near
-    // square's heights and to the wide one's (each is drawn every other frame, relative to the camera then).
+    // square's heights and to the wide one's (they are drawn in turns, each relative to the camera then).
     float cover_near[4];
     float high_sun[4]; // xyz: the light that falls on the high clouds (src/high_sun.h; by night the moon's; water.slang, sky_common.slang k_high_sun_at)
     float cover_middle[4]; // the cover map's middle square: xy: its corner, camera-relative; z: metres to add to its heights (k_cover_middle_at)

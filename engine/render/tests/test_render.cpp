@@ -12995,9 +12995,9 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
     GIANT_CHECK(share[1] < share[2] && share[2] < share[3] && share[1] < 0.5 && share[3] > 0.6);
     GIANT_CHECK(whole > 0.05 && bare > 0.05); // (see-through snow: neither)
     const usize size = usize{k_w} * k_h * 4;
-    // The roof from 40 m off, past the near square of the map (28 m): the ground under it is bare by the wide
+    // The roof from 40 m off, past the near square of the map (28 m): the ground under it is bare by the middle
     // square's guide, white without the roof, and bare still in the one frame after a step aside, when one
-    // of the two squares is held from before it.
+    // of the three squares is held from before it.
     {
         const View was = frame.view;
         frame.view.position = origin + DVec3{0.0, 2.6, 40.0};
@@ -13172,7 +13172,7 @@ GIANT_TEST("render: d3d12 snow ends in an even line at a turned roof 42 m off, n
     frame.settings.ambient_occlusion = false;
     frame.settings.air_light = false;
     frame.settings.voxel_ms_per_frame = 1000.0f;
-    // From 45 m up and 42 aside, in under the eaves: some 12 m of the edge, 0.13 m a pixel.
+    // From 45 m up and 42 aside, in under the eaves: some 16 m of the edge, 0.16 m a pixel across, 0.21 up the ground.
     const double tilt = std::atan(45.0 / 42.0);
     const double fov = 7.0;
     frame.view.position = origin + DVec3{0.0, 45.0, 42.0};
@@ -13206,7 +13206,7 @@ GIANT_TEST("render: d3d12 snow ends in an even line at a turned roof 42 m off, n
     std::vector<std::array<double, 2>> ends;
     for (u32 x = 0; x < k_w; ++x) {
         for (u32 y = k_h; y-- > 0;) {
-            if (at(x, y) > snow * 3 / 4) continue;
+            if (at(x, y) > snow * 5 / 6) continue; // (snow some 240, bare ground 160 to 175)
             const double up = std::tan(fov * 0.5 * 3.14159265358979 / 180.0) * (1.0 - 2.0 * (y + 1.0) / k_h);
             const double aside = std::tan(fov * 0.5 * 3.14159265358979 / 180.0) * (2.0 * (x + 0.5) / k_w - 1.0) * k_w / k_h;
             const double fall = std::sin(tilt) - up * std::cos(tilt), ahead = std::cos(tilt) + up * std::sin(tilt);

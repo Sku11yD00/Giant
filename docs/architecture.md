@@ -3620,7 +3620,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   sky_common.slang; a zone's bank by the zone the ray comes to). `weather_light` takes the sun down and
   reddens it by the dust above; dry ground in a wind has streaks of it (as blown snow does: two layers of noise stretched along the wind,
   bent aside by slower noise so they snake, thicker in gusts, their mean where a pixel is too wide for them). In the sky passes a cover map (256^2, a metre a
-  texel round the camera, and the near square below it, r32) marches the voxel world straight down per
+  texel round the camera, the finer near and middle ones below it, r32) marches the voxel world straight down per
   column (from 800 m above, or the coarsest window's top, window by window
   to the finest holding it, so a tower's top is met in the finest voxels
   there: one march from up there stays 8 m wide) and stores the height of what

@@ -11208,7 +11208,7 @@ void Renderer::place_cover(const DVec3& cam, CoverSquare (&now)[k_cover_squares]
         now[i] = {corner(cam.x, texels[i]), cam.y, corner(cam.z, texels[i]), true};
         draw[i] = i == turn;
         const CoverSquare& held = m_cover_square[i];
-        const double slack = i == 0 ? 4.0 : (i == 1 ? 1.0 : 2.0); // metres
+        const double slack = i == 1 ? 1.0 : 4.0; // metres (the middle one is asked to 56 of its 64)
         if (!held.drawn || !(std::abs(held.x - now[i].x) <= slack) || !(std::abs(held.z - now[i].z) <= slack)) draw[i] = true;
     }
 }
@@ -11270,7 +11270,7 @@ bool Renderer::draw_cover_alone(rhi::CommandList& cmd, const FrameData& data, co
     CoverSquare now[k_cover_squares];
     bool draw[k_cover_squares];
     place_cover(frame.view.position, now, draw);
-    if (m_cover_bodied) std::fill(std::begin(draw), std::end(draw), true);
+    if (m_cover_bodied) draw[0] = draw[1] = true;
     m_cover_bodied = false;
     p.cover_size = static_cast<float>(k_cover_metres);
     hold_cover(p, frame.view.position, now, draw);
@@ -11671,7 +11671,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     const bool falling = settings.precipitation && (p.rain > 0.0f || p.snow > 0.0f);
     const bool surfaces = settings.wet_surfaces && (p.wetness > 0.0f || p.snow_cover > 0.0f || (p.dust_look >> 24u) > 0u || zone_ground);
     const bool voxels = m_voxels != nullptr && data.voxel_levels.data != nullptr && m_voxels->levels() > 0;
-    // The cover map: a square on the camera snapped to its metre texels. Made from the voxel
+    // The cover map: three squares on the camera, each snapped to its own texels. Made from the voxel
     // world, and from big bodies over it (a giant: not in the voxel world), which shelter too.
     CoverSquare cover_now[k_cover_squares];
     bool cover_draw[k_cover_squares];
@@ -11695,7 +11695,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     const bool worn = settings.grime && (data.grime_streaks || (data.grime_ground && m_foliage_heights->tiles() > 0));
     const bool cover = settings.weather_cover && (falling || surfaces || weathered || worn || sand) && (voxels || p.cover_bodies != 0);
     if (cover) {
-        if ((p.cover_bodies != 0) != m_cover_bodied) std::fill(std::begin(cover_draw), std::end(cover_draw), true); // (their map: not kept without them)
+        if ((p.cover_bodies != 0) != m_cover_bodied) cover_draw[0] = cover_draw[1] = true; // (their map: not kept without them; the middle square has none)
         m_cover_bodied = p.cover_bodies != 0;
         hold_cover(p, cam, cover_now, cover_draw);
     } else {
@@ -11753,6 +11753,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     params = cmd.upload(bytes_of_one(p));
     if (params.data == nullptr) {
         m_air_light_on = false;
+        forget_cover(); // (not drawn after all)
         return false; // out of memory: the flat sky this frame
     }
     if (stir) {
