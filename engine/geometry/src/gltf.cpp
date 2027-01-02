@@ -1900,12 +1900,15 @@ ImportedMaterial read_material(const cgltf_data& data, const cgltf_material& m, 
 }
 
 // A file of animations with no skinned mesh (a skeleton and its clips): its skeleton is its skin's
-// (one no mesh uses), else every node its animations move and every node above them.
+// (one no mesh uses; of several, as a body and its clothes each have theirs, the one of the most
+// joints), else every node its animations move and every node above them.
 bool import_animations_alone(const cgltf_data& data, Importer& importer, ImportResult& result) {
-    if (data.skins_count > 1) return importer.fail("the file has more than one skin; export one character per file");
     cgltf_skin made{};
     std::vector<cgltf_node*> nodes;
-    const cgltf_skin* skin = data.skins_count == 1 ? &data.skins[0] : nullptr;
+    const cgltf_skin* skin = nullptr;
+    for (cgltf_size s = 0; s < data.skins_count; ++s) {
+        if (skin == nullptr || data.skins[s].joints_count > skin->joints_count) skin = &data.skins[s];
+    }
     if (skin == nullptr) {
         std::unordered_set<const cgltf_node*> seen;
         for (cgltf_size a = 0; a < data.animations_count; ++a) {
@@ -2050,6 +2053,10 @@ ImportResult finish_import(const cgltf_data& file, const std::vector<const cgltf
     for (const cgltf_node* node : shown) {
         if (node->mesh == nullptr || node->skin == nullptr) continue;
         if (skin != nullptr && node->skin != skin) {
+            if (animations_only) { // (only their skeleton is wanted)
+                skin = nullptr;
+                break;
+            }
             result.error = "the file has more than one skin; export one character per file";
             return result;
         }

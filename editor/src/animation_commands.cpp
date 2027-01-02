@@ -84,7 +84,7 @@ Json clips_json(const MeshLibrary::Skinned& s) {
 Json added_animations_json(const MeshLibrary::Mesh& mesh) {
     Json files = Json::array();
     for (const MeshLibrary::AddedAnimations& a : mesh.added_animations) {
-        Json one{{"file", a.file}, {"clips", a.clips}, {"dropped_channels", a.dropped}};
+        Json one{{"file", a.file}, {"clips", a.clips}, {"dropped_channels", a.dropped}, {"by_body", a.by_body}};
         if (!a.error.empty()) one["error"] = a.error;
         if (!a.warnings.empty()) one["warnings"] = a.warnings;
         files.push_back(std::move(one));
@@ -337,13 +337,15 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
          "a walk from elsewhere: .fbx, .glb or .gltf with a skeleton; no mesh needed) to the character's own, so a new "
          "animation needs no new import of the character. `path`: the character's skinned file (imported first if "
          "need be); `files`: the animation files, added in order after any it has already (one listed already is "
-         "left where it is). Each file's clips are joined to the character's skeleton joint by joint by name and keep "
-         "her build: the file's rotations, her own bone lengths and scales, her hips' travel scaled by her hips' height "
-         "over the file's (a walk from a taller rig fits her stride); a joint the clip leaves unturned is held at its "
-         "file's rest rotation (rigs whose rest rotations differ are not made alike). Channels of joints (and blend "
-         "shapes) the character lacks, or of a joint name the file has twice (the first is used), are left out, counted "
-         "in `dropped_channels` and a warning. A file is refused, and nothing changes, when it cannot be read, is not "
-         "of the character's rig (its hips and feet must be named as hers, or half the joints it moves must be), or "
+         "left where it is). A file may be of her own rig or of any other person's (Mixamo, Unreal, Blender, 3ds Max, "
+         "Character Creator...; `by_body` in what it gave). Of her own (the same joint names, or half of them, and bones "
+         "along the same axes) its rotations are taken joint by joint by name. Of another, each joint is known by what it "
+         "is (hips, left forearm...) from its name and place, T and A poses are lined up, and planted feet stay planted. "
+         "Either way she keeps her build: her own bone lengths and scales, her hips' travel scaled to her legs. Channels "
+         "of joints (and blend shapes) the character lacks, that are no part of a body, or of a joint name the file has "
+         "twice (the first is used), are left out, counted in `dropped_channels` and a warning. A file is refused, and "
+         "nothing changes, when it cannot be read, is neither of her rig nor one whose hips, thighs, calves, feet, upper "
+         "arms, forearms and head can be told (the error names the first that cannot), or "
          "gives no clip (none it has fits). An added clip keeps its name unless the character's own or an earlier "
          "file's clips have it: then it is named with its file's (\"walk (walk_02)\" for walk_02.fbx; numbered on only "
          "if that is taken too), and that name always finds it, so taking other files off never loses an entity's "
@@ -353,7 +355,7 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
          "matching is worked out again). Undoable; undo and redo read nothing from disk. A file is read the first "
          "time it is added, on the main thread, as import_mesh reads a mesh (a large FBX takes a few seconds). Returns "
          "the character's `files` (its list), what each gave (`added`: `file`, `clips`, `dropped_channels`, "
-         "`warnings`, and `error` for one that gave nothing now) and its `clips` (each added one with its `file`).",
+         "`by_body`, `warnings`, and `error` for one that gave nothing now) and its `clips` (each added one with its `file`).",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"path", "files"}},

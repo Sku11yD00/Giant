@@ -1483,6 +1483,15 @@ GIANT_TEST("geometry: bad skins are refused; extra weights are cut to four") {
     o.second_skin = true;
     r = import_gltf_memory(skinned_arm(o));
     GIANT_CHECK(!r.ok() && r.error.find("more than one skin") != std::string::npos);
+    // (Its clips can still be had: they move the skeleton, whichever mesh it carries.)
+    const std::filesystem::path two_skins = std::filesystem::temp_directory_path() / "giant_two_skins.glb";
+    {
+        const auto bytes = skinned_arm(o);
+        std::ofstream(two_skins, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    const ImportResult clips_alone = import_gltf_animations(two_skins);
+    std::filesystem::remove(two_skins);
+    GIANT_CHECK(clips_alone.ok() && clips_alone.skinned.has_value() && !clips_alone.skinned->clips.empty());
     o = {};
     o.weights_1 = true;
     r = import_gltf_memory(skinned_arm(o));

@@ -5983,23 +5983,44 @@ Motion" export writes a skeleton and its clip with no mesh. Such a file is
 read by the same importer as the character (`import_fbx_animations`,
 `import_gltf_animations`: a file with no skinned mesh gives its bones, or
 the nodes its animations move and those above them, and its clips), so
-both are in metres with Y up. `anim::map_joints_by_name` matches the
-file's joints to the character's by name, once a file (the first of a
-name the file has twice is used, the rest left out and counted), and
-`anim::retarget` makes each clip the character's as retargeting usually
-goes: the file's rotations on her own build. Every joint's translation and
-scale but the hips' are her rest's (keyed ones dropped: a walk from a rig
-with longer bones does not stretch her limbs); the hips' keyed translation
-is scaled by her rest hips height over the file's (in each one's hips'
-parent units; 1 when either is not usable), so the stride fits her legs.
-A joint the clip leaves unturned is held at the file's rest rotation where
-hers differs; rest rotations that differ between rigs (an A pose against a
-T pose) are not made alike, the turns are applied as they come. A file
-from her own rig gives exactly her own clips (the same rest). Channels of
-joints she lacks are dropped and counted. A file is taken only as an
-animation of her rig: its hips and feet (`find_motion_joints`) named as
-hers, or at least half the joints its clips move named as hers; otherwise
-it is refused (a shared "Armature" alone would have every bone dropped),
+both are in metres with Y up. A file of her own rig is joined by name
+(`anim::map_joints_by_name`, once a file: the first of a name the file has
+twice is used, the rest left out and counted), and `anim::retarget` makes
+each clip the character's: the file's rotations on her own build. Every
+joint's translation and scale but the hips' are her rest's (keyed ones
+dropped: a walk from a rig with longer bones does not stretch her limbs);
+the hips' keyed translation is scaled by her rest hips height over the
+file's (in each one's hips' parent units; 1 when either is not usable). A
+joint the clip leaves unturned is held at the file's rest rotation where
+hers differs. A file from her own rig gives exactly her own clips.
+
+It is her own rig when its hips and feet (`find_motion_joints`) are named as
+hers, or at least half the joints its clips move are, and its bones lie
+along the same axes of their joints (`anim::same_bone_axes`: Mixamo's rig
+written by two programs has the same names and other axes, and its turns
+copied from one to the other fold her up). Any other person's rig is joined
+by what each joint is (`anim::body_parts`, body_roles.h: read from names,
+"mixamorig:LeftForeArm", "lowerarm_l", "DEF-forearm.L" and
+"CC_Base_L_Forearm" alike, and from what hangs from what, so a spine may
+have any number of joints). If that shows one rig under other names, the
+clips are joined as above; else `anim::BodyRetarget` makes them:
+
+- Each rig's standing pose is its rest, or the pose its mesh was bound in
+  where that stands straighter (a file saved in the middle of a move), seen
+  from the body's own axes, so which way a file looks does not matter.
+- Her arms, legs and fingers are turned to point as the file's do in that
+  pose (T against A), her hands by their knuckles; her spine, head and feet
+  are taken as upright and flat in both.
+- A clip's turn of each joint from standing, in model space, is given to
+  hers. A longer or shorter spine shares the turns out along it.
+- The hips go where the file's thighs are, at the scale of her legs, and
+  each knee is bent so the foot goes where the file's does at that scale:
+  feet planted there are planted here.
+
+It is keyed anew at the clip's own rate (24 to 60 a second), one key for
+what never moves. Not yet: her twist joints stay at rest (the forearm's
+roll is the hand's alone), and four-legged rigs are refused. What is
+neither her rig nor a person's whose main joints can be told is refused,
 and so is a file that gives no clip at all. The scene keeps, by the
 character's mesh path, the list of its animation files
 (`Scene::character_animations`, saved as `character_animations` in scene
