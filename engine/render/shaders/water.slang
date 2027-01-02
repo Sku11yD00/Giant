@@ -201,6 +201,8 @@ static const float4 k_lily_deep = float4(0.08, 0.3, 1.5, 2.2); // metres: they r
 // Glowing plankton: what white water gives off by night at its strongest (ten times what a full moon's light on foam
 // gives back).
 static const float3 k_plankton_glow = float3(0.004, 0.05, 0.085);
+static const float k_spark_cell = 0.03125; // metres (a whole number of them where the place wraps): one of it at most to each square of this
+static const float k_spark_turns = 4.0;   // a whole number: how often each flares over the surf's clock
 static const float k_line_from = 0.5;        // m/s: no foam lines on slower water
 static const float k_line_full = 2.0;        // m/s: as many as there are, from here
 static const float k_line_rapids = 0.4;      // rapids this white have no foam lines of their own (fewer and fewer to there)
@@ -655,6 +657,28 @@ float3 wake_at(WaterChop c, float2 xz, float footprint) {
     sum.z = lerp(foam.y * in_square.y, foam.x, in_square.x);
     sum.xy /= sqrt(1.0 + dot(sum.xy, sum.xy) / (k_wake_steep * k_wake_steep));
     return sum;
+}
+
+// How bright glowing plankton is at the world's `at` in water stirred by `lights` (0 to 1), a pixel `footprint` wide:
+// it drifts in clouds, here thick, there none, and close by each is a spark of its own that flares and dies. (About as
+// much light over a few metres however far off it is seen.)
+float plankton_lit(float2 at, float lights, float footprint) {
+    const float clouds = 0.5 * weather_noise(at, 1.1, 131u) + 0.3 * weather_noise(at, 0.31, 137u) + 0.2 * weather_noise(at, 0.09, 139u);
+    const float haze = lights * lights * (3.0 - 2.0 * lights) * lerp(smoothstep(0.36, 0.68, clouds), 0.5, saturate(footprint / 0.6));
+    const float near = saturate(2.0 - footprint / (0.5 * k_spark_cell));
+    float spark = 0.0;
+    if (near > 0.0) {
+        const float2 g = at / k_spark_cell;
+        const int2 cell = int2(floor(g));
+        const uint3 key = uint3(uint(cell.x), uint(cell.y), 149u);
+        const float turn = frac(push.surf_clock * k_spark_turns / k_surf_period + weather_unit(key));
+        const float2 middle = 0.3 + 0.4 * float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u)));
+        const float2 off = (g - floor(g) - middle) / 0.28;
+        const float round = saturate(1.0 - dot(off, off));
+        // (The more it is stirred the more of them: each flares at once and fades over a third of its turn.)
+        spark = weather_unit(key + uint3(0u, 0u, 3u)) < 0.6 * lights ? round * round * saturate(1.0 - 3.0 * turn) * saturate(turn * 20.0) : 0.0;
+    }
+    return haze * lerp(1.0, 0.6, near) + near * 7.0 * spark;
 }
 
 // The ripples on water that is no wind sea, at `xz` (camera-relative; `world` its place in the world, wrapped
@@ -2835,7 +2859,9 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float3 wake = wake_at(fields, p.xz, footprint) * saturate(2.0 - length(i.slope) / 0.4);
         n = normalize(n / max(n.y, 1e-3) - float3(wake.x, 0.0, wake.y));
         wake_foam = wake.z;
-        stirred = saturate(wake.z + max(4.0 * length(wake.xy) - 0.1, 0.0));
+        // (Foam most of all; a wave's face only where it is steep, and never as bright: by the slope alone every ring
+        // of a splash was a clean band of neon, PC water_place16.)
+        stirred = saturate(wake.z + min(1.5 * max(length(wake.xy) - 0.12, 0.0), 0.4));
     }
     // Rain's rings where the sky is open over the water (the cover map's
     // shelter, where it is made; push.rain is 0 with the sky's weather off
@@ -3770,7 +3796,9 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     if (look.plankton > 0.0 && frozen < 1.0) {
         const float dark = sky_on ? sky_night(sky) : 1.0 - saturate(2.0 * dot(f.sun_light.rgb, float3(0.2126, 0.7152, 0.0722)) * saturate(l.y));
         const float lights = max(stirred, max(caps, max(surf_foam, parted_all * saturate(speed / 0.3))) * edge);
-        own += k_plankton_glow * (look.plankton * dark * lights * lights * (3.0 - 2.0 * min(lights, 1.0)) * (1.0 - frozen) * (1.0 - littered));
+        if (lights * dark > 0.001) {
+            own += k_plankton_glow * (look.plankton * dark * plankton_lit(at, saturate(lights), pixel_width) * (1.0 - frozen) * (1.0 - littered));
+        }
     }
     // Ice over it: lit as a rough surface (clear ice darker: the light goes
     // on into the water), a mirror where no snow lies, the sun's glint a

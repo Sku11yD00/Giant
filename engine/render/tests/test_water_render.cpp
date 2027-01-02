@@ -1693,15 +1693,20 @@ GIANT_TEST("water render: d3d12 lily pads lie on a lake's shallows, not its deep
     frame.water_wakes.field[0] = field;
     frame.water_wakes.field[1] = field;
     ++frame.water_wakes.version;
+    double brightest = 0.0, dimmest = 0.0;
     const auto brighter = [&] {
         looks[0].plankton = 0.0f;
         const auto plain = draw();
         looks[0].plankton = 1.0f;
         const auto glowing = draw();
         std::array<double, 2> more{};
+        brightest = 0.0, dimmest = 255.0;
         for (usize i = 0; i + 2 < std::min(plain.size(), glowing.size()); i += 4) {
             more[0] += static_cast<double>(glowing[i]) - static_cast<double>(plain[i]);
-            more[1] += static_cast<double>(glowing[i + 2]) - static_cast<double>(plain[i + 2]);
+            const double blue = static_cast<double>(glowing[i + 2]) - static_cast<double>(plain[i + 2]);
+            more[1] += blue;
+            brightest = std::max(brightest, blue);
+            dimmest = std::min(dimmest, blue);
         }
         return more;
     };
@@ -1711,8 +1716,11 @@ GIANT_TEST("water render: d3d12 lily pads lie on a lake's shallows, not its deep
     frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
     frame.lighting.sky_light = {0.002f, 0.002f, 0.003f};
     const auto night = brighter();
-    std::printf("    plankton in a wake: %.0f red and %.0f blue more by night, %.0f and %.0f by day\n", night[0], night[1], day[0], day[1]);
+    std::printf("    plankton in a wake: %.0f red and %.0f blue more by night, %.0f and %.0f by day; by night from %.0f to %.0f a pixel\n",
+                night[0], night[1], day[0], day[1], dimmest, brightest);
     GIANT_CHECK(night[1] > 10000.0 && night[1] > 2.0 * night[0] && std::abs(day[1]) < 0.05 * night[1]);
+    // (In clouds and sparks: under an even wake no even glow.)
+    GIANT_CHECK(brightest > 3.0 * std::max(dimmest, 1.0));
     device->destroy(target);
 }
 
