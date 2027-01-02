@@ -546,6 +546,16 @@ enum class SeasonTurn : u8 { automatic, evergreen, leaves, grass };
 const char* to_string(SeasonTurn turn);
 std::optional<SeasonTurn> season_turn_from_string(std::string_view name);
 
+// How what glows changes by itself: a failing tube or a flame's embers, a slow breath, a beacon.
+enum class GlowMotion : u8 { steady, flicker, pulse, blink };
+const char* to_string(GlowMotion motion);
+std::optional<GlowMotion> glow_motion_from_string(std::string_view name);
+inline constexpr float k_least_glow_speed = 0.1f;
+inline constexpr float k_most_glow_speed = 4.0f;
+// The share (1 - dip to 1) of its glow it has at `seconds`: a pulse takes 2 s and a blink 1 s at
+// speed 1; `seed` sets flickers apart (the others keep step). Steady: 1.
+float glow_share(GlowMotion motion, float dip, float speed, double seconds, u64 seed);
+
 // Grime and wear laid over a material where it is drawn (the layering GTA VI's art leans on):
 // cheap per-pixel touches that keep many copies of one thing, and one thing's large faces, from
 // looking cloned or factory clean. Automatic: a value not given is the material's surface's
@@ -675,6 +685,16 @@ struct Material {
     // the sun when grown), where a real lash's thin strands cast almost nothing. Contact shadows
     // still darken near them.
     bool casts_shadow = true;
+    // What it gives off (emissive) lights what is round it, as bounce light (true; needs global
+    // illumination). False: it glows itself alone.
+    bool glow_light = true;
+    // Its glow by itself: how it changes (GlowMotion), how far down it goes (0 not at all, 1 out),
+    // how fast (k_least_glow_speed to k_most_glow_speed), and whether it glows only once it is
+    // dark (as Lamp::at_night: signs, windows).
+    GlowMotion glow_motion = GlowMotion::steady;
+    float glow_dip = 1.0f;
+    float glow_speed = 1.0f;
+    bool glow_at_night = false;
     // Glass (windows, bottles, visors, ice): seen through, tinted by the
     // base colour (white: clear), blurred by its roughness, bending what is
     // behind it by `refraction` (0 to 1: a pane 0.05, a bottle 0.5). It

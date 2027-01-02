@@ -111,6 +111,30 @@ GIANT_TEST("editor: undo and redo across a recorded scene swap still apply") {
     GIANT_CHECK(f.state.scene.find(id)->name == "b");
 }
 
+GIANT_TEST("editor: a glow's fields are set, read back and refused out of range") {
+    Fixture f;
+    const Json glow = {{"emissive", {4.0, 2.0, 1.0}}, {"glow_light", false}, {"glow_motion", "pulse"}, {"glow_dip", 0.5}, {"glow_speed", 2.0}, {"glow_at_night", true}};
+    const auto as_set = [&](const world::Material& m) {
+        return !m.glow_light && m.glow_motion == world::GlowMotion::pulse && m.glow_dip == 0.5f && m.glow_speed == 2.0f && m.glow_at_night;
+    };
+    const auto created = f.run("create_entity", glow);
+    GIANT_CHECK(created.ok);
+    const u64 id = created.value["id"].get<u64>();
+    GIANT_CHECK(as_set(f.state.scene.find(id)->material));
+    const Json back = f.run("get_entity", {{"id", id}}).value;
+    for (const auto& [key, value] : glow.items()) {
+        if (key != "emissive") GIANT_CHECK(back[key] == value);
+    }
+    for (const Json& bad : {Json{{"glow_motion", "wobble"}}, Json{{"glow_dip", 1.5}}, Json{{"glow_speed", 0.0}}, Json{{"glow_speed", 9.0}}, Json{{"glow_at_night", 1}}}) {
+        Json args = bad;
+        args["id"] = id;
+        GIANT_CHECK(!f.run("set_entity", args).ok);
+    }
+    GIANT_CHECK(as_set(f.state.scene.find(id)->material));
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"glow_motion", "steady"}}).ok);
+    GIANT_CHECK(f.state.scene.find(id)->material.glow_motion == world::GlowMotion::steady && f.state.scene.find(id)->material.glow_dip == 0.5f);
+}
+
 GIANT_TEST("editor: creating entities fails cleanly when every id is used") {
     Fixture f;
     f.state.scene.reserve_ids_below(world::k_max_entity_id); // one id left

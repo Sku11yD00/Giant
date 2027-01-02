@@ -16,6 +16,7 @@
 #include "voxel_bodies.h"
 #include "voxel_ground.h"
 #include "voxel_lamps.h"
+#include "glow_lights.h"
 #include "foam_pictures.h"
 #include "sea_ice.h"
 #include "water.h"
@@ -399,14 +400,14 @@ gpu::MaterialGrime grime_of(const Material& m, u32 flags) {
     return g;
 }
 
-// A material's glow map and light-through tint (gpu::MaterialGlow): none on glass or the ground.
+// A material's glow map and light-through tint (gpu::MaterialGlow): none on the ground, and glass its glow map alone.
 template <class Descriptor>
 gpu::MaterialGlow glow_of(const Material& m, u32 flags, Descriptor&& descriptor) {
     gpu::MaterialGlow g{{0.0f, 0.0f, 0.0f}, 0u, rhi::k_no_descriptor, rhi::k_no_descriptor, 0u, 0u};
-    if ((flags & (gpu::k_material_terrain | gpu::k_material_glass)) != 0u) return g;
+    if ((flags & gpu::k_material_terrain) != 0u) return g;
     g.emissive_map = descriptor(m.emissive_texture, true);
     g.emissive_dark = m.emissive_mapped && g.emissive_map == rhi::k_no_descriptor ? 1u : 0u;
-    if (m.through_tinted) {
+    if (m.through_tinted && (flags & gpu::k_material_glass) == 0u) {
         g.through_tinted = 1u;
         const auto unit = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 4.0f) : 1.0f; };
         g.through_color[0] = unit(m.through_color.x);
@@ -945,6 +946,8 @@ bool Renderer::init() {
     m_voxel_ground = std::make_unique<VoxelGround>();
     m_land_map = std::make_unique<LandMap>();
     m_voxel_lamp_lists = std::make_unique<VoxelLamps>();
+    m_glow_lights = std::make_unique<GlowLights>();
+    m_glow_bins = std::make_unique<LightBins>();
     m_voxel_body_lists = std::make_unique<VoxelBodies>();
     ShadowDesc shadow_desc;
     shadow_desc.pool_pages = m_desc.shadow_pages;
@@ -6358,11 +6361,24 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         m_gi_withered_before = withered;
         m_gi_fallen_before = fallen;
         m_gi_light_known = true;
+        if (settings.glow_light) {
+            m_glow_lights->find(
+                frame.instances, frame.cells, frame.materials, settings.local_lights ? frame.lights : std::span<const LocalLight>{},
+                m_meshes_version,
+                [this](MeshId id) -> std::shared_ptr<const geometry::ClusterMesh> {
+                    return id < m_meshes.size() && m_meshes[id].live && !skinned(id) ? m_meshes[id].data : nullptr;
+                },
+                [this](const DVec3& lo, const DVec3& hi, std::vector<u32>& out) { m_voxels->over(lo, hi, out); }, frame.view.position);
+            for (const GlowChange& c : m_glow_lights->changes()) m_light_plan->changed(c.lo, c.hi);
+        } else {
+            m_glow_lights->forget();
+        }
         m_light_plan->plan(*m_voxels, m_gi_allowed, m_voxel_body_lists->changes());
         m_voxel_ground->fill(m_light_plan->jobs(), m_voxels->clipmap(), frame.ground);
         m_gi_lit_before[1] = m_gi_lit_before[0];
         m_gi_lit_before[0] = m_light_plan->stats().lit;
     } else {
+        m_glow_lights->forget();
         m_voxel_body_lists->forget();
         m_light_plan->off();
         m_gi_budget->forget();
@@ -8542,6 +8558,27 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 air.land_on = 1;
             }
         }
+        static_assert(k_max_glow_lights == 512, "fog_light.slang's k_most_glows");
+        air.glows = data.frame.descriptor; // (not read with glow_count 0)
+        if (!m_glow_lights->lights().empty()) {
+            bin_lights(m_glow_lights->lights(), frame.view, aspect, frustum, *m_glow_bins);
+            const usize light_bytes = m_glow_bins->lights.size() * sizeof(gpu::Light);
+            const usize cluster_bytes = m_glow_bins->clusters.size() * 4;
+            const rhi::TransientMemory glows =
+                m_glow_bins->lights.empty()
+                    ? rhi::TransientMemory{}
+                    : cmd.allocate(static_cast<u32>(light_bytes + cluster_bytes + std::max<usize>(m_glow_bins->entries.size(), 1) * 4));
+            if (glows.data != nullptr) {
+                std::memcpy(glows.data, m_glow_bins->lights.data(), light_bytes);
+                std::memcpy(glows.data + light_bytes, m_glow_bins->clusters.data(), cluster_bytes);
+                std::memcpy(glows.data + light_bytes + cluster_bytes, m_glow_bins->entries.data(), m_glow_bins->entries.size() * 4);
+                air.glows = glows.descriptor;
+                air.glow_count = static_cast<u32>(m_glow_bins->lights.size());
+                air.glow_offset = glows.offset;
+                air.glow_cluster_offset = glows.offset + static_cast<u32>(light_bytes);
+                air.glow_entry_offset = air.glow_cluster_offset + static_cast<u32>(cluster_bytes);
+            }
+        }
         cmd.barrier(m_depth, rhi::ResourceState::shader_read);
         cmd.barrier(m_air_light, rhi::ResourceState::shader_write);
         cmd.set_pipeline(m_air_light_pass);
@@ -10640,6 +10677,8 @@ void Renderer::copy_streaming_stats() {
     m_stats.gi_ms_per_brick = m_gi_on ? m_gi_budget->ms_per_brick() : 0.0f;
     m_stats.gi_fixed_ms = m_gi_on ? m_gi_budget->fixed_ms() : 0.0f;
     m_stats.gi_lamps = m_gi_on ? m_gi_lamps : 0u;
+    m_stats.glowing = m_glow_lights->glowing();
+    m_stats.glow_lights = static_cast<u32>(m_glow_lights->lights().size());
     m_stats.gi_bodies = m_gi_on ? m_gi_bodies : 0u;
 }
 
@@ -10841,12 +10880,16 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
     bool timed = false;
     // The jobs with the lamps reaching each brick (lamps off: none, their
     // words lit to nothing).
-    if (frame.settings.local_lights && !frame.lights.empty()) m_voxel_lamps_seen = true;
+    if ((frame.settings.local_lights && !frame.lights.empty()) || !m_glow_lights->lights().empty()) m_voxel_lamps_seen = true;
     const bool lamps = lamps_in_voxels();
     std::span<const gpu::LightJob> jobs = m_light_plan->jobs();
     if (lamps) {
-        const std::span<const LocalLight> lit =
-            frame.settings.local_lights ? frame.lights : std::span<const LocalLight>{};
+        std::span<const LocalLight> lit = frame.settings.local_lights ? frame.lights : std::span<const LocalLight>{};
+        if (!m_glow_lights->lights().empty()) {
+            m_voxel_lit_by.assign(lit.begin(), lit.end());
+            m_voxel_lit_by.insert(m_voxel_lit_by.end(), m_glow_lights->lights().begin(), m_glow_lights->lights().end());
+            lit = m_voxel_lit_by;
+        }
         m_voxel_lamp_lists->list(lit, jobs, m_voxels->clipmap(), frame.view.position);
         jobs = m_voxel_lamp_lists->jobs();
     }
@@ -11581,8 +11624,13 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     // (A sun with nothing to show its shadows by, no dust and no shadows of its own, changes nothing.)
     // (With the weather's haze: that pass also tells how much of it is in closed rooms.)
     m_shelter_on = voxels && haze_sheltered(frame) && p.fog_density > 0.0f;
+    // (A glow too far off to light any air that pass covers does not have it run.)
+    const double air_far = static_cast<double>(std::clamp(finite(settings.air_light_distance, 300.0f), 50.0f, 2000.0f));
+    const bool glow_near = std::any_of(m_glow_lights->lights().begin(), m_glow_lights->lights().end(), [&](const LocalLight& l) {
+        return length(l.position - frame.view.position) < air_far + static_cast<double>(l.range);
+    });
     m_air_light_on = settings.air_light && (p.fog_density > 0.0f || dust > 0.0f) &&
-                     (data.light_count != 0 || (sun_shines && (dust > 0.0f || m_shadows_on)) || under > 0.0f ||
+                     (data.light_count != 0 || glow_near || (sun_shines && (dust > 0.0f || m_shadows_on)) || under > 0.0f ||
                       m_shelter_on);
     p.fog_light_far =
         m_air_light_on ? std::clamp(finite(settings.air_light_distance, 300.0f), 50.0f, 2000.0f) : 0.0f;

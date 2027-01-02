@@ -2902,13 +2902,16 @@ float4 far_light(Frame f, Extras extras, uint2 pixel, float3 dir, float mesh_t, 
     const float crown_h = lerp(k_crown_mean, on_wall ? -2.0 - woods.w : woods.w, crown_detail);
     const float wood_sky = !wood ? 1.0 : on_crown ? lerp(k_among_trees, on_wall ? k_wall_sky : 1.0, crown_h)
                          : woods.w < -1.5 ? k_among_trees : 1.0;
-    // The voxel's own light word.
+    // The voxel's own light word, and what it gives off (a far sign's glow).
+    float3 far_glow = float3(0.0, 0.0, 0.0);
     float4 bounce = float4(0.0, 0.0, 0.0, 0.0);
     if (extras.gi_on != 0 && !wood) {
         const uint slot = hit_slot(hit_at, packed, -dir); // (a thin voxel: the face seen)
         const uint lw = write_buffer(extras.gi_light).Load(slot * 4);
         // (With the lamps' light on it: no lamp lights the far field itself.)
-        bounce = light_lit(lw) ? float4(unpack_light(lw) + voxel_lamp(w, slot), 1.0) : bounce;
+        const uint lamp = voxel_lamp_word(w, slot);
+        bounce = light_lit(lw) ? float4(unpack_light(lw) + lamp_light(lamp), 1.0) : bounce;
+        far_glow = lighting_view ? far_glow : lamp_glow(lamp);
     }
     float3 albedo = lighting_view ? k_lighting_albedo : unpack_color(packed);
     // (Far leaves turn with the year too, a tree's width at a time, by the world's place.)
@@ -2944,7 +2947,7 @@ float4 far_light(Frame f, Extras extras, uint2 pixel, float3 dir, float mesh_t, 
     float3 spec_weight;
     float3 spec_light;
     float3 far_diffuse;
-    float3 color = shade(extras, f, world, far_n, albedo, far_rough, far_metal, float3(0.0, 0.0, 0.0), 0.0,
+    float3 color = shade(extras, f, world, far_n, albedo, far_rough, far_metal, far_glow, 0.0,
                          sun, bounce, float4(0.0, 0.0, 0.0, 0.0), 0.0, wood_sky,
                          float3(0.0, 0.0, 0.0),
                          float3(0.0, 0.0, 0.0), one_lobe(), spec_weight, spec_light, far_diffuse);
@@ -3154,15 +3157,15 @@ Shaded shade_bare(Frame f, Extras extras, float4 position, uint2 vis, Hit s, flo
     // (And the upper lid's, over its reflections and ambient light too: Character Creator's shell
     // darkens all the eye under it.)
     occlusion *= 1.0 - eye.lid * (1.0 - dot(eye.lid_color, float3(0.2126, 0.7152, 0.0722)));
-    // Glass (ps_glass shades it): its highlights and reflections alone; its
-    // colour tints what shows through it there.
+    // Glass (ps_glass shades it): its highlights and reflections and what it
+    // gives off (a neon tube, a lamp's globe); its colour tints what shows
+    // through it there.
     const bool glass = (material_flags & k_material_glass) != 0u;
     // (Its metallic is its coating: glass_f0.)
     const float glass_coat = glass ? saturate(metal) : 0.0;
     if (glass) {
         base = float3(0.0, 0.0, 0.0);
         metal = 0.0;
-        emissive = float3(0.0, 0.0, 0.0);
     }
     const float translucency = glass ? 0.0 : asfloat(materials.Load(material_at + 52));
     const bool from_behind = (material_flags & k_material_two_sided) != 0u && dot(s.face_n, from_eye) > 0.0;

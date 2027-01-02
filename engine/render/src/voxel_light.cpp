@@ -116,6 +116,7 @@ void VoxelLight::queue(u32 index) {
 
 void VoxelLight::touched(const VoxelScene& scene) {
     std::erase_if(m_touched, [this](const VoxelBodyChange& c) { return c.until < m_frame; });
+    std::erase_if(m_glowed, [this](const VoxelBodyChange& c) { return c.until < m_frame; });
     m_rebuilt_lately = m_rebuilt_lately * 0.95f + static_cast<float>(scene.rebuilt().size());
     if (m_rebuilt_lately > static_cast<float>(k_voxel_light_touched_most)) {
         return;
@@ -139,29 +140,54 @@ void VoxelLight::touched(const VoxelScene& scene) {
         here.voxel = k_voxel_light_touched_voxel;
         here.first = k_voxel_light_touched_voxel * 0.5;
         here.until = m_frame + k_voxel_light_touched_frames;
-        // Into a box it overlaps, while that stays a place's size.
-        bool held = false;
-        for (VoxelBodyChange& into : m_touched) {
-            const DVec3 lo{std::min(into.lo.x, here.lo.x), std::min(into.lo.y, here.lo.y), std::min(into.lo.z, here.lo.z)};
-            const DVec3 hi{std::max(into.hi.x, here.hi.x), std::max(into.hi.y, here.hi.y), std::max(into.hi.z, here.hi.z)};
-            const bool apart = here.lo.x > into.hi.x || here.hi.x < into.lo.x || here.lo.y > into.hi.y ||
-                               here.hi.y < into.lo.y || here.lo.z > into.hi.z || here.hi.z < into.lo.z;
-            if (!apart && std::max({hi.x - lo.x, hi.y - lo.y, hi.z - lo.z}) <= k_voxel_light_touched_box) {
-                into.lo = lo;
-                into.hi = hi;
-                into.until = here.until;
-                held = true;
-                break;
-            }
+        touch(here);
+    }
+}
+
+// Among the boxes of changes: into one it overlaps, while that stays a place's size.
+void VoxelLight::touch(const VoxelBodyChange& here) {
+    if (!joined(m_touched, here)) {
+        if (m_touched.size() >= k_voxel_light_touched_boxes) {
+            m_touched.erase(std::min_element(m_touched.begin(), m_touched.end(),
+                                             [](const VoxelBodyChange& a, const VoxelBodyChange& b) { return a.until < b.until; }));
         }
-        if (!held) {
-            if (m_touched.size() >= k_voxel_light_touched_boxes) {
-                m_touched.erase(std::min_element(m_touched.begin(), m_touched.end(),
-                                                 [](const VoxelBodyChange& a, const VoxelBodyChange& b) { return a.until < b.until; }));
-            }
-            m_touched.push_back(here);
+        m_touched.push_back(here);
+    }
+}
+
+bool VoxelLight::joined(std::vector<VoxelBodyChange>& boxes, const VoxelBodyChange& here) {
+    for (VoxelBodyChange& into : boxes) {
+        const DVec3 lo{std::min(into.lo.x, here.lo.x), std::min(into.lo.y, here.lo.y), std::min(into.lo.z, here.lo.z)};
+        const DVec3 hi{std::max(into.hi.x, here.hi.x), std::max(into.hi.y, here.hi.y), std::max(into.hi.z, here.hi.z)};
+        const bool apart = here.lo.x > into.hi.x || here.hi.x < into.lo.x || here.lo.y > into.hi.y ||
+                           here.hi.y < into.lo.y || here.lo.z > into.hi.z || here.hi.z < into.lo.z;
+        if (!apart && std::max({hi.x - lo.x, hi.y - lo.y, hi.z - lo.z}) <= k_voxel_light_touched_box) {
+            into.lo = lo;
+            into.hi = hi;
+            into.until = here.until;
+            return true;
         }
     }
+    return false;
+}
+
+void VoxelLight::changed(const DVec3& lo, const DVec3& hi) {
+    VoxelBodyChange here;
+    here.lo = lo;
+    here.hi = hi;
+    here.voxel = k_voxel_light_touched_voxel;
+    here.first = k_voxel_light_touched_voxel * 0.5;
+    here.until = m_frame + k_voxel_light_touched_frames;
+    // (In a list of their own: hundreds of signs that flicker never push out a door that opened. Those that
+    // matter most come first: a later one takes the place only of one not renewed this frame.)
+    if (joined(m_glowed, here)) return;
+    if (m_glowed.size() < k_voxel_light_glowed_boxes) {
+        m_glowed.push_back(here);
+        return;
+    }
+    const auto oldest = std::min_element(m_glowed.begin(), m_glowed.end(),
+                                         [](const VoxelBodyChange& a, const VoxelBodyChange& b) { return a.until < b.until; });
+    if (oldest->until < here.until) *oldest = here;
 }
 
 void VoxelLight::drop(std::deque<u32>& soon, u8 as) {
@@ -187,6 +213,7 @@ void VoxelLight::jumped(const DVec3& eye) {
 
 void VoxelLight::off() {
     m_touched.clear();
+    m_glowed.clear();
     m_jump = {};
     m_jumping = false;
     drop(m_world, 3);
@@ -213,6 +240,7 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
         std::fill(m_stamp.begin(), m_stamp.end(), 0u);
         std::fill(m_cleared.begin(), m_cleared.end(), 0u);
         m_touched.clear();
+        m_glowed.clear();
         m_jump = {};
         m_frame = 1;
     }
@@ -253,6 +281,7 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
     m_changes.assign(body_changes.begin(), body_changes.end());
     const usize world = m_changes.size();
     m_changes.insert(m_changes.end(), m_touched.begin(), m_touched.end());
+    m_changes.insert(m_changes.end(), m_glowed.begin(), m_glowed.end());
     if (jump) m_changes.push_back(m_jump);
     const std::span<const VoxelBodyChange> changes = m_changes;
     const auto add = [&](u32 i) {

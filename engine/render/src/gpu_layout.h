@@ -274,9 +274,12 @@ struct Light {
     u32 boxed;
     float box_lo[3];
     float box_hi[3];
-    float pad[2];
+    u32 glow; // a glowing surface's (LocalLight::glow; voxel_light.slang alone reads it)
+    float pad;
 };
 static_assert(sizeof(Light) == 112);
+inline constexpr u32 k_light_glows_together = 2; // Light::glow: several glowing surfaces as one light, which lies on none of them
+inline constexpr u32 k_lamp_entry_own = 0x80000000u; // a brick's lamp entry (src/voxel_lamps.h): for the glow of its own voxels alone, its light is in another's
 
 // A local light's shadow tiles (src/local_shadows.h): the first tile (a
 // spot has one, a point light six: +x, -x, +y, -y, +z, -z), which are
@@ -1320,8 +1323,14 @@ struct FogLightPush {
     float land_x;
     float land_z;
     u32 land_on; // 1: the camera is under the ground (only the fog over the land is lit)
+    // What glows (src/glow_lights.h), binned as the lamps are: LocalLights' buffer, count and offsets.
+    u32 glows;
+    u32 glow_count;
+    u32 glow_offset;
+    u32 glow_cluster_offset;
+    u32 glow_entry_offset;
 };
-static_assert(sizeof(FogLightPush) == 52);
+static_assert(sizeof(FogLightPush) == 72);
 
 // air_shelter.slang's push.
 struct ShelterPush {
