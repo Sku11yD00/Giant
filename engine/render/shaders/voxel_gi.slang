@@ -38,17 +38,36 @@ float3 face_normal(uint packed, float3 toward) {
 // The same for a march's hit (`hit_at`: pool index * 512 + voxel).
 uint hit_slot(uint hit_at, uint packed, float3 toward) { return face_slot(hit_at >> 9, hit_at & 511u, packed, toward); }
 
-// What a voxel sends back (voxel_seen, with its glow), worked out once when its brick is lit: a word a voxel
-// between the light words and own_light's bytes, for reflections, which else read and work out three words for
-// each of the eight voxels round every sample. A light word's layout, without the sun bit; 0: nothing there.
-// k_seen_asks: not stored (not lit yet, or by more than the voxel: water by the way it is looked at, a thin
-// voxel by its face, a far wood and leaves by how full and how bare they are): worked out as before.
-static const uint k_seen_asks = 0x80000000u;
-static const uint k_light_brick_bytes = k_light_slots * 4u + k_brick_voxels * 4u + k_light_slots;
-uint seen_from(RWByteAddressBuffer light) { // where the words start
-    uint bytes;
-    light.GetDimensions(bytes);
-    return bytes / k_light_brick_bytes * (k_light_slots * 4u);
+// What a voxel sends back (voxel_seen, with its glow), worked out once when its brick is lit, for reflections,
+// which else read and work out three words for each of the eight voxels round every sample. Kept in the voxel's
+// second slot, its back face's, which only a thin voxel has: a word with no exponent where a light word has its
+// own (so "not lit" to whoever took it for one), but RGB in 8 bits each and another exponent e in bits 24 to 26
+// and 31 (m / 256 * 2^(e - 12)). 0: not stored (not lit since it was built, darker or brighter than it holds, or
+// by more than the voxel: water by the way it is looked at, a thin voxel by its face, a far wood and leaves by
+// how full and how bare they are): worked out as it was. k_seen_empty: nothing there.
+static const uint k_seen_empty = 1u;
+static const uint k_seen_exponent = 0x87000000u;
+static const float k_seen_least = 1.0 / 16384.0; // (32 steps at the lowest exponent)
+static const float k_seen_most = 7.98;
+static const uint k_clear_seen = 0x80000000u; // in cs_clear's list: a brick built again in place, only these words of it
+bool seen_word(uint w) { return ((w >> 27) & 15u) == 0u && (w & k_seen_exponent) != 0u; }
+uint pack_seen(float3 c) {
+    const float3 v = max(c, float3(0.0, 0.0, 0.0));
+    const float peak = max(v.x, max(v.y, v.z));
+    if (!(peak >= k_seen_least && peak < k_seen_most)) {
+        return 0u; // (and NaN)
+    }
+    uint e = 1u;
+    [loop]
+    while (e < 15u && peak >= 255.5 / 256.0 * exp2(float(e) - 12.0)) {
+        ++e;
+    }
+    const uint3 m = min(uint3(floor(v * (256.0 / exp2(float(e) - 12.0)) + 0.5)), uint3(255u, 255u, 255u));
+    return m.x | (m.y << 8) | (m.z << 16) | ((e & 7u) << 24) | ((e >> 3) << 31);
+}
+float3 unpack_seen(uint w) {
+    const uint e = ((w >> 24) & 7u) | ((w >> 31) << 3);
+    return float3(float(w & 255u), float((w >> 8) & 255u), float((w >> 16) & 255u)) * (exp2(float(e) - 12.0) / 256.0);
 }
 bool seen_stored(uint packed) {
     return !thin_voxel(packed) && !water_voxel(packed) && !cut_voxel(packed) && voxel_turn(packed) != k_turn_leaves;
@@ -934,9 +953,8 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, 
 static bool g_smooth_reflections = true;
 // RenderSettings::quick_reflections (shading's own; the water's mirror is never rough enough for it).
 static bool g_quick_reflections = false;
-// RenderSettings::stored_reflections: voxels' light read as their seen words (seen_from; trace_reflection sets where).
+// RenderSettings::stored_reflections (shading's own too): voxels' light read as their seen words (pack_seen).
 static bool g_stored_reflections = false;
-static uint g_seen_from = 0u;
 
 // What a reflection's sample at camera-relative `p` meets on `level` (voxels_around for
 // reflections): the 2 x 2 x 2 voxels round the point, weighted by distance, so a ray passing close
@@ -1020,12 +1038,12 @@ bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, 
         const int3 local = v & 7;
         const uint at = uint(local.x + 8 * (local.y + 8 * local.z));
         if (g_stored_reflections) {
-            const uint seen = light.Load(g_seen_from + (index * k_brick_voxels + at) * 4);
-            if (seen == 0u && !known) {
-                continue; // (empty as of its brick's last light)
+            const uint seen = light.Load(light_slot(index, at, true) * 4);
+            if (seen == k_seen_empty && !known) {
+                continue;
             }
-            if ((seen & ~k_seen_asks) != 0u) {
-                met += wt * float4(unpack_light(seen), 1.0);
+            if (seen_word(seen)) {
+                met += wt * float4(unpack_seen(seen), 1.0);
                 continue;
             }
         }
@@ -1095,7 +1113,6 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
     const float4 ground = float4(n, dot(n, p) + 0.5 * own);
     float3 color = float3(0.0, 0.0, 0.0);
     float a = 0.0;
-    g_seen_from = g_stored_reflections ? seen_from(light) : 0u;
     const bool quick = g_quick_reflections && cone_tan > k_quick_from;
     // (What is taken is cut off at `most` exactly: a ray a hair's breadth under it takes next to
     // nothing more, so where cones end is no line across a floor.)
@@ -1183,12 +1200,12 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
                 filled = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
             }
             if (filled) {
-                const uint seen = g_stored_reflections ? light.Load(g_seen_from + (index * k_brick_voxels + voxel) * 4) : k_seen_asks;
-                const bool stored = (seen & ~k_seen_asks) != 0u; // (0: built since its brick was last lit)
+                const uint seen = g_stored_reflections ? light.Load(light_slot(index, voxel, true) * 4) : 0u;
+                const bool stored = seen_word(seen);
                 const uint packed = stored ? 0u : pool.Load(index * k_brick_bytes + 64 + voxel * 4);
                 if (stored) {
                     const float part = min((1.0 - a) * k_reflection_alpha * fade, most - a);
-                    color += part * unpack_light(seen);
+                    color += part * unpack_seen(seen);
                     a += part;
                 } else if ((w.stand_ins & k_no_water) == 0u || !water_voxel(packed)) {
                     const uint slot = face_slot(index, voxel, packed, -dir);

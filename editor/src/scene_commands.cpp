@@ -1625,7 +1625,7 @@ Json render_settings_json(const EditorState& state) {
                 {"soft_reach", s.shadow_soft_reach},
                 {"previous", s.shadow_previous}, {"current_weight", s.shadow_current_weight}}},
               {"gi",
-               {{"on", s.gi}, {"lit", s.gi_lit}, {"cleared", s.gi_cleared}, {"waiting", s.gi_waiting},
+               {{"on", s.gi}, {"lit", s.gi_lit}, {"cleared", s.gi_cleared}, {"waiting", s.gi_waiting}, {"stored_reflections", s.stored_reflections},
                 {"allowed", s.gi_allowed}, {"ms_per_brick", s.gi_ms_per_brick}, {"fixed_ms", s.gi_fixed_ms}, {"lamps", s.gi_lamps},
                 {"glowing", s.glowing}, {"glow_lights", s.glow_lights},
                 {"bodies", s.gi_bodies}}},

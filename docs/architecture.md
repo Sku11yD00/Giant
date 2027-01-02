@@ -16946,12 +16946,15 @@ reflections are as sharp moving as standing still.
   At 0.7 it saves 0.5 and 0.9, but blurred edges get firmer and faint shapes go. What it takes is cut off at exactly that much: with a step taken whole or not at all a line
   ran across the floor where cones ended one step sooner. (The four voxels of the
   tetrahedron round a sample in place of the eight save more, and
-  turn a round highlight on a matt chest into a hexagon.) What a voxel sends back is worked out
-  once, where its light word is stored, and kept as a word a voxel between the light words and their
-  last bytes (`seen_from`; 2 KiB a brick: 64, 96 or 128 MiB as the card has under 10, under 20 or more
-  GiB), so a corner is one read in place of three and no working out (`stored_reflections`). Water, thin
-  voxels, leaves, far woods and bricks not lit yet say so in their word (`k_seen_asks`) and are worked out
-  at the sample; a moving sun shows as the bricks are lit again.
+  turn a round highlight on a matt chest into a hexagon.) What a voxel sends
+  back is worked out once, where its light word is stored, and kept in its second slot (`pack_seen`), which
+  only a thin voxel's back face uses: no memory more, and a corner is one read in place of three and no
+  working out (`stored_reflections`; 0.1 to 0.2 ms of 2.3 to 3.5 at 1080p, 0.3 in a room, a 5090). Water,
+  thin voxels, leaves, far woods, voxels darker or brighter than the word holds and bricks not lit yet have
+  none and are worked out at the sample. Bricks built again in place lose theirs in the same frame
+  (`VoxelLight::unseen`), so a wall gone is gone from the floor too. A sun on its way shows as the
+  bricks are lit again; where the light jumps (the clock set) all is worked out at the sample until the
+  round came by every brick (`seen_as_now`).
 - Screen space (`reflect.slang`, `screen_space_reflections`): shading
   writes radiance before exposure (rgba16 float), and for glossy pixels
   the reflection's weight (Fresnel times the roughness fades, 10:10:10)

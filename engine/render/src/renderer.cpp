@@ -7802,6 +7802,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // Reflections (lit views): voxel cones need the lit voxel world.
     const bool reflections = settings.reflections && lit_view;
     const bool voxel_reflections = reflections && gi;
+    // (While bricks are lit by another hour than this, as the clock was set: worked out with the sun as it is.)
+    const bool stored_reflections = voxel_reflections && settings.stored_reflections && m_light_plan->seen_as_now();
+    m_stats.stored_reflections = stored_reflections;
     // (Not in the shadow views, which show the sun lookup's own working and no light.)
     const bool shadow_view = settings.debug_view == DebugView::shadow_search || settings.debug_view == DebugView::shadow_filter;
     const bool screen_reflections = reflections && settings.screen_space_reflections && !shadow_view;
@@ -8202,7 +8205,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     extras.reflect_on = (voxel_reflections ? 1u : 0u) | (screen_reflections ? 2u : 0u) | (glossy_reflections ? 4u : 0u) |
                         (settings.smooth_reflections ? 8u : 0u) | (settings.planar_water_cone ? 16u : 0u) | // (16: water.slang's alone)
-                        (settings.quick_reflections ? 32u : 0u) | (settings.stored_reflections ? 64u : 0u);
+                        (settings.quick_reflections ? 32u : 0u) | (stored_reflections ? 64u : 0u);
     extras.sky_params = sky || cover_alone ? sky_params.descriptor : data.frame.descriptor;
     extras.sky_params_offset = sky || cover_alone ? sky_params.offset : 0u;
     if (cover_alone) extras.grime_on |= 2u; // (sky_on 0, but its params hold the cover map)
@@ -10756,9 +10759,7 @@ bool Renderer::ensure_voxel_light() {
         rhi::BufferDesc desc;
         // Two slots a voxel (voxel_gi.slang's light_slot): a thin voxel's light for each face. A word each, and at
         // the end a byte each: how bright the face was by its brick alone (voxel_light.slang's own_light).
-        // Between them a word a voxel: what it sends back, worked out (voxel_gi.slang's seen_word; 96 MiB
-        // of a 12 GB card).
-        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * (2 * (4 + 1) + 4);
+        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * 2 * (4 + 1);
         desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
         desc.name = "voxel light";
         m_voxel_light = m_device.create_buffer(desc);
@@ -10948,6 +10949,7 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
     // ("gi" times the lighting alone, as the bricks a frame are held to it: not the new bricks'
     // clears, as many as the voxel world placed, a plain fill before it.)
     const std::span<const u32> clears = m_light_plan->clears();
+    const std::span<const u32> unseen = m_light_plan->unseen();
     bool timed = false;
     // The jobs with the lamps reaching each brick (lamps off: none, their
     // words lit to nothing).
@@ -10973,7 +10975,7 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
     }
     if (data.voxel_levels.data == nullptr) {
         m_light_plan->lost(); // out of memory: nothing lit, the clears again next time
-    } else if (!clears.empty() || !jobs.empty()) {
+    } else if (!clears.empty() || !unseen.empty() || !jobs.empty()) {
         gpu::LightPush push{};
         push.frame = data.frame.descriptor;
         push.frame_offset = data.frame.offset;
@@ -11037,24 +11039,23 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
                 push.lamp_entries_offset = up.offset + static_cast<u32>(light_bytes);
             }
         }
-        if (!clears.empty()) {
-            const rhi::TransientMemory list = cmd.upload_array(clears);
+        for (const std::span<const u32> cleared : {clears, unseen}) {
+            if (cleared.empty()) continue;
+            const rhi::TransientMemory list = cmd.upload_array(cleared);
             if (list.data == nullptr) {
                 m_light_plan->lost();
                 return false; // bricks not cleared would read another brick's light
             }
-            {
-                cmd.set_pipeline(m_light_clear);
-                push.jobs = list.descriptor;
-                for (usize first = 0; first < clears.size(); first += 65535) { // groups per dimension
-                    push.jobs_offset = list.offset + static_cast<u32>(first * 4);
-                    push.count = static_cast<u32>(std::min<usize>(clears.size() - first, 65535));
-                    cmd.push(push);
-                    cmd.dispatch(voxel::k_brick_voxels / 4 / 64, push.count);
-                }
-                cmd.barrier(m_voxel_light, rhi::ResourceState::shader_write); // cleared before lit
-                if (lamps) cmd.barrier(m_voxel_lamps, rhi::ResourceState::shader_write);
+            cmd.set_pipeline(m_light_clear);
+            push.jobs = list.descriptor;
+            for (usize first = 0; first < cleared.size(); first += 65535) { // groups per dimension
+                push.jobs_offset = list.offset + static_cast<u32>(first * 4);
+                push.count = static_cast<u32>(std::min<usize>(cleared.size() - first, 65535));
+                cmd.push(push);
+                cmd.dispatch(voxel::k_brick_voxels / 4 / 64, push.count);
             }
+            cmd.barrier(m_voxel_light, rhi::ResourceState::shader_write); // cleared before lit
+            if (lamps) cmd.barrier(m_voxel_lamps, rhi::ResourceState::shader_write);
         }
         cmd.begin_timing("gi");
         timed = true;

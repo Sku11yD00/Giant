@@ -4989,10 +4989,78 @@ GIANT_TEST("render: d3d12 a block mirrored in a rough floor is a soft glow, not 
             const int most = apart(anew, stored, sum);
             std::printf("stored reflections, a floor %.2f rough%s: %d levels off at most, %.4f on average\n", static_cast<double>(roughness),
                         moved ? ", the sun moved" : "", most, static_cast<double>(sum) / static_cast<double>(size));
+            GIANT_CHECK(renderer->last_stats().stored_reflections);
             GIANT_CHECK(most <= 2);
             GIANT_CHECK(sum < static_cast<long long>(size) / 10);
         }
     }
+    // The same of a block that glows, and in starlight (the eye's exposure of 2^8).
+    for (const bool night : {false, true}) {
+        const Lighting day = frame.lighting;
+        if (night) {
+            frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+            frame.lighting.sky_light = frame.lighting.ground_light = {0.0015f, 0.0018f, 0.0025f};
+            frame.lighting.exposure = 256.0f;
+        } else {
+            materials[1].emissive = {0.6f, 1.2f, 0.2f};
+        }
+        frame.settings.stored_reflections = false;
+        const auto anew = settled(true);
+        frame.settings.stored_reflections = true;
+        const auto stored = settled(true);
+        const int most = apart(anew, stored, sum);
+        const int shown = anew.empty() ? 0 : int{*std::max_element(anew.begin() + static_cast<std::ptrdiff_t>(size) * 2 / 3, anew.end() - 4)};
+        std::printf("stored reflections, %s: %d levels off at most, %.4f on average (up to %d shown)\n", night ? "starlight" : "a glowing block", most,
+                    static_cast<double>(sum) / static_cast<double>(size), shown);
+        GIANT_CHECK(renderer->last_stats().stored_reflections);
+        GIANT_CHECK(most <= 2);
+        materials[1].emissive = {0.0f, 0.0f, 0.0f};
+        frame.lighting = day;
+    }
+    // A wall gone is gone from the floor before its bricks are lit again, and a new one there: a brick
+    // lit a frame, the block moved and another colour, both ways at once after it.
+    const auto once = [&](bool kept) {
+        frame.settings.stored_reflections = kept;
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd != nullptr) {
+            renderer->render(*cmd, target, frame);
+            device->end_frame();
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    for (const float roughness : {0.5f, 0.2f}) {
+        materials[0].roughness = roughness;
+        frame.settings.gi_bricks_per_frame = 4096;
+        const auto before = settled(true);
+        frame.settings.gi_bricks_per_frame = 1;
+        const Instance was = instances[1];
+        instances[1].position.x += roughness > 0.3f ? 1.5 : -1.5;
+        materials[1].base_color = roughness > 0.3f ? Vec3{0.8f, 0.05f, 0.05f} : Vec3{0.05f, 0.8f, 0.05f};
+        auto stored = once(true);
+        for (int i = 0; i < 20 && renderer->last_stats().voxel_pending > 0; ++i) stored = once(true);
+        GIANT_CHECK(renderer->last_stats().stored_reflections && renderer->last_stats().gi_waiting > 1);
+        const auto anew = once(false);
+        GIANT_CHECK(renderer->last_stats().gi_waiting > 0);
+        if (before.size() != size || stored.size() != size || anew.size() != size) break;
+        // (The floor's rows under the block: what it mirrors.)
+        const auto floor_apart = [&](const std::vector<u8>& a, const std::vector<u8>& b) {
+            int most = 0;
+            for (usize i = usize{44} * k_w * 4; i < size; ++i) most = std::max(most, std::abs(int{a[i]} - int{b[i]}));
+            return most;
+        };
+        const int changed = floor_apart(before, anew), most = floor_apart(anew, stored);
+        std::printf("stored reflections, a block moved over a floor %.2f rough: %d levels changed, %d off between the two ways\n",
+                    static_cast<double>(roughness), changed, most);
+        GIANT_CHECK(changed > 12);
+        GIANT_CHECK(most <= 4);
+        instances[1] = was;
+    }
+    // The clock set: worked out with the new sun at once.
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.9f, 0.3f, -0.2f});
+    once(true);
+    GIANT_CHECK(renderer->last_stats().reflections && !renderer->last_stats().stored_reflections);
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);

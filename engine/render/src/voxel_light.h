@@ -3,8 +3,8 @@
 //
 // The light pool sits beside the voxel world's brick pool: two u32 slots per
 // voxel (voxel::pack_light; the second a thin voxel's back face's), brick after
-// brick, in the same pool indices, after them all a word a voxel (what it sends back, voxel_gi.slang's seen_from),
-// then a byte a slot (voxel_light.slang's own_light).
+// brick, in the same pool indices, and after them all a byte a slot (voxel_light.slang's own_light). In the
+// second slot of a voxel that is not thin: what it sends back (voxel_gi.slang's pack_seen).
 // The GPU lights a budgeted number of bricks a frame (voxel_light.slang);
 // this picks them:
 // - a brick just put in a pool index is first cleared to "not lit" (what
@@ -148,6 +148,12 @@ public:
     void lost();
 
     std::span<const u32> clears() const { return m_clears; }       // pool indices
+    // Bricks built again in place: what their voxels were seen as is to be forgotten before they are
+    // lit (cs_clear's k_clear_seen; `placed` ones are among clears()).
+    std::span<const u32> unseen() const { return m_unseen; } // pool indices, each with the top bit
+    // Every brick in the pool was lit since the light outside last jumped (or GI came on): what
+    // voxels send back as stored is no other hour's.
+    bool seen_as_now() const { return m_behind == 0; }
     std::span<const gpu::LightJob> jobs() const { return m_jobs; }
     std::span<gpu::LightJob> jobs() { return m_jobs; } // (their `ground` is filled after plan(): VoxelGround)
     const VoxelLightStats& stats() const { return m_stats; }
@@ -165,6 +171,7 @@ private:
     u64 m_seen = 0;         // the voxel world's placements() as of the last plan
     u64 m_seen_before = 0;  // ...and as of the one before it (lost())
     std::vector<u32> m_clears;
+    std::vector<u32> m_unseen;
     std::vector<gpu::LightJob> m_jobs;
     std::deque<u32> m_urgent;  // pool indices to light before the round
     std::deque<u32> m_soon_first; // pool indices to light after those, before the round (bodies changed there): the bricks coarse for a box they are in
@@ -181,6 +188,7 @@ private:
     std::vector<u32> m_cleared; // per pool index: the plan() that last cleared it
     u32 m_frame = 0;
     u32 m_cursor = 0;          // the round's next pool index
+    u32 m_behind = 0;          // pool indices the round has still to come by since the light jumped
     VoxelLightStats m_stats;
 };
 

@@ -818,7 +818,8 @@ LOD error in pixels, debug view (`lit`, `clusters`, `lod_levels`, `triangles`, `
   filled, the rest taken as more of the same, with `smooth_reflections`; false: traced to the end,
   slower, to compare with)
 - `stored_reflections` (default true: voxel reflections read what each voxel sends back as worked out when it
-  was last lit; false: worked out at every sample, slower, the same picture, to compare with)
+  was last lit, in shading, not in the water's own cone; false: worked out at every sample, slower, the same
+  picture, to compare with; `last_frame.gi.stored_reflections` is false too while the light just jumped)
 - `reflections` (glossy surfaces reflect the lit voxel world, default on: lit views, needs `gi`)
 - `screen_space_reflections` (sharp reflections from the image itself where what they meet is on
   screen, default on)
