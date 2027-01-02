@@ -124,6 +124,9 @@ std::vector<float> bond_capacity(std::span<const StressBond> bonds, std::span<co
 // `alive`. The weighing lets a storey hang by its floors from the house beside it where enough
 // joints share the pull; nothing built does, so the storeys over a blown-out corner are let go by this.
 constexpr float k_hangs_free = 1.0e30f;
+// In `cut`: a contact that gave under its load. Nothing hangs by it, but what lies on it lies there still: a
+// wall cracked all over its door stands (any other but 0: the contact is no more).
+constexpr u8 k_cracked = 3;
 std::vector<float> overhang(std::span<const StressBlock> blocks, std::span<const StressBond> bonds, std::span<const u8> alive = {},
                              std::span<const u8> cut = {}, const Vec3& down = {0.0f, -1.0f, 0.0f});
 // And how far each may: k_hangs_more times what it does in the whole thing (`whole`, from overhang), or
@@ -131,5 +134,12 @@ std::vector<float> overhang(std::span<const StressBlock> blocks, std::span<const
 constexpr float k_hangs_more = 1.25f;
 std::vector<float> may_hang(std::span<const StressBlock> blocks, std::span<const StressBond> bonds, std::span<const float> whole,
                             float safety = 1.0f, std::span<const float> holds = {});
+// Which blocks are let go for it (1): those more than k_hang_slack past what they may (two rooms built alike must
+// not differ by the last bit of a float), where they hang together with one that is k_hang_well past it. The way
+// out to a block goes from middle to middle through pieces of all shapes, and a stone or two out of the wall
+// below makes it a little longer: no slab drops one piece of its middle for that.
+constexpr float k_hang_slack = 0.25f;
+constexpr float k_hang_well = 1.5f;
+std::vector<u8> hangs_too_far(std::span<const StressBond> bonds, std::span<const float> hangs, std::span<const float> may);
 
 } // namespace giant::sim

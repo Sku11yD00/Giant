@@ -5306,8 +5306,13 @@ way, measured level, through the contacts to one that stands. A piece may hang
 plaster and glass 2, wood 5, steel 8; the most among its joints, each the weaker
 material of its two pieces; times the kit's `hold`), or a quarter more than it
 does in the whole building where that is more (`sim::may_hang`: a bridge's
-deck, a balcony, a wide hall's floor stay as built). What hangs further by
-`k_hang_slack` (25 cm) is let go where it meets what may stay
+deck, a balcony, a wide hall's floor stay as built). A contact that gave under
+its load is no way out, but what lies on it stands there still (`k_cracked`): a
+wall cracked all over the hole in it goes on bearing its floor. What hangs further by
+`k_hang_slack` (25 cm), and together with something `k_hang_well` (1.5 m) past it
+(`sim::hangs_too_far`: the way goes from middle to middle through pieces of all
+shapes, and a stone out of the wall below makes it a little longer: no slab drops one
+piece of its middle for that), is let go where it meets what may stay
 (`Broken::k_let_go` on those bonds: no hinge of bent steel holds it there, it
 comes down), and the rest stands as a ragged stub: a layer each weighing,
 where what is behind it then hangs too far in its turn. Not under a hand's push

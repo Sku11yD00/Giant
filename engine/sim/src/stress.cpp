@@ -488,7 +488,7 @@ std::vector<float> overhang(std::span<const StressBlock> blocks, std::span<const
     const auto lives = [&](u32 i) { return i < n && (alive.empty() || (i < alive.size() && alive[i] != 0)); };
     std::vector<u32> first(n + 1, 0);
     const auto usable = [&](usize k) {
-        return (k >= cut.size() || cut[k] == 0) && bonds[k].a != bonds[k].b && lives(bonds[k].a) && lives(bonds[k].b);
+        return (k >= cut.size() || cut[k] == 0 || cut[k] == k_cracked) && bonds[k].a != bonds[k].b && lives(bonds[k].a) && lives(bonds[k].b);
     };
     for (usize k = 0; k < bonds.size(); ++k) {
         if (!usable(k)) continue;
@@ -514,8 +514,9 @@ std::vector<float> overhang(std::span<const StressBlock> blocks, std::span<const
         // (Not edge to edge: two pieces that only touch along a line bear nothing on each other.)
         const float least = std::min(std::fabs(b.size[(b.axis + 1u) % 3u]), std::fabs(b.size[(b.axis + 2u) % 3u]));
         const bool lies = b.axis < 3 && std::fabs(b.axis == 0 ? up.x : b.axis == 1 ? up.y : up.z) > 0.7f && least >= k_stands_on;
-        ways[next[b.a]++] = {b.b, level, lies && rise > 1.0e-3f};
-        ways[next[b.b]++] = {b.a, level, lies && rise < -1.0e-3f};
+        const float way = k < cut.size() && cut[k] == k_cracked ? k_hangs_free : level;
+        ways[next[b.a]++] = {b.b, way, lies && rise > 1.0e-3f};
+        ways[next[b.b]++] = {b.a, way, lies && rise < -1.0e-3f};
     }
     std::vector<u32> walk;
     for (u32 i = 0; i < n; ++i) {
@@ -565,6 +566,35 @@ std::vector<float> may_hang(std::span<const StressBlock> blocks, std::span<const
     }
     for (usize i = 0; i < out.size() && i < whole.size(); ++i) {
         out[i] = whole[i] >= k_hangs_free ? k_hangs_free : std::max(out[i], k_hangs_more * whole[i]);
+    }
+    return out;
+}
+
+std::vector<u8> hangs_too_far(std::span<const StressBond> bonds, std::span<const float> hangs, std::span<const float> may) {
+    const usize n = std::min(hangs.size(), may.size());
+    const auto past = [&](u32 i, float by) { return i < n && hangs[i] < k_hangs_free && hangs[i] > may[i] + by; };
+    std::vector<u8> out(hangs.size(), 0);
+    std::vector<u32> walk;
+    for (u32 i = 0; i < n; ++i) {
+        if (!past(i, k_hang_well)) continue;
+        out[i] = 1;
+        walk.push_back(i);
+    }
+    if (walk.empty()) return out;
+    std::vector<std::vector<u32>> next(n); // (few hang so: only theirs)
+    for (const StressBond& b : bonds) {
+        if (b.a == b.b || !past(b.a, k_hang_slack) || !past(b.b, k_hang_slack)) continue;
+        next[b.a].push_back(b.b);
+        next[b.b].push_back(b.a);
+    }
+    while (!walk.empty()) {
+        const u32 i = walk.back();
+        walk.pop_back();
+        for (const u32 j : next[i]) {
+            if (out[j] != 0) continue;
+            out[j] = 1;
+            walk.push_back(j);
+        }
     }
     return out;
 }

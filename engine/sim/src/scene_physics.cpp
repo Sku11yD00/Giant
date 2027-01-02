@@ -328,7 +328,6 @@ constexpr u64 k_strain_steps = 5;
 // up to k_give_passes of them in the steps of one (k_quick_steps each at least).
 constexpr float k_give_at_once = 2.0f;
 constexpr u64 k_quick_steps = 2;
-constexpr float k_hang_slack = 0.25f; // metres over what it may hang (stress.h) before it is let go
 constexpr u32 k_give_passes = 6;
 // Fewer for a large building, by its pieces (the answer is waited for at its step): 6 up to 1,000 pieces,
 // 3 at 2,000, 2 at 3,000 and one over that, as before.
@@ -5300,13 +5299,17 @@ usize ScenePhysics::settle_strains() {
                     if (!upright) own_may = sim::may_hang(frame->blocks, bonds, overhang(frame->blocks, bonds, {}, apart, down), hold, frame->holds);
                     const std::vector<float>& may = upright ? frame->may_hang(hold) : own_may;
                     // (Upright within a degree or two: measured as the whole was, straight down.)
-                    const std::vector<float> hangs = overhang(frame->blocks, bonds, alive, parted(), upright ? Vec3{0.0f, -1.0f, 0.0f} : down);
+                    // (What gave under its load still bears what lies on it: k_cracked.)
+                    std::vector<u8> gone = apart;
+                    for (usize k = 0; k < cuts.size() && k < gone.size(); ++k) {
+                        if (gone[k] == 0 && cuts[k] != 0) gone[k] = cuts[k] == Broken::k_let_go ? u8{1} : k_cracked;
+                    }
+                    const std::vector<float> hangs = overhang(frame->blocks, bonds, alive, gone, upright ? Vec3{0.0f, -1.0f, 0.0f} : down);
                     job->let_go = job->gives.size();
-                    // (k_hang_slack over: a room one module wide must not go by the last bit of a float.)
-                    const auto far = [&](u32 i) { return hangs[i] < k_hangs_free && hangs[i] > may[i] + k_hang_slack; };
+                    const std::vector<u8> far = hangs_too_far(bonds, hangs, may);
                     for (usize k = 0; k < frame->bonds.size(); ++k) {
                         const StressBond& b = frame->bonds[k];
-                        if (alive[b.a] == 0 || alive[b.b] == 0 || far(b.a) == far(b.b)) continue;
+                        if (alive[b.a] == 0 || alive[b.b] == 0 || far[b.a] == far[b.b]) continue;
                         if (k < cuts.size() && cuts[k] != 0) {
                             job->lets.push_back(static_cast<u32>(k)); // (gave under its load before: the rest of the seam goes now)
                             continue;
