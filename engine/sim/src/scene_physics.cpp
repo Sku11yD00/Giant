@@ -1144,7 +1144,7 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
                 m_perched.erase(on);
             }
             if (t.dynamic) m_physics.set_velocity(t.body, {}, {});
-            else if (!t.kinematic && m_lifting) m_physics.lift_out_of(t.body); // (raised into what lay on it: that goes on top)
+            else if (!t.kinematic && m_lifting && t.look.kit.empty()) m_physics.lift_out_of(t.body); // (raised into what lay on it: that goes on top)
         }
         t.look.transform = e->transform;
         move_wait(id, e->transform.position);
@@ -1185,7 +1185,9 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
         if (it->second.body != k_no_body) {
             gone.push_back(it->second.body);
             m_by_body.erase(it->second.body);
-            reshaped = !it->second.dynamic; // (what lies in its new shape goes on top of it)
+            // (What lies in its new shape goes on top of it. Not a kit's: a building made whole again keeps its
+            // rubble and people where they are, in its rooms or knocked loose from its walls.)
+            reshaped = !it->second.dynamic && kit == nullptr;
         }
     }
     drop_pose(id);

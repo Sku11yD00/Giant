@@ -72,6 +72,18 @@ Block resolved(const Block& block);
 // Why the block cannot be built ("" when it can): a size out of range, an opening that does not fit its wall.
 std::string block_problem(const Block& block);
 
+// What the player can do at a height over where it stands (Blockd's and Godot CSG Blockout's player gauges): walk
+// up it as a step, jump onto it, or only climb it. `step` and `jump` in metres (the player's step height, and the
+// height its jump reaches: jump speed squared over twice gravity).
+struct PlayerReach {
+    float step = 0.4f;
+    float jump = 1.27f;
+};
+enum class PlayerCan { walk, jump, climb };
+PlayerCan reach_of(float rise, const PlayerReach& reach);
+// "walk up", "jump up" or "climb up", and for stairs whose steps the player cannot walk, why.
+std::string reach_text(const Block& block, const PlayerReach& reach);
+
 // Its triangles, normals, uvs (metres from its low corner, k_block_grid_image's cells) and tangents, one
 // material: as MeshLibrary imports a file. `block` must have no problem.
 geometry::ImportResult block_import(const Block& block);

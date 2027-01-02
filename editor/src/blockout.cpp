@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <tuple>
@@ -164,6 +165,31 @@ Block resolved(const Block& block) {
         if (b.shape == BlockShape::arch) b.opening_height = std::max(b.opening_height, std::min(b.opening_width * 0.5f, up - k_jamb));
     }
     return b;
+}
+
+PlayerCan reach_of(float rise, const PlayerReach& reach) {
+    if (!(rise > reach.step + 1e-4f)) return PlayerCan::walk;
+    return rise > reach.jump + 1e-4f ? PlayerCan::climb : PlayerCan::jump;
+}
+
+std::string reach_text(const Block& block, const PlayerReach& reach) {
+    const Block r = resolved(block);
+    // (Stairs go by their steps, the rest by their top.)
+    if (r.shape == BlockShape::stairs && r.steps > 0) {
+        const float rise = r.size.y / static_cast<float>(r.steps);
+        if (reach_of(rise, reach) == PlayerCan::walk) return "walk up";
+        char text[96];
+        std::snprintf(text, sizeof text, "steps too tall to walk (%.0f cm, most %.0f cm)", rise * 100.0f, reach.step * 100.0f);
+        return text;
+    }
+    // (A ramp walks up however high, when not too steep: the player's 50 degrees.)
+    if (r.shape == BlockShape::ramp && r.size.y <= r.size.x * 1.19f) return "walk up";
+    switch (reach_of(r.size.y, reach)) {
+    case PlayerCan::walk: return "walk up";
+    case PlayerCan::jump: return "jump up";
+    case PlayerCan::climb: break;
+    }
+    return "climb up";
 }
 
 std::string block_problem(const Block& block) {

@@ -365,7 +365,7 @@ public:
     ScenePhysicsStats stats() const;
     // While the game runs: a fixed piece made again in another shape, or moved, puts what now lies in it (loose
     // bodies, characters) on its top (PhysicsWorld::lift_out_of). Off while editing (what the scene says stands).
-    // (Not pieces joined into a building: they are made again whole.)
+    // (Not kits, nor pieces joined into a building: a building made whole again keeps what is in it where it is.)
     void set_lifting(bool on) { m_lifting = on; }
     // What meshes collide with (null: they do not). It must outlive this, or be taken back.
     void set_mesh_shapes(MeshShapes* shapes);

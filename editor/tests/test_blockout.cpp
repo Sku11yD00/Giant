@@ -475,6 +475,28 @@ GIANT_TEST("blockout: the export is metres, Y up, one node a thing at its place,
     GIANT_CHECK(sidecar["things"][0]["id"] == a);
 }
 
+GIANT_TEST("blockout: what a block asks of the player: walk up a step, jump up, climb; stairs too tall, ramps too steep") {
+    const PlayerReach reach{0.4f, 1.27f};
+    GIANT_CHECK(reach_of(0.4f, reach) == PlayerCan::walk && reach_of(0.41f, reach) == PlayerCan::jump && reach_of(1.27f, reach) == PlayerCan::jump &&
+                reach_of(1.3f, reach) == PlayerCan::climb && reach_of(-1.0f, reach) == PlayerCan::walk);
+    Block b;
+    b.size = {2.0f, 0.25f, 2.0f};
+    GIANT_CHECK(reach_text(b, reach) == "walk up");
+    b.size.y = 1.0f;
+    GIANT_CHECK(reach_text(b, reach) == "jump up");
+    b.size.y = 3.0f;
+    GIANT_CHECK(reach_text(b, reach) == "climb up");
+    b.shape = BlockShape::stairs; // (as many steps as a walkable height needs)
+    GIANT_CHECK(reach_text(b, reach) == "walk up");
+    b.steps = 4; // 75 cm each
+    GIANT_CHECK(reach_text(b, reach).starts_with("steps too tall to walk (75 cm"));
+    b.shape = BlockShape::ramp;
+    b.size = {4.0f, 3.0f, 2.0f}; // about 37 degrees
+    GIANT_CHECK(reach_text(b, reach) == "walk up");
+    b.size.x = 1.0f; // 72 degrees
+    GIANT_CHECK(reach_text(b, reach) == "climb up");
+}
+
 GIANT_TEST("blockout: an export in the background writes what the scene was when asked, the same bytes, one at a time") {
     Fixture f;
     for (int i = 0; i < 40; ++i) (void)f.block({{"shape", i % 2 == 0 ? "box" : "ramp"}, {"size", {2, 1, 3}}, {"position", {i * 3, 0, 0}}});

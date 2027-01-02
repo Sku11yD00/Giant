@@ -10,9 +10,10 @@
 #include "look.h"
 
 #include "../blockout.h"
-#include "../model_mesh.h"
 #include "../details_cards.h"
 #include "../grid_snap.h"
+#include "../model_mesh.h"
+#include "../play_state.h"
 #include "../terrain_brush_tool.h"
 #include "../viewport_pick.h"
 
@@ -129,11 +130,19 @@ std::string size_text(const Block& b) {
     return text;
 }
 
+// The player's reach as it is set (its step height, and how high its jump takes it).
+PlayerReach player_reach(const EditorState& state) {
+    const PlayerSettings p = state.play != nullptr ? state.play->settings() : PlayerSettings{};
+    constexpr float k_gravity = 9.81f; // (the physics world's)
+    return {p.body.step_height, p.jump_speed * p.jump_speed / (2.0f * k_gravity)};
+}
+
 // Draws into the viewport (under the panels).
 struct Pen {
     const EditorCamera& camera;
     float width, height, ui;
     ImDrawList* draw;
+    PlayerReach reach{};
     std::optional<ImVec2> at(const DVec3& p) const {
         const std::optional<WindowPoint> w = project_to_window(camera, p, width, height);
         return w ? std::optional<ImVec2>(ImVec2(w->x, w->y)) : std::nullopt;
@@ -173,6 +182,23 @@ struct Pen {
         const auto head = at(feet + up * (h - 0.11)), top = at(feet + up * h);
         if (head && top) draw->AddCircle(*head, std::max(std::abs(top->y - head->y), 2.0f), c, 0, 2.0f * ui);
         if (top) draw->AddText(ImVec2(top->x + 6.0f * ui, top->y), c, "1.8 m");
+        // Its reach: how high a step it walks up, and how high a jump takes it.
+        const ImU32 walk = IM_COL32(120, 220, 130, 230), jump = IM_COL32(235, 200, 90, 230);
+        const auto tick = [&](double y, ImU32 colour, const char* text) {
+            line(feet + up * y - r * 0.35, feet + up * y + r * 0.35, colour, 2.0f);
+            if (const auto p = at(feet + up * y + r * 0.35)) draw->AddText(ImVec2(p->x + 4.0f * ui, p->y - ImGui::GetFontSize() * 0.5f), colour, text);
+        };
+        char text[48];
+        std::snprintf(text, sizeof text, "step %.2g m", static_cast<double>(reach.step));
+        tick(reach.step, walk, text);
+        std::snprintf(text, sizeof text, "jump %.2g m", static_cast<double>(reach.jump));
+        tick(reach.jump, jump, text);
+    }
+    // What a block's top (or steps) asks of the player, in its colour: walk, jump or climb.
+    ImU32 reach_colour(const std::string& what) const {
+        if (what == "walk up") return IM_COL32(120, 220, 130, 240);
+        if (what == "jump up") return IM_COL32(235, 200, 90, 240);
+        return IM_COL32(240, 140, 90, 240);
     }
 };
 
@@ -284,7 +310,7 @@ void ViewportTools::draw_blockout(bool in_view) {
     const EditorCamera& camera = m_state.camera;
     const float width = io.DisplaySize.x, height = io.DisplaySize.y;
     if (width <= 0.0f || height <= 0.0f) return;
-    const Pen pen{camera, width, height, ImGui::GetFontSize() / 13.0f, ImGui::GetBackgroundDrawList()};
+    const Pen pen{camera, width, height, ImGui::GetFontSize() / 13.0f, ImGui::GetBackgroundDrawList(), player_reach(m_state)};
     const double step = grid_step(tool.snap_position);
     const bool free = io.KeyCtrl; // (Ctrl: off the grid)
     const BlockShape shape = shape_of(tool);
@@ -327,7 +353,8 @@ void ViewportTools::draw_blockout(bool in_view) {
         pen.box(block, e->transform.position, e->transform.rotation, quiet, 1.0f);
         const std::array<DVec3, 8> c = corners(block, e->transform.position, e->transform.rotation);
         pen.label_at((c[0] + c[1]) * 0.5, metres_text(block.size.x) + " m", quiet);
-        pen.label_at((c[0] + c[2]) * 0.5, metres_text(block.size.y) + " m", quiet);
+        const std::string up = reach_text(block, pen.reach);
+        pen.label_at((c[0] + c[2]) * 0.5, metres_text(block.size.y) + " m  " + up, pen.reach_colour(up));
         pen.label_at((c[0] + c[4]) * 0.5, metres_text(block.size.z) + " m", quiet);
         for (usize i = 0; i < k_block_faces; ++i) {
             const FaceAt face = face_at(block, e->transform, static_cast<BlockFace>(i));
@@ -447,6 +474,10 @@ void ViewportTools::draw_blockout(bool in_view) {
         const std::string problem = block_problem(d.block);
         pen.label(ImVec2(mouse.x + ImGui::GetFontSize() * 1.2f, mouse.y - ImGui::GetFontSize() * 1.6f),
                   size_text(d.block) + (problem.empty() ? "   click to place, Esc to drop" : "   " + problem), problem.empty() ? drawing : pushing);
+        if (problem.empty()) {
+            const std::string up = reach_text(d.block, pen.reach);
+            pen.label(ImVec2(mouse.x + ImGui::GetFontSize() * 1.2f, mouse.y - ImGui::GetFontSize() * 0.2f), up, pen.reach_colour(up));
+        }
         if (in_view && !typing && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter))) {
             ai::Json args = {{"shape", to_string(shape)},
                              {"size", {d.block.size.x, d.block.size.y, d.block.size.z}},
