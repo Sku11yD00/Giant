@@ -204,7 +204,7 @@ ImportResult import_gltf_file(const std::filesystem::path& path);
 // imported from another file, by joint name): as import_gltf_file when a
 // shown mesh is skinned; else the file's skeleton and clips alone
 // (`skinned` with an empty mesh, and `mesh` empty): its skin's joints (a
-// skin no mesh uses; of several the one of the most joints, also where
+// skin no mesh uses; of several the one its animations move most, also where
 // shown meshes have one each), else every node its
 // animations move and every node above them. No triangles are needed.
 ImportResult import_gltf_animations(const std::filesystem::path& path);

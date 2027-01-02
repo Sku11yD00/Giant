@@ -6030,8 +6030,7 @@ copied from one to the other fold her up). Any other person's rig is joined
 by what each joint is (`anim::body_parts`, body_roles.h: read from names,
 "mixamorig:LeftForeArm", "lowerarm_l", "DEF-forearm.L" and
 "CC_Base_L_Forearm" alike, and from what hangs from what, so a spine may
-have any number of joints). If that shows one rig under other names, the
-clips are joined as above; else `anim::BodyRetarget` makes them:
+have any number of joints), and `anim::BodyRetarget` makes its clips:
 
 - Each rig's standing pose is its rest, or the pose its mesh was bound in
   where that stands straighter (a file saved in the middle of a move), seen
@@ -6045,8 +6044,11 @@ clips are joined as above; else `anim::BodyRetarget` makes them:
   each knee is bent so the foot goes where the file's does at that scale:
   feet planted there are planted here.
 
-It is keyed anew at the clip's own rate (24 to 60 a second), one key for
-what never moves. Not yet: her twist joints stay at rest (the forearm's
+It is keyed anew at the clip's own rate (24 to 60 a second), without the
+keys their neighbours give (to a hundredth of a degree), so a long still
+clip stays a few keys. A file with her joint names, other axes and no whole
+body (legs alone) has nothing to be told by: it is joined by name, with a
+warning. Not yet: her twist joints stay at rest (the forearm's
 roll is the hand's alone), and four-legged rigs are refused. What is
 neither her rig nor a person's whose main joints can be told is refused,
 and so is a file that gives no clip at all. The scene keeps, by the

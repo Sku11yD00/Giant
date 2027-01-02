@@ -46,6 +46,7 @@ std::vector<std::string> tokens_of(std::string_view name) {
 struct Named {
     std::string word; // its words in one, without the side, numbers and what rigs put before every name
     BodySide side = BodySide::middle;
+    std::string number;  // the digits right after "finger"
     bool helper = false; // a twist, an end, a control: never a part (a neck or spine joint may be one)
 };
 
@@ -55,6 +56,7 @@ Named read_name(std::string_view name) {
     for (usize i = 0; i < tokens.size(); ++i) {
         const std::string& t = tokens[i];
         if (std::isdigit(static_cast<unsigned char>(t[0])) != 0) {
+            if (i > 0 && tokens[i - 1] == "finger") out.number = t;
             continue;
         }
         // What a rig puts before every name.
@@ -101,7 +103,8 @@ BodyRole finger_of(std::string_view word) {
     return BodyRole::none;
 }
 
-// A limb's joint by its word. "shoulder" and "leg" mean one thing or another by what else the limb has.
+// A limb's joint by its word. "shoulder" and "leg" mean one thing or another by what else the limb
+// has (body_parts sees to it).
 BodyRole limb_of(std::string_view word) {
     if (one_of(word, {"clavicle", "clav", "collar", "collarbone", "shoulder", "scapula"})) return BodyRole::clavicle;
     if (one_of(word, {"upperarm", "uparm", "arm", "armupper", "shldr", "shldrbend", "bicep"})) return BodyRole::upper_arm;
@@ -152,15 +155,42 @@ std::vector<BodyPart> body_parts(const Skeleton& skeleton) {
         if (part.role != BodyRole::none && find_part(parts, part) == k_no_joint) parts[j] = part;
     }
     for (const BodySide side : {BodySide::left, BodySide::right}) {
-        // A "shoulder" with no upper arm under it is the upper arm.
+        // No upper arm: it is the "shoulder", under a "clavicle" if there is one. No thigh: it is
+        // the "leg" a "knee" is under.
+        const auto renamed = [&](BodyRole had, u32 first) { // another name of `had`'s, below it
+            for (usize j = first + 1; j < n; ++j) {
+                if (!named[j].helper && named[j].side == side && limb_of(named[j].word) == had && named[j].word != named[first].word &&
+                    under(static_cast<u32>(j), first)) {
+                    return static_cast<u32>(j);
+                }
+            }
+            return k_no_joint;
+        };
         const u32 clavicle = find_part(parts, {BodyRole::clavicle, side, 0});
-        if (clavicle != k_no_joint && find_part(parts, {BodyRole::upper_arm, side, 0}) == k_no_joint) parts[clavicle].role = BodyRole::upper_arm;
+        if (clavicle != k_no_joint && find_part(parts, {BodyRole::upper_arm, side, 0}) == k_no_joint) {
+            const u32 below = renamed(BodyRole::clavicle, clavicle);
+            parts[below != k_no_joint ? below : clavicle] = {BodyRole::upper_arm, side, 0};
+        }
+        const u32 calf = find_part(parts, {BodyRole::calf, side, 0});
+        if (calf != k_no_joint && find_part(parts, {BodyRole::thigh, side, 0}) == k_no_joint) {
+            if (const u32 below = renamed(BodyRole::calf, calf); below != k_no_joint) {
+                parts[calf].role = BodyRole::thigh;
+                parts[below] = {BodyRole::calf, side, 0};
+            }
+        }
         // The fingers: under the hand, each from the hand out.
         const u32 hand = find_part(parts, {BodyRole::hand, side, 0});
         std::array<u8, 5> steps{};
+        // (3ds Max's Biped numbers them: "Finger0" the thumb, "Finger01" its next joint, "Finger1" the first finger.)
+        const bool numbered = hand != k_no_joint && std::any_of(named.begin(), named.end(), [side](const Named& k) {
+            return k.side == side && k.word == "finger" && k.number == "0";
+        });
         for (usize j = 0; j < n && hand != k_no_joint; ++j) {
             if (named[j].helper || named[j].side != side || !under(static_cast<u32>(j), hand)) continue;
-            const BodyRole finger = finger_of(named[j].word);
+            BodyRole finger = finger_of(named[j].word);
+            if (numbered && named[j].word == "finger" && !named[j].number.empty() && named[j].number[0] <= '4') {
+                finger = static_cast<BodyRole>(static_cast<int>(BodyRole::thumb) + (named[j].number[0] - '0'));
+            }
             if (finger == BodyRole::none) continue;
             u8& step = steps[static_cast<usize>(finger) - static_cast<usize>(BodyRole::thumb)];
             if (step < 3) parts[j] = {finger, side, step++};

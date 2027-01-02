@@ -121,12 +121,17 @@ Standing standing_of(const Skeleton& skeleton, const Joints& j, std::span<const 
         out.turns.push_back(normalize(undo * rotation_of(m)));
         out.places.push_back(rotate(undo, place_of(m)) * scale);
     }
-    if (pose.data() != rest.data()) {
-        // (The space it was bound in may have its ground elsewhere: its lower foot is as high as the
-        // one it stands on with no clip, and it is where that stands.)
+    // The space it was bound in may have its ground elsewhere: its lower foot is as high then as the
+    // one it stands on with no clip, and it is where that stands. Not where it was bound standing on
+    // the ground of its model's own space: its joints may have been saved in the middle of a jump.
+    const auto lower_foot = [&] { return std::min(out.places[j.foot[0]].y, out.places[j.foot[1]].y); };
+    const float size = leg_length(j, rest);
+    const bool grounded = std::fabs(scale - 1.0f) < 0.02f && lower_foot() > -0.05f * size && lower_foot() < 0.25f * size &&
+                          length(place_of(skeleton.root)) < 0.02f * size;
+    if (pose.data() != rest.data() && !grounded) {
         const auto place = [&](u32 k) { return rotate(rest_undo, place_of(rest[k])); };
         const Vec3 thighs = (place(j.thigh[0]) + place(j.thigh[1]) - out.places[j.thigh[0]] - out.places[j.thigh[1]]) * 0.5f;
-        const Vec3 by{thighs.x, std::min(place(j.foot[0]).y, place(j.foot[1]).y) - std::min(out.places[j.foot[0]].y, out.places[j.foot[1]].y), thighs.z};
+        const Vec3 by{thighs.x, std::min(place(j.foot[0]).y, place(j.foot[1]).y) - lower_foot(), thighs.z};
         for (Vec3& p : out.places) p = p + by;
     }
     return out;
@@ -219,14 +224,26 @@ bool same_bone_axes(const Skeleton& from, const Skeleton& to, const JointMap& ma
     model_matrices(to, to.rest, b);
     const auto there = [&](u32 j) { return j < map.joint_in_to.size() ? map.joint_in_to[j] : k_no_joint; };
     // Where `c` and `d` lie from one another as joint `j` sees it, in each.
-    const auto agree = [&](u32 j, u32 c, u32 d) {
+    const auto agree = [&](u32 j, u32 c, u32 d, float least = 0.94f) { // 20 degrees
         if (j == k_no_joint || c == k_no_joint || d == k_no_joint) return true;
         if (there(j) == k_no_joint || there(c) == k_no_joint || there(d) == k_no_joint) return true;
         const Vec3 x = rotate(conjugate(rotation_of(a[j])), normalize_or_zero(place_of(a[d]) - place_of(a[c])));
         const Vec3 y = rotate(conjugate(rotation_of(b[there(j)])), normalize_or_zero(place_of(b[there(d)]) - place_of(b[there(c)])));
         if (!(length_squared(x) > 0.0f) || !(length_squared(y) > 0.0f)) return true;
-        return dot(x, y) > 0.94f; // 20 degrees
+        return dot(x, y) > least;
     };
+    // (Builds differ more in how the hips and feet are made.)
+    const u32 hips = find_part(parts, {BodyRole::hips, BodySide::middle, 0});
+    const u32 thighs[] = {find_part(parts, {BodyRole::thigh, BodySide::left, 0}), find_part(parts, {BodyRole::thigh, BodySide::right, 0})};
+    if (!agree(hips, thighs[1], thighs[0], 0.7f)) return false;
+    // (The first of the spine that is not in the hips' own place.)
+    for (u8 k = 0; hips != k_no_joint && thighs[0] != k_no_joint && thighs[1] != k_no_joint && k < 8; ++k) {
+        const u32 spine = find_part(parts, {BodyRole::spine, BodySide::middle, k});
+        if (spine == k_no_joint) break;
+        if (length(place_of(a[spine]) - place_of(a[hips])) < 0.4f * length(place_of(a[thighs[0]]) - place_of(a[thighs[1]]))) continue;
+        if (!agree(hips, hips, spine, 0.7f)) return false;
+        break;
+    }
     for (const BodySide side : k_sides) {
         const auto part = [&](BodyRole role) { return find_part(parts, {role, side, 0}); };
         constexpr std::pair<BodyRole, BodyRole> k_bones[] = {{BodyRole::upper_arm, BodyRole::forearm},
@@ -237,31 +254,24 @@ bool same_bone_axes(const Skeleton& from, const Skeleton& to, const JointMap& ma
             if (!agree(part(joint), part(joint), part(next))) return false;
         }
         if (!agree(part(BodyRole::hand), part(BodyRole::index), part(BodyRole::pinky))) return false;
+        if (!agree(part(BodyRole::foot), part(BodyRole::foot), part(BodyRole::toes), 0.7f)) return false;
     }
-    return true;
-}
-
-std::optional<JointMap> map_joints_by_body(const Skeleton& from, const Skeleton& to) {
-    const std::vector<BodyPart> ours = body_parts(from);
-    const std::vector<BodyPart> hers = body_parts(to);
-    if (!lacks(main_joints(ours)).empty() || !lacks(main_joints(hers)).empty()) return std::nullopt;
-    // `from` under `to`'s names, then joined by name.
-    Skeleton named = from;
-    for (usize j = 0; j < from.size(); ++j) {
-        if (ours[j].role == BodyRole::none) continue;
-        const u32 t = find_part(hers, ours[j]);
-        if (t != k_no_joint) {
-            named.names[j] = to.names[t];
-        } else if (ours[j].role < BodyRole::thumb) {
-            return std::nullopt; // (a finger she lacks is no matter)
+    // Turned about their own length, bones lie as before, and the skin on them does not. Where both
+    // stand straight their legs tell: no one stands with a thigh turned 60 degrees.
+    const Joints ours = main_joints(parts);
+    const Joints hers = main_joints(body_parts(to));
+    if (!lacks(ours).empty() || !lacks(hers).empty()) return true;
+    const Quat face_a = facing(ours, a);
+    const Quat face_b = facing(hers, b);
+    if (straightness(ours, face_a, a) < 0.94f || straightness(hers, face_b, b) < 0.94f) return true;
+    for (usize s = 0; s < 2; ++s) {
+        for (const auto& [x, y] : {std::pair{ours.thigh[s], hers.thigh[s]}, {ours.calf[s], hers.calf[s]}}) {
+            if (there(x) != y) continue;
+            const Quat off = conjugate(face_a) * rotation_of(a[x]) * conjugate(conjugate(face_b) * rotation_of(b[y]));
+            if (std::fabs(normalize(off).w) < 0.866f) return false;
         }
     }
-    for (usize t = 0; t < to.size(); ++t) {
-        if (hers[t].role != BodyRole::none && hers[t].role < BodyRole::thumb && find_part(ours, hers[t]) == k_no_joint) return std::nullopt;
-    }
-    JointMap map = map_joints_by_name(named, to);
-    if (map.duplicates > 0 || !same_bone_axes(from, to, map)) return std::nullopt;
-    return map;
+    return true;
 }
 
 BodyRetarget::BodyRetarget(const Skeleton& from, const Skeleton& to) : m_from(from), m_to(to) {
@@ -304,8 +314,6 @@ BodyRetarget::BodyRetarget(const Skeleton& from, const Skeleton& to) : m_from(fr
     Vec3 shift = middle(stand_b, b.thigh) - middle(stand_a, a.thigh) * m_scale;
     shift.y = middle(stand_b, b.foot).y - middle(stand_a, a.foot).y * m_scale;
     m_shift = rotate(to_face, shift);
-    m_hips_to_thighs = rotate(conjugate(rotation_of(rest_b[b.hips])),
-                              (place_of(rest_b[b.thigh[0]]) + place_of(rest_b[b.thigh[1]])) * 0.5f - place_of(rest_b[b.hips]));
 
     const auto offset = [&](u32 above, u32 below) {
         return rotate(conjugate(rotation_of(rest_b[above])), place_of(rest_b[below]) - place_of(rest_b[above]));
@@ -317,6 +325,11 @@ BodyRetarget::BodyRetarget(const Skeleton& from, const Skeleton& to) : m_from(fr
         return false;
     };
     for (usize s = 0; s < 2; ++s) {
+        u32 j = b.thigh[s];
+        for (i32 p = to.parents[j]; under(b.thigh[s], b.hips) && p >= 0 && j != b.hips; p = to.parents[j]) {
+            m_to_thighs[s].push_back({static_cast<u32>(p), offset(static_cast<u32>(p), j)});
+            j = static_cast<u32>(p);
+        }
         // (A foot that does not hang from its leg goes where its own joints put it.)
         if (!under(b.thigh[s], b.hips) || !under(b.calf[s], b.thigh[s]) || !under(b.foot[s], b.calf[s])) continue;
         Leg& leg = m_legs[s];
@@ -324,7 +337,6 @@ BodyRetarget::BodyRetarget(const Skeleton& from, const Skeleton& to) : m_from(fr
         leg.calf = b.calf[s];
         leg.foot = b.foot[s];
         leg.from_foot = a.foot[s];
-        leg.to_thigh = offset(b.hips, leg.thigh);
         leg.to_calf = offset(leg.thigh, leg.calf);
         leg.to_foot = offset(leg.calf, leg.foot);
     }
@@ -421,8 +433,11 @@ BodyRetarget::BodyRetarget(const Skeleton& from, const Skeleton& to) : m_from(fr
                           rotate(aligned[leg.calf], stand_b.places[leg.foot] - stand_b.places[leg.calf]);
         leg.beside = foot - stand_a.places[leg.from_foot] * m_scale - shift;
     }
-    m_paired.assign(from.size(), false);
-    for (usize j = 0; j < from.size(); ++j) m_paired[j] = ours[j].role != BodyRole::none;
+    m_carries.assign(from.size(), false);
+    for (usize j = from.size(); j-- > 0;) { // (children come after their parents)
+        if (ours[j].role != BodyRole::none) m_carries[j] = true;
+        if (m_carries[j] && from.parents[j] >= 0) m_carries[static_cast<usize>(from.parents[j])] = true;
+    }
 }
 
 Retargeted BodyRetarget::retarget(const Clip& clip, std::span<const u32> morphs) const {
@@ -442,7 +457,7 @@ Retargeted BodyRetarget::retarget(const Clip& clip, std::span<const u32> morphs)
             out.clip.channels.back().joint = morphs[c.joint];
             continue;
         }
-        if (c.joint >= m_paired.size() || !m_paired[c.joint]) {
+        if (c.joint >= m_carries.size() || !m_carries[c.joint]) {
             ++out.dropped;
             continue;
         }
@@ -495,11 +510,18 @@ Retargeted BodyRetarget::retarget(const Clip& clip, std::span<const u32> morphs)
         }
         const auto carried = [&](const Vec3& place) { return rotate(m_face, place) * m_scale + m_shift; };
         const Vec3 thighs = (place_of(model[m_from_thighs[0]]) + place_of(model[m_from_thighs[1]])) * 0.5f;
-        const Vec3 hips = carried(thighs) - rotate(her_turn[m_to_hips], m_hips_to_thighs);
+        const auto from_hips = [&](usize s) {
+            Vec3 by{};
+            for (const Step& k : m_to_thighs[s]) by = by + rotate(her_turn[k.from], k.by);
+            return by;
+        };
+        const Vec3 to_thighs[] = {from_hips(0), from_hips(1)};
+        const Vec3 hips = carried(thighs) - (to_thighs[0] + to_thighs[1]) * 0.5f;
         const Vec3 left = rotate(her_turn[m_to_hips] * conjugate(m_hips_stand), Vec3{1.0f, 0.0f, 0.0f});
-        for (const Leg& leg : m_legs) {
+        for (usize s = 0; s < 2; ++s) {
+            const Leg& leg = m_legs[s];
             if (leg.thigh == k_no_joint) continue;
-            const Vec3 thigh = hips + rotate(her_turn[m_to_hips], leg.to_thigh);
+            const Vec3 thigh = hips + to_thighs[s];
             const Vec3 foot = carried(place_of(model[leg.from_foot])) + rotate(moved(leg.from_foot), leg.beside);
             bend_leg(her_turn[leg.thigh], her_turn[leg.calf], leg.to_calf, leg.to_foot, foot - thigh, left);
         }
@@ -521,24 +543,48 @@ Retargeted BodyRetarget::retarget(const Clip& clip, std::span<const u32> morphs)
         travel.values.push_back({at.x, at.y, at.z, 0.0f});
     }
 
-    const auto keep = [&](Channel&& c, float least) {
-        // One key for what never moves.
-        const Vec4 first = c.values.front();
-        const bool still = std::all_of(c.values.begin(), c.values.end(), [&](const Vec4& v) {
-            return std::fabs(v.x - first.x) <= least && std::fabs(v.y - first.y) <= least && std::fabs(v.z - first.z) <= least &&
-                   std::fabs(v.w - first.w) <= least;
-        });
-        if (still) {
-            c.values.resize(1);
-            c.times = {0.0f};
-        } else {
-            c.times = times;
+    const auto keep = [&](const Channel& c, float least) {
+        const std::vector<Vec4>& v = c.values;
+        const auto near = [least](const Vec4& x, const Vec4& y) {
+            return std::fabs(x.x - y.x) <= least && std::fabs(x.y - y.y) <= least && std::fabs(x.z - y.z) <= least && std::fabs(x.w - y.w) <= least;
+        };
+        // What sample gives `k` of the way from key `i` to key `j`.
+        const auto between = [&](usize i, usize j, float k) {
+            if (c.path == Path::translation) return Vec4{v[i].x + (v[j].x - v[i].x) * k, v[i].y + (v[j].y - v[i].y) * k, v[i].z + (v[j].z - v[i].z) * k, 0.0f};
+            const Quat q = slerp({v[i].x, v[i].y, v[i].z, v[i].w}, {v[j].x, v[j].y, v[j].z, v[j].w}, k);
+            return Vec4{q.x, q.y, q.z, q.w};
+        };
+        Channel made;
+        made.joint = c.joint;
+        made.path = c.path;
+        const auto key = [&](usize i) {
+            made.times.push_back(times[i]);
+            made.values.push_back(v[i]);
+        };
+        key(0);
+        // One key for what never moves; else those that what lies between their neighbours does not
+        // give, and one in 24 at least.
+        if (!std::all_of(v.begin(), v.end(), [&](const Vec4& x) { return near(x, v.front()); })) {
+            for (usize i = 0; i + 1 < v.size();) {
+                usize j = i + 1;
+                for (; j + 1 < v.size() && j + 1 - i <= 24; ++j) {
+                    bool all = true;
+                    for (usize m = i + 1; m <= j && all; ++m) {
+                        all = near(between(i, j + 1, static_cast<float>(m - i) / static_cast<float>(j + 1 - i)), v[m]);
+                    }
+                    if (!all) break;
+                }
+                key(j);
+                i = j;
+            }
         }
-        c.values.shrink_to_fit();
-        out.clip.channels.push_back(std::move(c));
+        made.times.shrink_to_fit();
+        made.values.shrink_to_fit();
+        out.clip.channels.push_back(std::move(made));
     };
-    keep(std::move(travel), 0.0f);
-    for (Channel& c : turns) keep(std::move(c), 1e-5f);
+    // (A hundredth of a degree, and a ten thousandth of how high her hips are.)
+    keep(travel, 1e-4f * length(m_to.rest[m_to_hips].translation));
+    for (const Channel& c : turns) keep(c, 1e-4f);
     return out;
 }
 

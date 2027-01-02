@@ -2853,6 +2853,45 @@ GIANT_TEST("character animations: a file sharing only a name like Armature with 
     GIANT_CHECK(f.run("add_animations", {{"path", f.arm}, {"files", {own}}}).ok);
 }
 
+GIANT_TEST("character animations: another rig's clips, other names and a T pose, play on a Character Creator woman") {
+    Fixture f;
+    f.arm = written("cc woman.glb", geometry::testing::skinned_creator_reacher());
+    const std::string moves = written("mixamo moves.glb", geometry::testing::skinned_reacher());
+    const auto added = f.run("add_animations", {{"path", f.arm}, {"files", {moves}}});
+    GIANT_CHECK(added.ok && added.value["added"][0]["by_body"] == true && added.value["added"][0]["clips"].size() == 2);
+    const auto& woman = *f.meshes->find(f.arm)->skinned;
+    const u32 raise = woman.find_clip("raise (mixamo moves)");
+    GIANT_CHECK(raise < woman.clips.size());
+    if (raise >= woman.clips.size()) return;
+    // Her arm is raised 60 degrees over level, from her A pose as from the file's T; the other is out level.
+    std::vector<anim::JointTransform> local(woman.skeleton.size());
+    std::vector<Mat4> model(woman.skeleton.size());
+    anim::sample(woman.skeleton, woman.clips[raise], 0.5f, local);
+    anim::model_matrices(woman.skeleton, local, model);
+    const auto way = [&](const char* from, const char* to) {
+        const auto at = [&](const char* name) {
+            const auto& names = woman.skeleton.names;
+            const Mat4& m = model[static_cast<usize>(std::find(names.begin(), names.end(), name) - names.begin())];
+            return Vec3{m.at(0, 3), m.at(1, 3), m.at(2, 3)};
+        };
+        return normalize_or_zero(at(to) - at(from));
+    };
+    GIANT_CHECK(dot(way("CC_Base_L_Upperarm", "CC_Base_L_Forearm"), Vec3{0.5f, 0.8660254f, 0.0f}) > 0.999f);
+    GIANT_CHECK(dot(way("CC_Base_L_Forearm", "CC_Base_L_Hand"), Vec3{0.5f, 0.8660254f, 0.0f}) > 0.999f);
+    GIANT_CHECK(dot(way("CC_Base_R_Upperarm", "CC_Base_R_Forearm"), Vec3{-1.0f, 0.0f, 0.0f}) > 0.999f);
+    // It plays as her own do, comes back on a reload.
+    const world::EntityId id = f.add_arm();
+    GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "raise (mixamo moves)"}}).ok);
+    GIANT_CHECK(f.run("import_mesh", {{"path", f.arm}, {"reload", true}}).ok);
+    GIANT_CHECK(f.meshes->find(f.arm)->skinned->find_clip("raise (mixamo moves)") < f.meshes->find(f.arm)->skinned->clips.size());
+    const auto listed = f.run("list_animations", {{"path", f.arm}});
+    GIANT_CHECK(listed.ok && listed.value["animation_files"][0]["by_body"] == true);
+    // Her own rig's file goes by name.
+    const std::string own = written("cc woman moves.glb", geometry::testing::skinned_creator_reacher());
+    const auto by_name = f.run("add_animations", {{"path", f.arm}, {"files", {own}}});
+    GIANT_CHECK(by_name.ok && by_name.value["added"][1]["by_body"] == false && by_name.value["added"][1]["dropped_channels"] == 0);
+}
+
 GIANT_TEST("character animations: a file whose clips none fit is refused, and nothing changes") {
     // The arm with as many clips as a character may have: an added file could give none.
     Fixture f;

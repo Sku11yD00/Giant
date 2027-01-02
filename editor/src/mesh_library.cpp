@@ -604,21 +604,21 @@ void MeshLibrary::add_animation_clips(Skinned& skinned, const std::vector<std::s
         // Its joints, once for all its clips: by name for a file of her rig. Names alone do not make
         // it one (two programs write Mixamo's with their bones along other axes, and turns copied from
         // one to the other fold her up): then, and with other names, by what the joints are.
-        anim::JointMap map = anim::map_joints_by_name(f->skeleton, skinned.skeleton);
+        const anim::JointMap map = anim::map_joints_by_name(f->skeleton, skinned.skeleton);
         std::optional<anim::BodyRetarget> body;
         std::string problem = rig_problem(*f, skinned.skeleton, "the character");
         if (!problem.empty() || !anim::same_bone_axes(f->skeleton, skinned.skeleton, map)) {
-            if (std::optional<anim::JointMap> renamed = anim::map_joints_by_body(f->skeleton, skinned.skeleton)) {
-                map = std::move(*renamed);
-                added.by_body = true;
-            } else {
-                body.emplace(f->skeleton, skinned.skeleton);
-                added.by_body = body->problem().empty();
-                if (!added.by_body && !problem.empty()) {
+            body.emplace(f->skeleton, skinned.skeleton);
+            added.by_body = body->problem().empty();
+            if (!added.by_body) {
+                if (!problem.empty()) {
                     added.error = std::move(problem) + "; nor can it be told whose joint is which: " + body->problem();
                     continue;
                 }
-                if (!added.by_body) body.reset(); // (named as hers, and no person's: a prop, a beast)
+                // (Named as hers, and not a whole person's: by name, as it is all there is to go by.)
+                added.warnings.push_back("its joints are named as the character's but their axes lie another way, and " + body->problem() +
+                                         ": its turns were taken as they are, and may look twisted");
+                body.reset();
             }
         }
         // Its morph weight channels to the character's targets of the same name.
@@ -634,7 +634,12 @@ void MeshLibrary::add_animation_clips(Skinned& skinned, const std::vector<std::s
         // (Its own names first, so one of its clips is not named for another of its own.)
         std::set<std::string> its_names;
         for (const anim::Clip& clip : f->clips) its_names.insert(cut_name(clip.name, anim::k_max_clip_name_bytes));
+        usize keys = 0; // those of clips keyed anew
         for (const anim::Clip& clip : f->clips) {
+            if (keys > anim::k_max_keys) {
+                added.warnings.push_back("its clips come to more than " + std::to_string(anim::k_max_keys) + " keys: the rest were left out");
+                break;
+            }
             if (skinned.clips.size() >= anim::k_max_clips) {
                 added.warnings.push_back("the character has " + std::to_string(anim::k_max_clips) +
                                          " clips, the most it may: the rest were left out");
@@ -645,6 +650,7 @@ void MeshLibrary::add_animation_clips(Skinned& skinned, const std::vector<std::s
                 added.warnings.push_back(bad + ": left out");
                 continue;
             }
+            for (usize c = 0; body && c < made.clip.channels.size(); ++c) keys += made.clip.channels[c].times.size();
             // Its own name, unless the character's or an earlier file's clips have it: then with
             // its file's (numbered on only if that is taken too). Never named for a later file's.
             const std::string plain = cut_name(made.clip.name, anim::k_max_clip_name_bytes);

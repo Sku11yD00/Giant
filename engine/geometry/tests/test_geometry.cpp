@@ -1491,7 +1491,7 @@ GIANT_TEST("geometry: bad skins are refused; extra weights are cut to four") {
     }
     const ImportResult clips_alone = import_gltf_animations(two_skins);
     std::filesystem::remove(two_skins);
-    GIANT_CHECK(clips_alone.ok() && clips_alone.skinned.has_value() && !clips_alone.skinned->clips.empty());
+    GIANT_CHECK(clips_alone.ok() && clips_alone.skinned.has_value() && clips_alone.skinned->skeleton.size() == 3 && clips_alone.skinned->clips.size() == 3);
     o = {};
     o.weights_1 = true;
     r = import_gltf_memory(skinned_arm(o));

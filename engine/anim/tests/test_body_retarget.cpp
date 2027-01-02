@@ -39,6 +39,7 @@ struct Make {
     float faces = 0.0f;       // degrees about up from +Z
     int axes = 0;             // how its bones' axes lie: 0 as the world's, else turned, each joint its own way
     bool fingers = true;
+    bool thighs_on_spine = false;
 };
 
 std::string number(usize n) { return std::to_string(n); }
@@ -87,10 +88,16 @@ const auto k_blender = scheme("DEF-", ".", "L", "R",
                               {"", "hips", "", "neck", "head", "shoulder", "upper_arm", "forearm", "hand", "thigh", "shin", "foot", "toe", "thumb",
                                "f_index", "f_middle", "f_ring", "f_pinky"},
                               [](usize k) { return "spine.00" + number(k + 1); }, ".0");
-const auto k_biped = scheme("Bip01 ", "", "L ", "R ",
+const auto k_biped_words = scheme("Bip01 ", "", "L ", "R ",
                             {"", "Pelvis", "", "Neck", "Head", "Clavicle", "UpperArm", "Forearm", "Hand", "Thigh", "Calf", "Foot", "Toe0", "Finger thumb",
                              "Finger index", "Finger middle", "Finger ring", "Finger pinky"},
                             [](usize k) { return k == 0 ? std::string("Spine") : "Spine" + number(k); }, "");
+// (Its fingers are numbered: "Finger0", "Finger01" and "Finger02" are the thumb's, "Finger1"... the next's.)
+std::string k_biped(const BodyPart& p) {
+    if (p.role < BodyRole::thumb) return k_biped_words(p);
+    const usize finger = static_cast<usize>(p.role) - static_cast<usize>(BodyRole::thumb);
+    return std::string(p.side == k_left ? "Bip01 L Finger" : "Bip01 R Finger") + number(finger) + (p.step > 0 ? number(p.step) : "");
+}
 const auto k_character_creator = scheme("CC_Base_", "", "L_", "R_",
                                         {"", "Hip", "", "NeckTwist01", "Head", "Clavicle", "Upperarm", "Forearm", "Hand", "Thigh", "Calf", "Foot", "ToeBase",
                                          "Thumb", "Index", "Mid", "Ring", "Pinky"},
@@ -147,7 +154,7 @@ Person person(const Make& make) {
         const i32 hand = add({BodyRole::hand, side, 0}, fore, shoulder + along * 0.54f);
         if (make.fingers) {
             // Palms under: the first finger ahead, the last behind.
-            for (const auto& [finger, ahead] : {std::pair{BodyRole::index, 0.03f}, {BodyRole::pinky, -0.04f}}) {
+            for (const auto& [finger, ahead] : {std::pair{BodyRole::thumb, 0.05f}, {BodyRole::index, 0.03f}, {BodyRole::pinky, -0.04f}}) {
                 i32 before = hand;
                 for (u8 k = 0; k < 3; ++k) {
                     before = add({finger, side, k}, before,
@@ -155,7 +162,7 @@ Person person(const Make& make) {
                 }
             }
         }
-        const i32 thigh = add({BodyRole::thigh, side, 0}, hips, {s * 0.1f, 0.95f, 0.0f});
+        const i32 thigh = add({BodyRole::thigh, side, 0}, make.thighs_on_spine ? hips + 1 : hips, {s * 0.1f, 0.95f, 0.0f});
         const i32 calf = add({BodyRole::calf, side, 0}, thigh, {s * 0.1f, 0.05f + make.shin, 0.0f});
         const i32 foot = add({BodyRole::foot, side, 0}, calf, {s * 0.1f, 0.05f, 0.0f});
         add({BodyRole::toes, side, 0}, foot, {s * 0.1f, 0.01f, 0.12f});
@@ -174,6 +181,20 @@ Person person(const Make& make) {
     model_matrices(out.skeleton, out.skeleton.rest, model);
     for (usize j = 0; j < n; ++j) out.skeleton.inverse_bind[j] = affine_inverse(model[j]);
     return out;
+}
+
+// Joint `j`'s own axes turned by `by`, everything staying where it is.
+void turn_axes(Person& who, u32 j, const Quat& by) {
+    Skeleton& s = who.skeleton;
+    s.rest[j].rotation = normalize(s.rest[j].rotation * by);
+    for (usize c = 0; c < s.size(); ++c) {
+        if (s.parents[c] != static_cast<i32>(j)) continue;
+        s.rest[c].rotation = normalize(conjugate(by) * s.rest[c].rotation);
+        s.rest[c].translation = rotate(conjugate(by), s.rest[c].translation);
+    }
+    std::vector<Mat4> model(s.size());
+    model_matrices(s, s.rest, model);
+    for (usize c = 0; c < s.size(); ++c) s.inverse_bind[c] = affine_inverse(model[c]);
 }
 
 // A clip of turns in model space about a joint's place, from the pose it stands in: (joint, axis as the body
@@ -274,6 +295,20 @@ GIANT_TEST("body roles: a person's joints are told from the names of the usual p
     GIANT_CHECK(parts[4].role == BodyRole::neck && parts[5] == (BodyPart{BodyRole::neck, k_middle, 1}) && parts[6].role == BodyRole::head);
     GIANT_CHECK(parts[7].role == BodyRole::thigh && parts[9].role == BodyRole::none); // (the second half of a thigh cut in two)
     GIANT_CHECK(body_parts(Skeleton{}).empty());
+    // "shoulder" under a "clavicle" is the upper arm, and "leg" over a "knee" the thigh.
+    const auto chain = [](std::initializer_list<const char*> names) {
+        Skeleton s;
+        for (const char* name : names) {
+            s.parents.push_back(static_cast<i32>(s.names.size()) - 1);
+            s.names.emplace_back(name);
+        }
+        s.rest.resize(s.names.size());
+        return body_parts(s);
+    };
+    const std::vector<BodyPart> arm = chain({"hips", "L_clavicle", "L_shoulder", "L_elbow", "L_wrist"});
+    GIANT_CHECK(arm[1].role == BodyRole::clavicle && arm[2].role == BodyRole::upper_arm && arm[3].role == BodyRole::forearm && arm[4].role == BodyRole::hand);
+    const std::vector<BodyPart> leg = chain({"Hips", "Left leg", "Left knee", "Left ankle", "Left toe"});
+    GIANT_CHECK(leg[1].role == BodyRole::thigh && leg[2].role == BodyRole::calf && leg[3].role == BodyRole::foot && leg[4].role == BodyRole::toes);
 }
 
 GIANT_TEST("body retarget: a clip from another rig is right on hers: names, axes, T against A pose, size, spine and facing") {
@@ -301,12 +336,11 @@ GIANT_TEST("body retarget: a clip from another rig is right on hers: names, axes
                              {file.at(BodyRole::calf, k_left), {1.0f, 0.0f, 0.0f}, 80.0f}},
                             {0.0f, 0.1f, 0.5f});
     GIANT_CHECK(validate(clip, file.skeleton).empty());
-    GIANT_CHECK(!map_joints_by_body(file.skeleton, her.skeleton).has_value());
     const BodyRetarget retarget(file.skeleton, her.skeleton);
     GIANT_CHECK_SAYS(retarget.problem().empty(), retarget.problem());
     const Retargeted made = retarget.retarget(clip);
     GIANT_CHECK(validate(made.clip, her.skeleton).empty() && made.clip.name == "move" && made.clip.duration == 1.0f);
-    GIANT_CHECK(made.dropped == 3); // the root and two twist joints
+    GIANT_CHECK(made.dropped == 2); // the twist joints (the root carries the hips)
     using R = BodyRole;
     for (const float t : {0.0f, 0.37f, 1.0f}) {
         const std::vector<Mat4> a = pose_at(file.skeleton, clip, t);
@@ -400,33 +434,93 @@ GIANT_TEST("body retarget: a file saved in the middle of a move is stood up by t
     const std::vector<Mat4> a = pose_at(her.skeleton, straight.clip, 1.0f);
     const std::vector<Mat4> b = pose_at(her.skeleton, made.clip, 1.0f);
     for (usize j = 0; j < a.size(); ++j) GIANT_CHECK_SAYS(length(place(a[j]) - place(b[j])) < 0.01f, her.skeleton.names[j]);
+    // Saved in the middle of a jump, bound standing on the ground: she stands on it too.
+    posed.inverse_bind = file.skeleton.inverse_bind;
+    posed.rest[file.at(BodyRole::hips)].translation = posed.rest[file.at(BodyRole::hips)].translation * 1.5f;
+    const Retargeted landed = BodyRetarget(posed, her.skeleton).retarget(clip);
+    const std::vector<Mat4> c = pose_at(her.skeleton, landed.clip, 1.0f);
+    for (usize j = 0; j < a.size(); ++j) GIANT_CHECK_SAYS(length(place(a[j]) - place(c[j])) < 0.01f, her.skeleton.names[j] + " after a jump");
 }
 
-GIANT_TEST("body retarget: one rig under other names keeps its turns as they are; names alone do not make one rig") {
+GIANT_TEST("body retarget: names alone do not make one rig: bones along other axes, hips or feet turned, legs rolled") {
     Make make;
     make.name = mixamo;
     make.axes = 1;
     const Person file = person(make);
-    Person her = person(make);
-    for (std::string& name : her.skeleton.names) {
-        if (name.starts_with("mixamorig:")) name = "mixamorig7:" + name.substr(10);
+    const auto same = [&](const Person& other) {
+        return same_bone_axes(file.skeleton, other.skeleton, map_joints_by_name(file.skeleton, other.skeleton));
+    };
+    GIANT_CHECK(same(file));
+    // Her own rig of another size, an A pose, or left in the middle of a move, is still hers.
+    Make other = make;
+    other.size = 1.6f;
+    GIANT_CHECK(same(person(other)));
+    Person posed = person(make);
+    const Clip move = moves(file, make, {{file.at(BodyRole::upper_arm, k_left), {0.0f, 0.0f, 1.0f}, -60.0f},
+                                         {file.at(BodyRole::forearm, k_right), {1.0f, 0.0f, 0.0f}, 110.0f},
+                                         {file.at(BodyRole::thigh, k_left), {1.0f, 0.0f, 0.0f}, -80.0f},
+                                         {file.at(BodyRole::calf, k_left), {1.0f, 0.0f, 0.0f}, 90.0f},
+                                         {file.at(BodyRole::spine, k_middle, 0), {1.0f, 0.0f, 0.0f}, 40.0f}});
+    sample(file.skeleton, move, 1.0f, posed.skeleton.rest);
+    GIANT_CHECK(same(posed));
+    // Every joint another way; then one kind alone.
+    other = make;
+    other.axes = 2;
+    GIANT_CHECK(!same(person(other)));
+    for (const auto& [role, side] : {std::pair{BodyRole::hips, k_middle}, {BodyRole::foot, k_right}}) {
+        Person turned = person(make);
+        turn_axes(turned, turned.at(role, side), quat_from_axis_angle({0.3f, 1.0f, 0.5f}, 1.6f));
+        GIANT_CHECK(!same(turned));
     }
-    const std::optional<JointMap> map = map_joints_by_body(file.skeleton, her.skeleton);
-    GIANT_CHECK(map.has_value());
-    if (map) {
-        GIANT_CHECK(map->hips_scale == 1.0f);
-        const Clip clip = moves(file, make, {{file.at(BodyRole::calf, k_left), {1.0f, 0.0f, 0.0f}, 30.0f}});
-        const Retargeted made = retarget(clip, file.skeleton, her.skeleton, *map);
-        const std::vector<Mat4> a = pose_at(file.skeleton, clip, 1.0f);
-        const std::vector<Mat4> b = pose_at(her.skeleton, made.clip, 1.0f);
-        for (usize j = 0; j < a.size(); ++j) GIANT_CHECK(length(place(a[j]) - place(b[j])) < 1e-5f);
+    Person rolled = person(make);
+    for (const auto& [role, next] : {std::pair{BodyRole::thigh, BodyRole::calf}, {BodyRole::calf, BodyRole::foot}}) {
+        const u32 j = rolled.at(role, k_left);
+        turn_axes(rolled, j, quat_from_axis_angle(normalize_or_zero(rolled.skeleton.rest[rolled.at(next, k_left)].translation), 1.57f));
     }
-    // The same names, the bones along other axes: not one rig.
-    make.axes = 2;
-    const Person other = person(make);
-    GIANT_CHECK(!same_bone_axes(file.skeleton, other.skeleton, map_joints_by_name(file.skeleton, other.skeleton)));
-    GIANT_CHECK(same_bone_axes(file.skeleton, file.skeleton, map_joints_by_name(file.skeleton, file.skeleton)));
-    GIANT_CHECK(!map_joints_by_body(file.skeleton, other.skeleton).has_value());
+    GIANT_CHECK(!same(rolled));
+}
+
+GIANT_TEST("body retarget: thighs that hang from the spine stay under her as it bends") {
+    Make make;
+    make.name = mixamo;
+    const Person file = person(make);
+    make.name = k_biped;
+    make.thighs_on_spine = true;
+    make.axes = 1;
+    const Person her = person(make);
+    const Clip bow = moves(file, make, {{file.at(BodyRole::spine, k_middle, 0), {1.0f, 0.0f, 0.0f}, 40.0f}});
+    const BodyRetarget retarget(file.skeleton, her.skeleton);
+    GIANT_CHECK_SAYS(retarget.problem().empty(), retarget.problem());
+    const Retargeted made = retarget.retarget(bow);
+    const Vec3 foot = place(pose_at(her.skeleton, made.clip, 1.0f)[her.at(BodyRole::foot, k_left)]);
+    const float off = length(foot - Vec3{0.1f, 0.05f, 0.0f});
+    GIANT_CHECK_SAYS(off < 0.005f, "off by " + std::to_string(off));
+}
+
+GIANT_TEST("body retarget: an hour of two keys is a few keys here, and keys left out are where those kept say") {
+    Make make;
+    make.name = mixamo;
+    const Person file = person(make);
+    make.name = k_unreal;
+    make.axes = 1;
+    const Person her = person(make);
+    Clip clip = moves(file, make, {});
+    for (Channel& c : clip.channels) {
+        c.times = {0.0f, 3600.0f};
+        c.values = {c.values.front(), c.values.back()};
+    }
+    clip.duration = 3600.0f;
+    const Retargeted still = BodyRetarget(file.skeleton, her.skeleton).retarget(clip);
+    usize keys = 0;
+    for (const Channel& c : still.clip.channels) keys += c.times.size();
+    GIANT_CHECK_SAYS(keys < 2 * her.skeleton.size(), std::to_string(keys) + " keys");
+    // An even turn needs far fewer than its frames.
+    const Clip turn = moves(file, make, {{file.at(BodyRole::forearm, k_left), {0.0f, 1.0f, 0.0f}, -90.0f}});
+    const Retargeted even = BodyRetarget(file.skeleton, her.skeleton).retarget(turn);
+    for (const Channel& c : even.clip.channels) GIANT_CHECK_SAYS(c.times.size() <= 4, her.skeleton.names[c.joint] + " has " + std::to_string(c.times.size()));
+    const float off = bone_off(file, pose_at(file.skeleton, turn, 0.41f), her, pose_at(her.skeleton, even.clip, 0.41f), {BodyRole::forearm, k_left, 0},
+                               {BodyRole::hand, k_left, 0}, 0.0f);
+    GIANT_CHECK_SAYS(off < 0.1f, std::to_string(off) + " degrees");
 }
 
 GIANT_TEST("body retarget: what a rig lacks is said; fingers, collar bones and odd clips are no trouble") {
@@ -463,7 +557,7 @@ GIANT_TEST("body retarget: what a rig lacks is said; fingers, collar bones and o
     face.channels.push_back(smile);
     const std::vector<u32> morphs = {k_no_joint, 4};
     const Retargeted faced = retarget.retarget(face, morphs);
-    GIANT_CHECK(faced.dropped == 4); // the root, two twists and the target she lacks
+    GIANT_CHECK(faced.dropped == 3); // two twists and the target she lacks
     GIANT_CHECK(std::count_if(faced.clip.channels.begin(), faced.clip.channels.end(),
                               [](const Channel& c) { return c.path == Path::morph && c.joint == 4; }) == 1);
 }

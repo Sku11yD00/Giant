@@ -1905,9 +1905,23 @@ ImportedMaterial read_material(const cgltf_data& data, const cgltf_material& m, 
 bool import_animations_alone(const cgltf_data& data, Importer& importer, ImportResult& result) {
     cgltf_skin made{};
     std::vector<cgltf_node*> nodes;
+    // Of several, the one whose joints the animations move most (a body's, not its skirt's), then
+    // the one of the most.
     const cgltf_skin* skin = nullptr;
+    std::unordered_map<const cgltf_node*, usize> moved;
+    for (cgltf_size a = 0; a < data.animations_count && data.skins_count > 1; ++a) {
+        for (cgltf_size c = 0; c < data.animations[a].channels_count; ++c) ++moved[data.animations[a].channels[c].target_node];
+    }
+    usize most = 0;
     for (cgltf_size s = 0; s < data.skins_count; ++s) {
-        if (skin == nullptr || data.skins[s].joints_count > skin->joints_count) skin = &data.skins[s];
+        usize count = 0;
+        for (cgltf_size j = 0; j < data.skins[s].joints_count; ++j) {
+            if (const auto it = moved.find(data.skins[s].joints[j]); it != moved.end()) count += it->second;
+        }
+        if (skin == nullptr || count > most || (count == most && data.skins[s].joints_count > skin->joints_count)) {
+            skin = &data.skins[s];
+            most = count;
+        }
     }
     if (skin == nullptr) {
         std::unordered_set<const cgltf_node*> seen;

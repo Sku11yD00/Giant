@@ -280,7 +280,7 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
         {"list_animations",
          "Lists a skinned glTF/GLB or FBX file's animation clips (name, seconds long, joint channels, morph "
          "weight channels, and `file`: the animation file a clip added by add_animations came from), what each "
-         "of its animation files gave it (`animation_files`: file, clips, dropped_channels, error, warnings), its "
+         "of its animation files gave it (`animation_files`: file, clips, dropped_channels, by_body, error, warnings), its "
          "morph targets (blend shapes: name, rest weight, vertices moved) and its "
          "skeleton's joints: by `path` (imported first if need be) or by the mesh entity `id` draws. "
          "A file that is not skinned has none.",
