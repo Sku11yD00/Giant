@@ -617,6 +617,12 @@ bool rectangle(std::span<const DVec3> points) {
     return true;
 }
 
+} // namespace
+
+bool gable_fits(std::span<const DVec3> points) { return rectangle(points); }
+
+namespace {
+
 // A flat roof's tiles cut to end on its outline's sides wherever those lie. It is parted in rows at each corner's line
 // along its first side, each part laid by the module, its last row cut; a row's tiles lie on the module's lines and end at
 // the outline, a slanting side closed by a right triangle (the set's roof_hip piece, laid flat), a narrow tip by up to four.

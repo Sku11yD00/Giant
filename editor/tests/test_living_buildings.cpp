@@ -508,6 +508,66 @@ GIANT_TEST("living buildings: a piece nudged goes along with its wall; a swap fo
     for (const world::Entity& e : f.state.scene.entities()) GIANT_CHECK(e.shape != world::Shape::kit || f.state.scene.find_kit(e.kit) != nullptr);
 }
 
+GIANT_TEST("living buildings: two that trade their cuts in one step both keep a kit; a kit of one's own and one scattered stay; a split side stays split") {
+    Fixture f;
+    const auto all_have_kits = [&] {
+        for (const world::Entity& e : f.state.scene.entities()) {
+            if (e.shape == world::Shape::kit && f.state.scene.find_kit(e.kit) == nullptr) return false;
+        }
+        return true;
+    };
+    const Json look{{"set", "grey box"}, {"roof", "none"}, {"floors", false}};
+    Json one = look, other = look;
+    one["name"] = "one", one["points"] = rectangle(0, 0, 13, 13);
+    other["name"] = "other", other["points"] = rectangle(40, 0, 15, 15);
+    GIANT_CHECK(f.run("add_building", one).ok && f.run("add_building", other).ok);
+    const auto was_one = standing(f.pieces("one")), was_other = standing(f.pieces("other"), {40, 0, 0});
+    std::swap(f.state.scene.buildings[0].points, f.state.scene.buildings[1].points);
+    const std::string was = kept(f.state.scene);
+    GIANT_CHECK(was_one != was_other && f.run("rebuild_buildings").ok && all_have_kits());
+    GIANT_CHECK(standing(f.pieces("one")) == was_other && standing(f.pieces("other"), {40, 0, 0}) == was_one);
+    const std::string traded = kept(f.state.scene);
+    GIANT_CHECK(f.run("undo").ok && all_have_kits() && alike(kept(f.state.scene), was));
+    GIANT_CHECK(f.run("redo").ok && all_have_kits() && alike(kept(f.state.scene), traded));
+
+    // One's own kit with such a name, and a cut a scatter layer places: both stay when no piece stands with them.
+    std::string cut;
+    for (const world::Entity* e : f.pieces("one")) cut = e->kit.find(" cut ") != std::string::npos ? e->kit : cut;
+    GIANT_CHECK(!cut.empty());
+    world::Kit mine = *f.state.scene.find_kit(f.piece("one", "wall")->kit);
+    mine.name = "Log cut end";
+    f.state.scene.kits.push_back(mine);
+    GIANT_CHECK(f.run("set_entity", {{"id", f.piece("one", "wall")->id}, {"kit", "Log cut end"}}).ok);
+    world::ScatterLayer layer;
+    layer.name = "strewn";
+    layer.items.emplace_back();
+    layer.items.back().shape = world::Shape::kit;
+    layer.items.back().kit = cut;
+    f.state.scene.scatter.push_back(layer);
+    GIANT_CHECK(f.run("delete_building", {{"building", "one"}}).ok);
+    GIANT_CHECK(f.state.scene.find_kit("Log cut end") != nullptr && f.state.scene.find_kit(cut) != nullptr);
+    f.state.scene.scatter.clear();
+    GIANT_CHECK(f.run("undo").ok && f.run("redo").ok && f.state.scene.find_kit(cut) != nullptr);
+
+    // A side pushed out and back: only the corners its steps stood at go, not one the outline had before.
+    GIANT_CHECK(f.run("add_building", {{"set", "grey box"}, {"name", "split"}, {"roof", "flat"},
+                                       {"points", {{0, 0, 60}, {0, 0, 72}, {12, 0, 72}, {24, 0, 72}, {24, 0, 60}, {16, 0, 60}, {8, 0, 60}}}}).ok);
+    const world::Building split = f.building("split");
+    for (usize side = 0; side < split.points.size(); ++side) {
+        const auto out = push_building_side(split, side, 4.0);
+        GIANT_CHECK(out.has_value());
+        world::Building pushed = split;
+        pushed.points = *out;
+        usize at = 0;
+        while (at < out->size() && (*out)[at].side != split.points[side].side) ++at;
+        GIANT_CHECK(at < out->size());
+        const auto back = push_building_side(pushed, at, -4.0);
+        // (Its own two corners may go, when they lay in a line.)
+        GIANT_CHECK(back && back->size() + 2 >= split.points.size());
+        if (side == 0) GIANT_CHECK(back && back->size() == split.points.size());
+    }
+}
+
 GIANT_TEST("living buildings: a wing pushed back flush is gone; turned, its sides keep their pieces; taken into a kit, its places stay empty") {
     Fixture f;
     GIANT_CHECK(f.run("add_building", {{"set", "grey box"}, {"points", rectangle(103.7, 55.2, 24, 12)}, {"storeys", 2}}).ok);

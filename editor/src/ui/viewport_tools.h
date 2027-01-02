@@ -216,6 +216,8 @@ private:
     double m_living_reach = 0.0; // the furthest one drag goes: a few times how far off it was taken hold of
     world::Building m_living_shown; // what the drag makes of it (the last that could be)
     world::Building m_living_stands; // what stands now
+    f64 m_living_shown_by = 0.0;       // the `m_living_by` that was worked out for
+    std::optional<world::Building> m_living_failed; // one that could not be made: not tried again
     bool m_living_refused = false;
     u64 m_living_step = 0; // the undo step this drag made (0: none yet): each of its steps is made in place of the one before
     u64 m_living_before = 0; // the undo step before it

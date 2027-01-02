@@ -166,6 +166,8 @@ struct PlacedPiece {
     Vec3 by{1.0f, 1.0f, 1.0f};
     bool far_end = false; // a hip's triangle cut for its row's far end (PiecePlace::far_end)
 };
+// Whether a gable or hip roof fits the outline: four sides at right angles.
+bool gable_fits(std::span<const DVec3> points);
 // The set's pieces of a role, listed once (for many lookups in one step).
 class PieceLookup {
 public:

@@ -57,6 +57,7 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
     }
     keys();
     draw_links();
+    m_living_over = false;
     const bool building = m_state.tool.kind == ViewportTool::Kind::build;
     const bool blocking = m_state.tool.kind == ViewportTool::Kind::blockout;
     // (A popup or a field open the last frame takes Esc: by the time it reads as pressed it is closed.)

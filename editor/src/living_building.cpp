@@ -28,7 +28,7 @@ using world::EntityId;
 constexpr double k_pi = 3.14159265358979323846;
 constexpr double k_least_side = 0.1;      // metres
 constexpr double k_moved_by_hand = 2e-3;  // metres off its place, and the turn off it:
-constexpr float k_turned_by_hand = 1e-5f; // (one less the turns' dot: a quarter of a degree)
+constexpr float k_turned_by_hand = 2.4e-6f; // (one less the turns' dot: a quarter of a degree)
 
 double cross_of(const BuildingPoint& a, const BuildingPoint& b) { return a.x * b.z - a.z * b.x; }
 BuildingPoint less(const BuildingPoint& a, const BuildingPoint& b) { return {a.x - b.x, a.z - b.z, 0}; }
@@ -246,7 +246,7 @@ CommandResult plan_step(EditorState& state, const std::optional<Building>& befor
         places.resize(kept);
     };
     CommandResult planned = prepare_building(state, args, arrange, made);
-    if (!planned.ok && (after.look.roof == "gable" || after.look.roof == "hip")) {
+    if (!planned.ok && !gable_fits(own) && (after.look.roof == "gable" || after.look.roof == "hip")) {
         // (A shape its roof does not fit, a wing pulled out of a house: flat while it is so, the roof asked for again once it fits.)
         args["roof"] = "flat";
         made = {};
@@ -298,6 +298,11 @@ CommandResult plan_step(EditorState& state, const std::optional<Building>& befor
     for (const world::Entity* e : had) {
         if (!used.contains(e->id)) step.gone.push_back(e->id);
     }
+    // (A piece left as it was swapped stands in a place a kit was cut for: that cut has no use.)
+    std::unordered_set<std::string_view> stand;
+    for (const world::Entity& e : step.added) stand.insert(e.kit);
+    for (const auto& [from, to] : step.changed) stand.insert(to.kit);
+    std::erase_if(step.kits, [&](const world::Kit& k) { return k.name.find(" cut ") != std::string::npos && !stand.contains(k.name); });
     after.pieces = static_cast<u32>(made.pieces.size());
     step.after = std::move(after);
     return CommandResult::success(Json::object());
@@ -320,24 +325,33 @@ u64 picked_id(const EditorState& state) {
     return e != nullptr ? e->building.building : 0;
 }
 
-// Takes away the cut kits the step's pieces stood with and nothing stands with now (each new pitch or length cuts its
-// own: they would pile up in the scene). By their places, lowest first.
-std::vector<std::pair<usize, world::Kit>> drop_unused_cuts(EditorState& state, const Step& step, const std::vector<world::Scene::Removed>& away) {
-    std::vector<std::pair<usize, world::Kit>> out;
-    // (A world's cells not loaded may stand with them; a broken piece's damage names how it was cut.)
-    if (state.world != nullptr && state.world->active(state.scene_generation)) return out;
-    if (!state.scene.damage().empty() || !state.scene.game_damage().empty()) return out;
-    std::unordered_set<std::string> maybe;
+// The cut kits a step's pieces stood with and stand with no more, into `maybe` (each new pitch or length cuts its own: they
+// would pile up in the scene). Only those cut from a set's piece: a kit of one's own stays, whatever its name.
+void note_cuts(const EditorState& state, const Step& step, std::unordered_set<std::string>& maybe) {
+    std::unordered_set<std::string> seen;
+    PieceLookup lookup;
     const auto note = [&](const world::Entity& e) {
-        if (e.shape == world::Shape::kit && e.kit.find(" cut ") != std::string::npos) maybe.insert(e.kit);
+        if (e.shape != world::Shape::kit || e.kit.find(" cut ") == std::string::npos || !seen.insert(e.kit).second) return;
+        const std::optional<PlacedPiece> of = building_piece_of(state.scene, e, &lookup);
+        if (of && (of->far_end || !(of->by == Vec3{1.0f, 1.0f, 1.0f}))) maybe.insert(e.kit);
     };
     for (const auto& [from, to] : step.changed) {
-        if (from.kit != to.kit) note(from);
+        // (Another cut beside it under its name and a number: it was changed by hand, so it is kept.)
+        if (from.kit != to.kit && !to.kit.starts_with(from.kit + " (")) note(from);
     }
-    for (const world::Scene::Removed& r : away) note(r.entity);
-    if (maybe.empty()) return out;
+    for (const EntityId id : step.gone) {
+        if (const world::Entity* e = state.scene.find(id)) note(*e);
+    }
+}
+
+// Takes those of `maybe` away that nothing stands with now, its own part of the command's undo step: after the last
+// building is made, since each was planned with the kits the scene had.
+void drop_unused_cuts(EditorState& state, CommandContext& context, std::unordered_set<std::string> maybe) {
+    // (A world's cells not loaded may stand with them; a broken piece's damage names how it was cut.)
+    if (maybe.empty() || (state.world != nullptr && state.world->active(state.scene_generation))) return;
+    if (!state.scene.damage().empty() || !state.scene.game_damage().empty()) return;
     for (const world::Entity& e : state.scene.entities()) {
-        if (e.shape == world::Shape::kit && maybe.erase(e.kit) != 0 && maybe.empty()) return out;
+        if (e.shape == world::Shape::kit && maybe.erase(e.kit) != 0 && maybe.empty()) return;
     }
     for (const BuildingSet& s : state.scene.building_sets) {
         for (const world::BuildingPiece& p : s.pieces) maybe.erase(p.kit);
@@ -345,27 +359,45 @@ std::vector<std::pair<usize, world::Kit>> drop_unused_cuts(EditorState& state, c
     for (const world::Prefab& p : state.scene.prefabs) {
         for (const world::Entity& e : p.parts) maybe.erase(e.kit);
     }
+    for (const world::ScatterLayer& l : state.scene.scatter) {
+        for (const world::ScatterItem& i : l.items) maybe.erase(i.kit);
+    }
+    for (const world::RecipeStep& s : state.scene.recipe.steps) {
+        for (const world::RoadPropRule& r : s.props) maybe.erase(r.kit);
+        for (const world::RoadPropChange& p : s.prop_changes) maybe.erase(p.kit);
+    }
+    std::vector<std::pair<usize, world::Kit>> out; // by their places, lowest first
     for (usize i = 0; i < state.scene.kits.size(); ++i) {
         if (maybe.contains(state.scene.kits[i].name)) out.emplace_back(i, state.scene.kits[i]);
     }
-    std::erase_if(state.scene.kits, [&](const world::Kit& k) { return maybe.contains(k.name); });
-    return out;
+    if (out.empty()) return;
+    const auto kept = std::make_shared<const std::vector<std::pair<usize, world::Kit>>>(std::move(out));
+    const auto drop = [&state, names = std::move(maybe)] { std::erase_if(state.scene.kits, [&](const world::Kit& k) { return names.contains(k.name); }); };
+    drop();
+    context.record(scene_change(
+        state,
+        [&state, kept] {
+            for (const auto& [place, kit] : *kept) {
+                state.scene.kits.insert(state.scene.kits.begin() + static_cast<std::ptrdiff_t>(std::min(place, state.scene.kits.size())), kit);
+            }
+        },
+        drop));
 }
 
-// Puts a step into the scene (one undo step with what else the command records).
-bool make_step(EditorState& state, CommandContext& context, Step step_in) {
+// Puts a step into the scene; `cuts` are then to be given to drop_unused_cuts (one undo step with what else the command records).
+bool make_step(EditorState& state, CommandContext& context, Step step_in, std::unordered_set<std::string>& cuts) {
     struct Kept {
         Step step;
         std::vector<EntityId> added;
         std::vector<world::Scene::Removed> away; // what is out of the scene now: those gone, or (undone) those added
         usize place = 0; // the building's in the list
-        std::vector<std::pair<usize, world::Kit>> unused; // cut kits nothing stands with any more, by place
     };
     auto kept = std::make_shared<Kept>();
     kept->step = std::move(step_in);
     Step& step = kept->step;
     world::Scene& scene = state.scene;
     std::erase_if(step.kits, [&](const world::Kit& k) { return scene.find_kit(k.name) != nullptr; }); // (made by another of the command's buildings)
+    note_cuts(state, step, cuts);
     const u64 picked = picked_id(state);
     for (const world::Kit& k : step.kits) scene.kits.push_back(k);
     for (world::Entity& e : step.added) {
@@ -404,7 +436,6 @@ bool make_step(EditorState& state, CommandContext& context, Step step_in) {
         }
     };
     put_building(step.before, step.after);
-    kept->unused = drop_unused_cuts(state, step, kept->away);
     keep_picked(state, picked);
     const auto swap_away = [&state, kept](const std::vector<EntityId>& out) {
         std::vector<world::Scene::Removed> back = std::move(kept->away);
@@ -415,9 +446,6 @@ bool make_step(EditorState& state, CommandContext& context, Step step_in) {
         state,
         [&state, kept, put, put_building, swap_away] {
             const u64 was_picked = picked_id(state);
-            for (const auto& [place, kit] : kept->unused) {
-                state.scene.kits.insert(state.scene.kits.begin() + static_cast<std::ptrdiff_t>(std::min(place, state.scene.kits.size())), kit);
-            }
             for (const auto& [from, to] : kept->step.changed) put(from);
             swap_away(kept->added);
             put_building(kept->step.after, kept->step.before);
@@ -434,7 +462,6 @@ bool make_step(EditorState& state, CommandContext& context, Step step_in) {
             swap_away(kept->step.gone);
             for (const auto& [from, to] : kept->step.changed) put(to);
             put_building(kept->step.before, kept->step.after);
-            for (const auto& [place, kit] : kept->unused) std::erase_if(state.scene.kits, [&](const world::Kit& k) { return k.name == kit.name; });
             keep_picked(state, was_picked);
         }));
     return true;
@@ -689,18 +716,18 @@ std::optional<std::vector<BuildingPoint>> push_building_side(const Building& b, 
         }
     }
     // A side pushed flush with the next ones: the steps between them are gone, and what is in one line is one side.
-    bool gone = false;
+    std::unordered_set<u32> met; // (by their sides' numbers, the corners a step vanished at: one the outline had elsewhere stays)
     for (usize i = 0; i < points.size() && points.size() > 3;) {
         if (length_of(less(points[(i + 1) % points.size()], points[i])) < 1e-4) {
             points.erase(points.begin() + static_cast<std::ptrdiff_t>(i));
-            gone = true;
+            met.insert(points[i % points.size()].side);
         } else {
             ++i;
         }
     }
-    for (usize i = 0; gone && i < points.size() && points.size() > 3;) {
+    for (usize i = 0; !met.empty() && i < points.size() && points.size() > 3;) {
         const BuildingPoint in = less(points[i], points[(i + points.size() - 1) % points.size()]), on = less(points[(i + 1) % points.size()], points[i]);
-        if (std::abs(cross_of(in, on)) < 1e-6 * length_of(in) * length_of(on) && in.x * on.x + in.z * on.z > 0.0) points.erase(points.begin() + static_cast<std::ptrdiff_t>(i));
+        if (met.contains(points[i].side) && std::abs(cross_of(in, on)) < 1e-6 * length_of(in) * length_of(on) && in.x * on.x + in.z * on.z > 0.0) points.erase(points.begin() + static_cast<std::ptrdiff_t>(i));
         else ++i;
     }
     // (Side 0's far end is point 1, the last side's point 0: in order either way, the steps beside them too.)
@@ -814,7 +841,8 @@ void register_living_building_commands(ai::CommandRegistry& registry, EditorStat
              if (CommandResult r = plan_step(state, std::nullopt, b, false, false, args.value("background", false), step); !r.ok || r.value.contains("loading")) return r;
              const Json notes = step.notes;
              const EntityId picked_before = state.selected;
-             if (!make_step(state, context, std::move(step))) return CommandResult::failure("no entity ids left");
+             std::unordered_set<std::string> cuts; // (nothing goes)
+             if (!make_step(state, context, std::move(step), cuts)) return CommandResult::failure("no entity ids left");
              state.selected = 0;
              keep_picked(state, b.id);
              state.building_part = 0;
@@ -904,7 +932,9 @@ void register_living_building_commands(ai::CommandRegistry& registry, EditorStat
              const Json notes = step.notes;
              const usize added = step.added.size(), changed = step.changed.size(), removed = step.gone.size();
              const bool nothing = added + changed + removed == 0 && *step.before == *step.after;
-             if (!nothing && !make_step(state, context, std::move(step))) return CommandResult::failure("no entity ids left");
+             std::unordered_set<std::string> cuts;
+             if (!nothing && !make_step(state, context, std::move(step), cuts)) return CommandResult::failure("no entity ids left");
+             drop_unused_cuts(state, context, std::move(cuts));
              Json out = said(state.scene, *find_building(state.scene, b.id), notes);
              out["added"] = added;
              out["changed"] = changed;
@@ -947,11 +977,13 @@ void register_living_building_commands(ai::CommandRegistry& registry, EditorStat
         }
         if (!waiting.empty()) return CommandResult::success({{"loading", true}, {"meshes", std::move(waiting)}});
         Json names = Json::array();
+        std::unordered_set<std::string> cuts;
         for (Step& step : steps) {
             names.push_back(step.after->name);
             if (step.added.empty() && step.changed.empty() && step.gone.empty() && *step.before == *step.after) continue;
-            if (!make_step(state, context, std::move(step))) return CommandResult::failure("no entity ids left");
+            if (!make_step(state, context, std::move(step), cuts)) return CommandResult::failure("no entity ids left");
         }
+        drop_unused_cuts(state, context, std::move(cuts));
         return CommandResult::success({{"buildings", std::move(names)}});
     };
     const Json names_schema{{"type", "array"}, {"minItems", 1}, {"maxItems", world::k_max_buildings}, {"items", name_schema("A living building.")}};
@@ -1037,7 +1069,8 @@ void register_living_building_commands(ai::CommandRegistry& registry, EditorStat
              for (world::Entity& e : step.added) e.material.grime.abandoned = abandoned;
              const Json notes = step.notes;
              const EntityId picked_before = state.selected;
-             if (!make_step(state, context, std::move(step))) return CommandResult::failure("no entity ids left");
+             std::unordered_set<std::string> cuts; // (nothing goes)
+             if (!make_step(state, context, std::move(step), cuts)) return CommandResult::failure("no entity ids left");
              state.selected = 0;
              keep_picked(state, b.id);
              state.building_part = 0;
@@ -1062,7 +1095,9 @@ void register_living_building_commands(ai::CommandRegistry& registry, EditorStat
              for (const world::Entity* e : pieces_of_building(state.scene, had->id)) step.gone.push_back(e->id);
              if (const std::string why = not_here(state, *had, step.gone.size()); !why.empty()) return CommandResult::failure(why);
              const usize n = step.gone.size();
-             (void)make_step(state, context, std::move(step));
+             std::unordered_set<std::string> cuts;
+             (void)make_step(state, context, std::move(step), cuts);
+             drop_unused_cuts(state, context, std::move(cuts));
              return CommandResult::success({{"deleted", n}});
          }});
     add({"release_building",
@@ -1081,7 +1116,9 @@ void register_living_building_commands(ai::CommandRegistry& registry, EditorStat
              }
              if (const std::string why = not_here(state, *had, step.changed.size()); !why.empty()) return CommandResult::failure(why);
              const usize n = step.changed.size();
-             (void)make_step(state, context, std::move(step));
+             std::unordered_set<std::string> cuts;
+             (void)make_step(state, context, std::move(step), cuts);
+             drop_unused_cuts(state, context, std::move(cuts));
              return CommandResult::success({{"released", n}});
          }});
     add({"pick_building_part",

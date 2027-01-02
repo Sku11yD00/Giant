@@ -15303,7 +15303,10 @@ place (`Entity::building`), so a rebuild matches places to pieces: one still
 there keeps its entity (changed only if it differs), missing ones are added,
 the rest go. Moving or turning it plans nothing. Which variant stands in a
 place comes from the seed and the place's number, so a side pulled out leaves
-the others' looks alone, and two buildings of one look differ.
+the others' looks alone, and two buildings of one look differ (roof edges
+except: their variants go by where they lie). Cut kits nothing stands with
+any more leave the scene with the change. A gable or hip asked for on a shape
+it does not fit, as with a wing, is flat until it fits.
 What is changed by hand stays while its place is there: a piece whose kit is not
 the one it was given keeps its role and variant, one off its place stays
 off it, and the numbers of deleted ones are kept (`gone`), until `forget`.
@@ -15316,7 +15319,7 @@ In the viewport a piece of one stands for the whole until it is picked alone
 length, made when let go; Shift: the middle pulled out as a wing), the one on
 top drags storeys, the ring at its foot moves it, one undo step a drag
 (ui/viewport_pen.h, shared with the Blockout tool). Every step is made again
-while dragged, unless the last took over 60 ms: then when let go. Delete,
+while dragged, unless the last took over 25 ms: then when let go. Delete,
 Ctrl+D and V (another seed) are the whole building's, and the Details card
 "Living building" has its look.
 

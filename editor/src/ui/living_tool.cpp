@@ -91,7 +91,12 @@ bool ViewportTools::living_make(const world::Building& to, bool wing, bool last)
     }
     if (!r.ok) {
         m_living_note = r.error;
+        m_living_failed = to;
         log_warning("editor", "set_building: " + r.error);
+        if (wing) { // (not the plain push that stood while dragged: that was not asked for)
+            m_living_stands = from;
+            return false;
+        }
     } else if (last) {
         // (Let go before its files are read: it stands as it was until they are, then the whole drag's change is made.)
         (void)build_when_ready(m_commands, m_state, "set_building", std::move(args), [this, id = from.id](const ai::CommandResult& late) {
@@ -139,7 +144,6 @@ bool ViewportTools::draw_living(bool in_view) {
     bool wing = false;
     std::string text;
     if (dragging && !flying) {
-        const double before = m_living_by;
         const auto measured = [&](const DVec3& at, const DVec3& out) -> double {
             if (m_living_screen) {
                 // (A side seen head on comes out toward the camera: down the screen. The top from above: up it.)
@@ -160,10 +164,9 @@ bool ViewportTools::draw_living(bool in_view) {
             const DVec3 mid = (from[m_living_side] + from[(m_living_side + 1) % n]) * 0.5 + DVec3{0.0, storey * m_living_from.storeys * 0.5, 0.0};
             m_living_by = snap(std::clamp(measured(mid, building_side_out(m_living_from, m_living_side)), -m_living_reach, m_living_reach), w, free);
             wing = io.KeyShift && m_living_by > 0.0;
-            if (wing) {
-                m_living_refused = false;
-            } else if (m_living_by != before || m_living_shown.points.empty()) {
+            if (!wing && m_living_by != m_living_shown_by) {
                 // (Worked out when it changes: every side is looked at against every other.)
+                m_living_shown_by = m_living_by;
                 m_living_refused = false;
                 if (std::abs(m_living_by) > 1e-6) {
                     if (auto points = push_building_side(m_living_from, m_living_side, m_living_by)) next.points = std::move(*points);
@@ -172,7 +175,7 @@ bool ViewportTools::draw_living(bool in_view) {
                 if (!m_living_refused) m_living_shown = std::move(next);
             }
             text = (wing ? "wing " : "") + std::string(m_living_by >= 0.0 ? "+" : "") + metres_text(m_living_by) + " m" +
-                   (m_living_refused ? "   that far the side would pass another" : wing ? "   let go to pull it out" : "");
+                   (wing ? "   let go to pull it out" : m_living_refused ? "   that far the side would pass another" : "");
             break;
         }
         case LivingDo::top:
@@ -263,7 +266,8 @@ bool ViewportTools::draw_living(bool in_view) {
         m_living_do = over;
         m_living_side = over_side;
         m_living_from = m_living_shown = m_living_stands = *b;
-        m_living_by = 0.0;
+        m_living_by = m_living_shown_by = 0.0;
+        m_living_failed.reset();
         m_living_moved = {};
         m_living_refused = false;
         m_living_step = 0;
@@ -304,7 +308,7 @@ bool ViewportTools::draw_living(bool in_view) {
         m_pressed_in_view = clicked && in_view;
         return !clicked;
     }
-    if (!free && !wing && m_living_ms < k_live_ms && !(m_living_shown == m_living_stands) && ImGui::GetTime() >= m_living_again) (void)living_make(m_living_shown, false, false);
+    if (!free && !wing && m_living_ms < k_live_ms && !(m_living_shown == m_living_stands) && ImGui::GetTime() >= m_living_again && !(m_living_failed && *m_living_failed == m_living_shown)) (void)living_make(m_living_shown, false, false);
     return true;
 }
 
