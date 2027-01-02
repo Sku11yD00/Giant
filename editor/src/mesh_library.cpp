@@ -4,6 +4,7 @@
 #include "model_mesh.h"
 
 #include "broken_images.h"
+#include "giant/anim/body_retarget.h"
 #include "giant/geometry/roughen.h"
 
 #include "texture_library.h"
@@ -514,7 +515,7 @@ std::string some_names(const anim::Skeleton& skeleton) {
     return skeleton.names.size() > 4 ? out + "..." : out;
 }
 
-// Why the file's clips are not an animation of the character's rig (empty: they are): its hips
+// Why the file's clips are not an animation of the character's rig by name (empty: they are): its hips
 // and feet (anim::find_motion_joints) are named as the character's, or the character has joints
 // of the names of at least half the joints its clips move. (A name or two in common, "Armature"
 // or "RootNode", is not enough: every bone's channel would be dropped.)
@@ -604,13 +605,27 @@ void MeshLibrary::add_animation_clips(Skinned& skinned, const std::vector<std::s
         added.file = file;
         const AnimationFile* f = animation_file(file, added.error);
         if (f == nullptr) continue;
-        if (std::string problem = rig_problem(*f, skinned.skeleton, "the character"); !problem.empty()) {
-            added.error = std::move(problem);
-            continue;
-        }
-        // Its joints by name, once for all its clips; its morph weight channels to the character's
-        // targets of the same name.
+        // Its joints, once for all its clips: by name for a file of her rig. Names alone do not make
+        // it one (two programs write Mixamo's with their bones along other axes, and turns copied from
+        // one to the other fold her up): then, and with other names, by what the joints are.
         const anim::JointMap map = anim::map_joints_by_name(f->skeleton, skinned.skeleton);
+        std::optional<anim::BodyRetarget> body;
+        std::string problem = rig_problem(*f, skinned.skeleton, "the character");
+        if (!problem.empty() || !anim::same_bone_axes(f->skeleton, skinned.skeleton, map)) {
+            body.emplace(f->skeleton, skinned.skeleton);
+            added.by_body = body->problem().empty();
+            if (!added.by_body) {
+                if (!problem.empty()) {
+                    added.error = std::move(problem) + "; nor can it be told whose joint is which: " + body->problem();
+                    continue;
+                }
+                // (Named as hers, and not a whole person's: by name, as it is all there is to go by.)
+                added.warnings.push_back("its joints are named as the character's but their axes lie another way, and " + body->problem() +
+                                         ": its turns were taken as they are, and may look twisted");
+                body.reset();
+            }
+        }
+        // Its morph weight channels to the character's targets of the same name.
         morphs.assign(f->morphs.size(), anim::k_no_joint);
         for (usize t = 0; t < f->morphs.size(); ++t) {
             for (usize u = 0; u < targets.size(); ++u) {
@@ -623,17 +638,23 @@ void MeshLibrary::add_animation_clips(Skinned& skinned, const std::vector<std::s
         // (Its own names first, so one of its clips is not named for another of its own.)
         std::set<std::string> its_names;
         for (const anim::Clip& clip : f->clips) its_names.insert(cut_name(clip.name, anim::k_max_clip_name_bytes));
+        usize keys = 0; // those of clips keyed anew
         for (const anim::Clip& clip : f->clips) {
+            if (keys > anim::k_max_keys) {
+                added.warnings.push_back("its clips come to more than " + std::to_string(anim::k_max_keys) + " keys: the rest were left out");
+                break;
+            }
             if (skinned.clips.size() >= anim::k_max_clips) {
                 added.warnings.push_back("the character has " + std::to_string(anim::k_max_clips) +
                                          " clips, the most it may: the rest were left out");
                 break;
             }
-            anim::Retargeted made = anim::retarget(clip, f->skeleton, skinned.skeleton, map, morphs);
-            if (const std::string problem = anim::validate(made.clip, skinned.skeleton, targets.size()); !problem.empty()) {
-                added.warnings.push_back(problem + ": left out");
+            anim::Retargeted made = body ? body->retarget(clip, morphs) : anim::retarget(clip, f->skeleton, skinned.skeleton, map, morphs);
+            if (const std::string bad = anim::validate(made.clip, skinned.skeleton, targets.size()); !bad.empty()) {
+                added.warnings.push_back(bad + ": left out");
                 continue;
             }
+            for (usize c = 0; body && c < made.clip.channels.size(); ++c) keys += made.clip.channels[c].times.size();
             // Its own name, unless the character's or an earlier file's clips have it: then with
             // its file's (numbered on only if that is taken too). Never named for a later file's.
             const std::string plain = cut_name(made.clip.name, anim::k_max_clip_name_bytes);
@@ -654,7 +675,8 @@ void MeshLibrary::add_animation_clips(Skinned& skinned, const std::vector<std::s
         }
         if (added.dropped > 0) {
             std::string why = std::to_string(added.dropped) + " channels of joints or blend shapes the character lacks";
-            if (map.duplicates > 0) {
+            if (body) why += " or that are no part of a body (twists, ends, props)";
+            if (!body && map.duplicates > 0) {
                 why += " or of joints named as one before them in the file (" + std::to_string(map.duplicates) +
                        " such joints: the first of each name is used)";
             }

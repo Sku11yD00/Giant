@@ -12,9 +12,11 @@
 //
 // A character's animations made after it, in files of their own (the
 // scene's world::CharacterAnimations: add_animations), are read here too and
-// their clips added to its own, joint by joint by name (anim::retarget: the
-// file's turns on her own build). A file is taken only as an animation of
-// her rig: its hips and feet named as hers, or half the joints it moves hers.
+// their clips added to its own. A file of her own rig (its hips and feet
+// named as hers, or half the joints it moves hers, and bones along the same
+// axes) is joined joint by joint by name (anim::retarget: the file's turns
+// on her own build); one of any other person's rig by what each joint is
+// (anim::BodyRetarget). What is neither is refused.
 // An added clip keeps its name unless the character's own clips or an
 // earlier file's have it; then it takes its file's name ("walk (walk_02)",
 // numbered on only if that is taken too), and it answers to that name
@@ -123,6 +125,7 @@ public:
         std::string file;               // normalised
         std::vector<std::string> clips; // the names its clips took (a name taken already: with the file's)
         usize dropped = 0;              // channels of joints (and morph targets) the character lacks
+        bool by_body = false;           // another rig's: joined by what its joints are, not by name
         std::string error;              // nothing added: why (not read, no clips, not of the character's rig)
         std::vector<std::string> warnings;
     };

@@ -345,7 +345,7 @@ struct AnimationCard {
         }
         if (gone) edit.run("remove_animations", {{"path", mesh}, {"files", Json::array({*gone})}});
         add_file.draw(state, "##add file", "Drop a file, or type its path", "Add an animation file",
-                      "An .fbx, .glb or .gltf made for the same skeleton (Character Creator's Motion export, a walk from elsewhere). Its "
+                      "An .fbx, .glb or .gltf with animations of a person: Character Creator, Mixamo, Unreal, Blender and others all work. Its "
                       "animations join this model's, for everyone using it. Drag one here from Assets, or type its path and press Enter.",
                       "Animations", "fbx;glb;gltf", {".fbx", ".glb", ".gltf"}, mesh, [&](const std::string& file) {
                           return tried("add_animations", {{"path", mesh}, {"files", Json::array({file})}});

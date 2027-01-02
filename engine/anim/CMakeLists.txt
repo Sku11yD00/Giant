@@ -6,6 +6,8 @@ giant_module(anim
     src/matcher.cpp
     src/reach.cpp
     src/kick.cpp
+    src/body_roles.cpp
+    src/body_retarget.cpp
   DEPENDS core
 )
 
@@ -16,4 +18,5 @@ giant_module_tests(anim
     tests/test_matcher.cpp
     tests/test_reach.cpp
     tests/test_kick.cpp
+    tests/test_body_retarget.cpp
 )
