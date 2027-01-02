@@ -12999,6 +12999,25 @@ GIANT_TEST("render: exposure, bloom and tone mapping after shading; auto exposur
     GIANT_CHECK(!s.draw(frame).bloom);
     frame.settings.bloom_strength = NAN;
     GIANT_CHECK(!s.draw(frame).bloom);
+    // Local exposure: off by default; on with something to do; nothing with both amounts 0 or nonsense.
+    GIANT_CHECK(!s.draw(frame).local_exposure);
+    frame.settings.local_exposure = true;
+    GIANT_CHECK(s.draw(frame).local_exposure);
+    frame.settings.local_exposure_highlights = 0.0f;
+    frame.settings.local_exposure_shadows = NAN;
+    GIANT_CHECK(!s.draw(frame).local_exposure);
+    frame.settings.local_exposure_shadows = 0.1f;
+    GIANT_CHECK(s.draw(frame).local_exposure);
+    {
+        RenderSettings l;
+        l.local_exposure = true;
+        l.local_exposure_highlights = 7.0f;
+        l.local_exposure_shadows = -INFINITY;
+        const LocalExposure kept = local_exposure(l);
+        GIANT_CHECK(kept.on && kept.highlights == 1.0f && kept.shadows == 0.0f);
+        l.debug_view = DebugView::clusters;
+        GIANT_CHECK(!local_exposure(l).on);
+    }
     // Nonsense kept sane.
     frame.settings.bloom_strength = 0.04f;
     frame.settings.auto_exposure = true;
@@ -13012,7 +13031,7 @@ GIANT_TEST("render: exposure, bloom and tone mapping after shading; auto exposur
     // Views of the geometry: shown as they are, nothing measured or bloomed.
     frame.settings.debug_view = DebugView::clusters;
     st = s.draw(frame);
-    GIANT_CHECK(!st.auto_exposure && !st.bloom && st.post_draws == 1);
+    GIANT_CHECK(!st.auto_exposure && !st.bloom && !st.local_exposure && st.post_draws == 1);
     frame.settings.debug_view = DebugView::voxels;
     st = s.draw(frame);
     GIANT_CHECK(!st.auto_exposure && !st.bloom && st.post_draws == 0);
@@ -19452,4 +19471,91 @@ GIANT_TEST("render: the year turns what is green, each tree its own colour, and 
             }
         }
     }
+}
+
+GIANT_TEST("render: d3d12 local exposure: a sunlit floor comes down, a shaded wall up, the wall the same by the floor as high up") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 128;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // The camera 1.5 m up, 6 m from a white wall whose foot meets the floor about row 92; the floor
+    // white too and in the sun from straight above, the wall edge on to it, lit by a dim sky alone.
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = DVec3{500.0, 0.0, 0.0};
+    instances[0].scale = {20.0f, 1.0f, 20.0f};
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = DVec3{500.0, 5.0, -3.0}; // its front face at z -2
+    instances[1].scale = {20.0f, 10.0f, 2.0f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.7f, 0.7f, 0.7f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame = measured_frame();
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.tone_mapper = ToneMapper::linear;
+    frame.view.position = DVec3{500.0, 1.5, 4.0};
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.exposure = 1.0f;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {2.0f, 2.0f, 2.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    const auto draw = [&](bool local) {
+        frame.settings.local_exposure = local;
+        int quiet = 0;
+        for (int i = 0; i < 64 && (i < 3 || quiet < 4); ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+            const RenderStats& st = renderer->last_stats();
+            quiet = st.streamed_in == 0 && st.waiting == 0 ? quiet + 1 : 0;
+        }
+        GIANT_CHECK(renderer->last_stats().local_exposure == local);
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // A pixel's light again (the linear tone mapper's sRGB undone), the middle column.
+    const auto light = [](const std::vector<u8>& image, u32 y) {
+        const usize i = (static_cast<usize>(y) * k_w + k_w / 2) * 4 + 1;
+        if (i >= image.size()) return -1.0;
+        const double v = image[i] / 255.0;
+        return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+    };
+    const std::vector<u8> off = draw(false);
+    const std::vector<u8> on = draw(true);
+    std::printf("    wall high up %.4f -> %.4f; wall by the floor %.4f -> %.4f; sunlit floor %.4f -> %.4f\n", light(off, 40),
+                light(on, 40), light(off, 86), light(on, 86), light(off, 115), light(on, 115));
+    GIANT_CHECK(light(off, 40) > 0.0 && light(off, 86) > 0.0 && light(off, 115) > 0.0 && light(off, 115) < 0.99);
+    // The bright floor comes down and the dim wall up.
+    GIANT_CHECK(light(on, 115) < light(off, 115) * 0.9);
+    GIANT_CHECK(light(on, 40) > light(off, 40) * 1.1);
+    // No halo: the wall by the bright floor is lifted as much as high up (within a tenth), not darkened by it.
+    const double high = light(on, 40) / light(off, 40);
+    const double low = light(on, 86) / light(off, 86);
+    GIANT_CHECK(std::abs(low / high - 1.0) < 0.1);
 }

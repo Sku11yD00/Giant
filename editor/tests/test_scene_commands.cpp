@@ -291,6 +291,9 @@ GIANT_TEST("editor: render settings are view state") {
                                                    {"exposure_speed_down", 2},
                                                    {"bloom", false},
                                                    {"bloom_strength", 0.1},
+                                                   {"local_exposure", true},
+                                                   {"local_exposure_highlights", 0.5},
+                                                   {"local_exposure_shadows", 0.25},
                                                    {"grime", false},
                                                    {"tone_mapper", "agx"}});
     GIANT_CHECK(eye.ok && eye.value["tone_mapper"] == "agx" && eye.value["auto_exposure"] == false &&
@@ -298,7 +301,8 @@ GIANT_TEST("editor: render settings are view state") {
     const render::RenderSettings& rs = f.state.render_settings;
     GIANT_CHECK(!rs.auto_exposure && rs.exposure_compensation == 1.5f && rs.exposure_min == -4.0f &&
                 rs.exposure_max == 6.0f && rs.exposure_speed_up == 5.0f && rs.exposure_speed_down == 2.0f &&
-                !rs.bloom && std::abs(rs.bloom_strength - 0.1f) < 1e-6f && !rs.grime &&
+                !rs.bloom && std::abs(rs.bloom_strength - 0.1f) < 1e-6f && !rs.grime && rs.local_exposure &&
+                rs.local_exposure_highlights == 0.5f && rs.local_exposure_shadows == 0.25f &&
                 rs.tone_mapper == render::ToneMapper::agx);
     GIANT_CHECK(!f.run("set_render_settings", {{"tone_mapper", "hable"}}).ok);
     // Every built-in tone mapper by name, shown back by the same name.
@@ -359,6 +363,7 @@ GIANT_TEST("editor: render settings are view state") {
     GIANT_CHECK(!f.run("set_render_settings", {{"hdr_paper_white_nits", 50}}).ok);
     GIANT_CHECK(f.run("set_render_settings", {{"hdr_output", true}, {"hdr_paper_white_nits", 200}, {"hdr_peak_nits", 0}}).ok);
     GIANT_CHECK(!f.run("set_render_settings", {{"bloom_strength", 2}}).ok);
+    GIANT_CHECK(!f.run("set_render_settings", {{"local_exposure_highlights", 1.5}}).ok);
     GIANT_CHECK(shown.value["night_vision"] == 1.0 && rs.night_vision == 1.0f);
     GIANT_CHECK(f.run("set_render_settings", {{"night_vision", 0.25}}).ok && rs.night_vision == 0.25f);
     GIANT_CHECK(!f.run("set_render_settings", {{"night_vision", 1.5}}).ok && rs.night_vision == 0.25f);
