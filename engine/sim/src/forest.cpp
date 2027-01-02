@@ -1417,6 +1417,11 @@ usize Forest::after_step() {
         m_now_moving.push_back(body); // (until it sleeps)
         if (now == at->at && !moving) continue;
         if (!shown_anew(falling != m_falling.end() ? falling->second.shown : asleep, at->at, now, t.spot.height, 0.125f * t.spot.height, moving)) continue;
+        // (Fallen asleep further off than that: put where it lies, not shown moving again for it.)
+        if (moving && !at->moving) {
+            const std::optional<BodyState> state = m_physics.state(body);
+            moving = state && state->active;
+        }
         if (now == at->at && moving == at->moving) continue;
         at->moving = moving;
         at->at = now;
