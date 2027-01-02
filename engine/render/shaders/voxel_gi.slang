@@ -88,8 +88,12 @@ float3 voxel_lamp(VoxelWorld w, uint slot) {
 // Snow lying on a voxel (Frame::snow): how much of its face `n` it whitens, `centre` and `size` its own
 // (camera-relative). Faces that look up, in the open: with nothing over them in the weather's cover map
 // (a metre a texel, 128 m round the camera; past it all is open), by more than the voxel's own height,
-// so a floor under a roof stays as it is. A coarse voxel is as tall as a room, though: one met from under
-// cover (`origin`: where the cone or the ray starts) also needs nothing over it higher than that place.
+// so a floor under a roof stays as it is. What is met from under cover (`origin`: where the cone or the ray,
+// along `dir`, starts) and has something over it higher than that place is as good as under the same roof, and has none: a
+// coarse voxel as tall as a room, floor and roof in one; the voxels where a wall meets the roof, which face between
+// the two, 45 degrees up (a long hall's depth was a sixth lighter with snow on its roof). Only what stands 2 m and more
+// over that cover, and is looked up at, still shows its own: the top of a white hillside seen from a porch (what of
+// it lies between shows none: a little too dark rather than a leak).
 // (The weather is the camera's: a weather zone's edge is not looked for. Water and its ice stay water.)
 static const float3 k_snow_bounce = float3(0.82, 0.85, 0.9);
 static const uint k_snow_map = 256u; // texels a side, a metre each (sky_common.slang k_cover_size)
@@ -100,7 +104,10 @@ float snow_map(Frame f, float2 at) {
                ? read_texture_float(asuint(f.snow.y)).Load(int3(t, 0)) + f.snow.z
                : -1.0e9;
 }
-float snowed_at(Frame f, float3 n, float3 centre, float size, float3 origin) {
+static const float k_snow_under = 0.5;   // metres the cover over the origin is above it at least
+static const float k_snow_over = 0.25;   // ...and what lies over the voxel
+static const float k_snow_beyond = 2.0;  // what is higher than that cover by this is another thing
+float snowed_at(Frame f, float3 n, float3 centre, float size, float3 origin, float3 dir) {
     const float up = f.snow.x > 0.0 ? smoothstep(0.35, 0.8, n.y) : 0.0;
     if (up <= 0.0) {
         return 0.0;
@@ -109,8 +116,11 @@ float snowed_at(Frame f, float3 n, float3 centre, float size, float3 origin) {
     if (top > centre.y + 0.5 * size + 1.0) {
         return 0.0;
     }
-    if (size > 1.5 && top > max(centre.y, origin.y) + 1.0 && snow_map(f, origin.xz) > origin.y + 1.0) {
-        return 0.0;
+    [branch] if (top > origin.y + k_snow_over) { // (what lies lower than the origin, as most of it does, asks no more of the map)
+        const float cover = snow_map(f, origin.xz);
+        if (cover > origin.y + k_snow_under && (dir.y < 0.0 || top < cover + k_snow_beyond)) {
+            return 0.0;
+        }
     }
     return f.snow.x * up;
 }
@@ -235,7 +245,7 @@ static const float k_hidden_at = 4.0; // metres under the land from where its to
 static const float k_tops_from = 7.0; // metres a voxel: finer ones hold a tunnel or the land, not both
 float4 voxel_met(Frame f, uint stand_ins, uint packed, float3 n, uint light, float3 lamp, float3 dir, float3 origin, float3 p,
                  float3 centre, float size) {
-    g_snowed = snowed_at(f, n, centre, size, origin);
+    g_snowed = snowed_at(f, n, centre, size, origin, dir);
     float4 met = voxel_opacity_now(stand_ins, packed) * float4(voxel_seen_lit_face(f, packed, n, light, lamp, dir), 1.0);
     if (!water_voxel(packed) && !cut_voxel(packed)) {
         const float away = 1.0 - saturate(k_facing_slope * (k_facing_back - dot(n, dir)));
@@ -1035,7 +1045,7 @@ bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, 
         const uint slot = face_slot(index, at, packed, -dir);
         const uint lw = light.Load(slot * 4);
         const float3 lamp = voxel_lamp(w, slot);
-        g_snowed = snowed_at(f, seen_normal(packed, dir), l.origin + (float3(v) + 0.5) * size, size, from);
+        g_snowed = snowed_at(f, seen_normal(packed, dir), l.origin + (float3(v) + 0.5) * size, size, from, dir);
         met += wt * voxel_opacity_now(w.stand_ins, packed) * float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
     }
     return true;
@@ -1170,7 +1180,7 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
                     const uint lw = light.Load(slot * 4);
                     const float3 lamp = voxel_lamp(w, slot);
                     const float alpha = k_reflection_alpha * voxel_opacity_now(w.stand_ins, packed) * fade;
-                    g_snowed = snowed_at(f, seen_normal(packed, dir), centre, size, p);
+                    g_snowed = snowed_at(f, seen_normal(packed, dir), centre, size, p, dir);
                     color += (1.0 - a) * alpha * voxel_seen(f, packed, lw, lamp, dir);
                     a += (1.0 - a) * alpha;
                 }

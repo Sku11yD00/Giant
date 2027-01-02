@@ -3548,7 +3548,8 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   alike (walls judged from the air beside them). Light bounces off that snow
   too: `snowed_at` (voxel_gi.slang) whitens what a voxel facing up sends on, by
   the mean share of it (`Frame::snow`) and where the map, as last drawn, has
-  nothing over it; past the map's 128 m all is open. (By the camera's own
+  nothing over it, and not to what is under the same cover (a wall's top where it
+  meets the snowed roof lit a hall from inside); past the map's 128 m all is open. (By the camera's own
   weather: a weather zone's edge is not looked for; no map, no snow there;
   snow on a lake's ice is left out.) The map
   holds a second square under the first, a quarter metre a texel over

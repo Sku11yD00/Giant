@@ -3727,8 +3727,8 @@ GIANT_TEST("render: d3d12 snow on the ground lights what stands by it, and none 
     frame.view.position = origin + DVec3{hall, 2.1, -7.0};
     const std::span<const Instance> hall_only = std::span<const Instance>(instances).subspan(shed);
     // (Its depth is so dark, 0.0002 under this sky, less than a step of the picture, that it is seen under a sky
-    // k_bright times as bright. What the roof's own snow lends it, through voxels that hold roof and floor in one, is
-    // weighed against what snow adds in the open.)
+    // k_bright times as bright. What the roof's own snow lends it, through the voxels where the end wall meets the
+    // roof, is weighed against what snow adds in the open.)
     constexpr float k_bright = 20.0f;
     frame.lighting.sky_light *= k_bright;
     frame.lighting.ground_light *= k_bright;
