@@ -109,7 +109,7 @@ static const float k_aerated = 0.85;        // how much of the deep's colour giv
 static const float k_aerated_light = 0.78;  // of the froth's light it gives back (at 0.55 the gaps read as grey smudges on the white: PC water_sandbox4)
 static const float k_foam_albedo = 0.8;
 
-static const float k_sky_spread = 0.004; // radians of sky still water's finest ripples smear together (twice it in waves, more where it runs rough)
+static const float k_sky_spread = 0.0015; // radians of sky still water's finest ripples smear together (five times it in waves, more where it runs rough): a thing stands sharp in such a mirror, and so do they
 // The open sky along `dir` as the water has it: its air, the northern lights, and the high clouds before both
 // (`share`: 0 where it is too little of the pixel for them to be looked up: their amount veils the lights there;
 // `spread`: radians of it the waves smaller than a pixel smear together). Without them a still lake under a sky of feathers
@@ -3092,7 +3092,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // lit voxel world in front of that where the screen will not show it.
     const float3 r = reflect(v, n);
     const float3 r_up = normalize(float3(r.x, max(r.y, 0.01), r.z));
-    float3 mirrored = sky_on && (parts_off & k_off_sky) == 0u ? clouded_sky(sky, open_sky(sky, r_up, traced_share, k_sky_spread * (1.0 + saturate(look.waves) + 4.0 * rough) + wind_sea.rough), sky_up) : ambient_light(f, r_up);
+    float3 mirrored = sky_on && (parts_off & k_off_sky) == 0u ? clouded_sky(sky, open_sky(sky, r_up, traced_share, k_sky_spread * (1.0 + 4.0 * saturate(look.waves) + 10.0 * rough) + wind_sea.rough), sky_up) : ambient_light(f, r_up);
     // The world mirrored in its still surface (planar reflections, src/mirror.h:
     // this water is the frame's reflector): what the mirrored view drew along
     // the mirror direction, sharp, behind the camera and off screen too. A
