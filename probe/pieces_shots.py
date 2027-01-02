@@ -368,6 +368,18 @@ def main():
         for k in range(8):
             wait(0.25)
             shot(f"school_night_{k}")
+        # (Is the splash bright from noon's bounce light, left over? Later in the night, then with none.)
+        wait(8.0)
+        for tag, gi in (("late", True), ("no_bounce", False)):
+            tool("set_render_settings", {"gi": gi})
+            wait(1.0)
+            crate("stir_" + tag, [0.0, lv + 4.0, 0.0], [0.7, 0.7, 0.7], 120.0)
+            wait(1.0)
+            for k in range(3):
+                shot(f"school_{tag}_{k}")
+                wait(0.15)
+            wait(3.0)
+        tool("set_render_settings", {"gi": True})
 
     def rain():
         """Rain and snow before clear water, ground and sky, at noon: the picture and the cost (shaders with what falls in loops)."""
