@@ -81,6 +81,10 @@ giant_shaders(render
     shaders/resolve.slang:vs_main:vertex:resolve_vs
     shaders/resolve.slang:ps_main:pixel:resolve_ps
     shaders/resolve.slang:ps_direct:pixel:resolve_direct_ps
+    shaders/resolve.slang:ps_people:pixel:resolve_people_ps
+    shaders/resolve.slang:ps_people_direct:pixel:resolve_people_direct_ps
+    shaders/resolve.slang:ps_people_spread:pixel:resolve_people_spread_ps
+    shaders/resolve.slang:ps_people_direct_spread:pixel:resolve_people_direct_spread_ps
     shaders/resolve.slang:ps_glass:pixel:resolve_glass_ps
     shaders/resolve.slang:cs_bounce:compute:resolve_bounce_cs
     shaders/resolve.slang:cs_bounce_glass:compute:resolve_bounce_glass_cs
@@ -101,6 +105,7 @@ giant_shaders(render
     shaders/water.slang:vs_main:vertex:water_vs
     shaders/water.slang:ps_main:pixel:water_ps
     shaders/water.slang:ps_over:pixel:water_over_ps
+    shaders/water.slang:ps_line:pixel:water_line_ps
     shaders/water_sim.slang:cs_carry:compute:water_sim_carry_cs
     shaders/water_sim.slang:cs_accelerate:compute:water_sim_accelerate_cs
     shaders/water_sim.slang:cs_flux:compute:water_sim_flux_cs
@@ -159,6 +164,10 @@ giant_shaders(render
     shaders/ao.slang:cs_gtao:compute:ao_gtao_cs
     shaders/ao.slang:cs_denoise:compute:ao_denoise_cs
     shaders/ao.slang:cs_contact:compute:ao_contact_cs
+    shaders/near_light.slang:cs_gather:compute:near_gather_cs
+    shaders/near_light.slang:cs_denoise:compute:near_denoise_cs
+    shaders/near_light.slang:vs_main:vertex:near_vs
+    shaders/near_light.slang:ps_add:pixel:near_add_ps
     shaders/occluders.slang:cs_occlusion:compute:occlusion_cs
     shaders/terrain.slang:cs_terrain:compute:terrain_cs
     shaders/foliage.slang:cs_grow:compute:foliage_grow_cs

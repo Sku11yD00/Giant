@@ -218,8 +218,8 @@ follow without touching the renderer.
   its GPU, once: it keeps the result, and compiles again after a driver
   update or for a shader that changed. One after another the renderer's
   pipelines took 135 s that way on the owner's RTX 5090 (2026-12-25; 1 s on
-  the next start), nearly all of it the ten resolve shaders at 10 to 20 s
-  each, on one of 32 threads. So `Renderer::init` puts them on a
+  the next start), nearly all of it the ten resolve shaders (now fourteen, with
+  people's own) at 10 to 20 s each, on one of 32 threads. So `Renderer::init` puts them on a
   `PipelineList` and has them made together:
   `Device::create_pipelines` compiles on threads of its own
   (`src/pipeline_batch.h`: all of the processor's but one, 8 at the most: 31 s; more do
@@ -486,6 +486,51 @@ an offline cooker can use it without a device.
   "ambient occlusion"; `RenderStats::ambient_occlusion`; MCP
   `set_render_settings`. The sun is left alone (its shadows are the
   shadow pages' and the contact shadows').
+  Its helpers that read depth alone (view points, normals from depth,
+  octahedral packing) are in `view_depth.slang`, shared with the near
+  light.
+- **Near light (near bounce).** `near_light.slang`, after shading (and
+  skin's spread) and before the screen reflections, the lit view with
+  ambient occlusion on (`RenderSettings::near_light`, default on;
+  `near_light_strength`, 0 to 4, default 1): light bounced between
+  things nearer than `ambient_occlusion_radius`, which the voxels (0.25 m
+  at their finest) are too coarse to show: a red rug tints the foot of
+  the wall beside it, the sunlit floor lights a table's underside, folds
+  of cloth and the gap between crates light each other. Screen space
+  indirect lighting with a visibility bitmask (Therrien, Levesque and
+  Gilet 2023) on ambient occlusion's slices: `cs_gather` at half size
+  (the full-size pixel 2i, its point and normal from depth, two slices
+  turned by the same fixed 4x4 pattern, 8 steps a side out to the radius
+  as seen, capped at 96 pixels). Each sample is a surface 0.25 m deep
+  (`k_near_thickness`, so a thin pole lets the light behind it through),
+  and the slice's half circle round the normal is 32 sectors; the
+  sectors a sample covers that nothing nearer covered send its light in
+  (this frame's radiance there, before exposure, no tap brighter than 4
+  exposed so a highlight caught by one tap does not shimmer; times the
+  cosine at the receiver in the slice, and at the sample, its normal from
+  depth, so a sunlit crate top lights nothing on the floor beside it;
+  faded towards the radius as ambient occlusion's horizon is, so what that
+  takes out is what comes back), scaled so that a place lit by 1 all
+  round gathers 1. Ambient
+  occlusion takes the ambient light out where things stand that near;
+  this puts back what those things send, and past the radius the voxel
+  bounce light has it. `cs_denoise` averages each 4x4 block (all 16
+  turns) by depth, as ambient occlusion's does; nothing is kept between
+  frames (rule 2). A full-screen draw (`ps_add`, `BlendMode::add`, the
+  radiance's alpha kept) adds it to the radiance: the four half-size
+  texels round the pixel weighted by depth, times what shading left of
+  the pixel's diffuse colour for ambient light, dimmed by the air before
+  it as its other light is (`near_albedo`, rgba8 at
+  the frame's size, written by resolve.slang's `shade_pixel` through
+  `ResolveExtras::near_albedo` for every pixel: 0 where the pixel is
+  shown as it is; mirrored views write none). Hair, water, glass and
+  particles come after and neither give nor take it. What is off the
+  screen gives none (the voxel bounce still does). Targets made the first
+  frame it is on. Off on the Medium and Low graphics levels (0.14 / 0.22 / 0.47 ms at 1080p / 1440p / 4K on an RTX 5090, about 1 ms at 1440p on an RTX 3060). An edge pixel's own
+  surface's colour stands for the pixel; by night its light is not
+  greyed as the ambient light is (night vision). Timed as "near light"; `RenderStats::near_light`
+  (`last_frame.near_light`); MCP `set_render_settings`; the Lighting
+  panel's Bounce light card.
 - **Contact shadows (photoreal part 4c).** `ao.slang`'s `cs_contact`,
   a compute pass of its own at full size after ambient occlusion, lit
   views (`RenderSettings::contact_shadows`, default on;
@@ -533,6 +578,21 @@ an offline cooker can use it without a device.
   what `shade_bare` gives it. Compiled from Slang's HLSL by dxc with `-Zi`,
   the listing's `inlinedAt` chains tell how much each function takes and
   in how many copies.
+- **People are shaded by a shader of their own.** Skin, eyes and hair cards
+  take 70 KB of shading, and cost every other pixel 0.5 to 0.65 ms at 4K (the
+  owner's PC, 2026-12-31: nobody in view). So `ps_main` and its kin hold none
+  of it (`g_no_people` takes their bits out of a material's flags, and the
+  compiler the code behind them). The screen is shared out in squares, at
+  most 32 each way (`ScreenCells`): where one of them may be, by the bounds of what is
+  in the view, `ps_people` shades everything, for the rest `ps_main` does
+  (`RenderStats::people_pass`, `people_pixels`). Each pixel is shaded once,
+  so a face filling the screen costs what it did with one shader. (Two draws
+  over the same pixels, each leaving the other's, cost it 2.4 to 3.1 ms
+  more, 2027-01-01.) The bounds count wind, skin's relief and growing: a
+  person's pixel outside the squares would be shaded as a plain thing.
+  Nobody in the view, and skin's light spreading does not run either. Glass
+  holds none of it either; the edge pass and a mirrored view keep all of it
+  in one shader.
 - **How open to the sky (rain and snow under roofs).** Looked for beside
   the sun's shadows (`cs_sun_open`, where rain, snow or blown sand lies and the cover
   map is on, shadows or none), so shading holds only its reading: the
@@ -8840,7 +8900,11 @@ holds its own air, which is taken off before the water dims it, and the
 screen's reflection is added over it as reflect.slang's is.
 
 The editor draws its water (W2c, editor/src/water_meshes.h): each visible
-body gets its own look (colour, absorption, turbidity, waves); a lake's
+body gets its own look (colour, absorption, turbidity, waves, litter:
+the leaves and twigs afloat on it, drawn in water.slang's litter_here, one
+at most to a square of 0.64 m, moved down a river's course by its flow, at
+rest on a lake in loose drifts; none in a river's mouth, on a river over
+63 m wide, or where water simulated live runs); a lake's
 shore is cut into triangles at its level by ear clipping (a shore that
 crosses itself is not drawn, counted in the stats panel and
 `last_frame.water.broken_lakes`; the water commands refuse one,
@@ -9087,7 +9151,9 @@ own slope, turning to the next one's within half a metre of where they meet
 (`k_slope_turns`; averaged there, so the lighting leans smoothly where the
 geometry folds, and a pool between two steps lies level), a waterfall's
 corners its own, the steepest: 10. Below a small step the white thins out
-over three times its drop (`k_white_carried`). Two
+over three times its drop (`k_white_carried`), and a long low rapid on a broad
+river over half its own length each way at most; the river's strands of foam run on
+into its white until that covers them. Two
 corners a cut, six cuts a stretch and three more for each pool on it (eighteen at most): the vertex cap (2^18) holds
 7,281 stretches at worst (65,536 where none fades or turns). The waves on running water are carried downstream as a
 flow map's two phases would carry a texture: the wave sum taken where
@@ -9499,8 +9565,34 @@ faces too steep break, waves die over a square's rim, and what is driven
 fast leaves foam lying in its own water. It runs on two worker threads,
 a square each, only while something stirs or waves are left, and is
 copied to the GPU as half floats with its smaller levels. The waves are
-in the water's slope alone (the surface's own height stays), pass
-through banks, and do not rock what floats: known gaps.
+in the water's slope alone (the surface's own height stays) and pass
+through banks: known gaps. What floats rides them, and a sea's chop with
+them (`WaterMovers::rock`, `PhysicsWorld::set_water_ripples`): the
+height at eight places round each floating body's waterline gives how
+high the water stands there and how it leans, so a crate bobs and tips
+where a raft wider than the waves lies still; round it, not under it, as
+the field holds the body's own dent there. The nearest 256 within 120 m.
+Under water the sun comes down in shafts (`RenderSettings::water_shafts`,
+`sun_shafts` in `water.slang`). The beams all run along the bent sun's
+way, so each is looked up on eight round walls about the line from the
+eye along it, where it is one straight streak: no march, no steps to
+show, no noise. How bright it is comes from how the little waves bend
+where it came through the surface (a breath of wind's waves, whatever
+blows: `still_water_wind`), as the caustics on the bed do; that depends on
+the angle round the line alone, so it is worked out once a frame, 256
+angles for each wall (`water_shaft_beams`), and looked up. Dimmed by the
+water on the way and stopped by what shades it. Specks drift in the
+water (`water_specks`): one to a cell of the world about six shells
+round the eye, drawn by the pixels they cross, with nothing to update.
+With the view half under, a band of water clings to the lens where the
+near plane meets the surface, lapping in low waves (`water_line`,
+`ps_line`): the picture upside down in it, dark above, bright below,
+drawn only while the line is in view.
+What goes into the water carries air down with it, and a diver breathes
+out: the built-in effect `bubbles`, set off only while the camera is
+under water (it is drawn over the water, so from above it would show
+through it), and then in place of the splash over the water, which would
+show through it from below.
 The foam the chop lays and the breakers' froth are drawn through one
 pattern, a square of a froth's cells (`renderer.cpp`'s `foam_pattern`:
 the distances to the nearest two of points scattered one to a grid cell,
@@ -9775,8 +9867,8 @@ editor turns one into the other). An `Effect` is a named list of up to 16
 cone round a direction, at a speed, stopping on the ground or not. A spawned
 effect runs its rates for its `duration` after its bursts; an entity's
 `EntityEffect` (on, effect name, rate scale) runs it while on, turned with
-the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, surf_spray, mist, splash,
-embers, debris_chips, splinters, brick_chips, plaster_chips, glass_shards, break_dust, brick_dust,
+the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, bubbles, drips, surf_spray, mist, splash,
+splash_crown, splash_drops, embers, debris_chips, splinters, brick_chips, plaster_chips, glass_shards, break_dust, brick_dust,
 plaster_dust, explosion, blast_smoke, leaves, rain_splash, grit: a look and an effect of each name, made once per
 process) is always there; the scene's own of a name stands in for the
 built-in one (`find_particle_look`, `find_effect`), so a world can retune
@@ -9821,8 +9913,10 @@ turned to the surface (sparks off metal; chips and dust off concrete, brick
 and the rest; chips off glass; splinters off wood; a few leaves off
 foliage; dust and chips off dirt; nothing off flesh), more for a round
 leaving more energy (a rifle round's 3 kJ as built, 0.3 to 2 times); what
-goes into water throws spray by its size and speed (a person jumping in as
-built, up to four times); every new dust puff (`sim::Dust` keeps up to 256
+goes into water throws up a crown of torn water and streaks of drops round
+its rim (`splash_bursts`: the looks `splash_crown` and `splash_drops`, as
+bursts of the waterfalls' share of the births, the nearest first, not as
+spawned effects), as high and wide as its size and speed make it; every new dust puff (`sim::Dust` keeps up to 256
 as `DustEvent`s between takings, with what threw it up, rubble, ground or a
 tree, and where from: the ground under the puff; emits swelling a young
 puff, as a trunk bouncing, are none) throws leaves off
@@ -13576,6 +13670,19 @@ knock's echoes (16 rays within 300 m), none past 1 km. `get_audio`
 reports `splashes` and the last one's `splash_loudness` and
 `splash_plop`. Spray and rings on the water wait for the effects part.
 
+What comes out of the water drips (`WaterDrips`, in `PhysicsState`, kept
+by `event_effects_frame`): the 16 wet things nearest the camera let go
+lots of drops (the built-in effect `drips`), a third as many each 12 s,
+none after 40 s, and wet the fixed ground they stand on: a walker's
+trail of prints that thins out, a patch that spreads under what stands.
+The marks (128 kept, dry in a minute) are wet decals that are a patch
+(`Decal::patch`: a splat's outline on what faces up, not all of the
+box; `Decal::foot`: a sole's, left or right). The player's lie where
+their feet come down (`FootprintTrail::on_player_step`, as the pressed
+ones do), everyone else's, and the player's past the footprints' reach
+or with footprints off, each 0.7 m they walk. `set_wet_things` turns them off and sets how long things take to
+dry.
+
 Wetting (water plan W5f). The physics lists what had some of it under
 water in each step (`PhysicsWorld::in_water`, `sim::InWater`: dynamic
 bodies awake, and characters, with the surface's height over each), and
@@ -13585,7 +13692,7 @@ character's description (`character_desc`). The editor's `WetThings`
 got wet: a body along the side of it that was up as it went in (a crate
 floating level is wet to its waterline; one turned over in the water,
 that side no longer up, all over), a character to the water's depth over
-its feet. Out of the water it dries over 90 s of play, the line kept
+its feet. Out of the water it dries over 90 s of play (`dry_seconds`), the line kept
 (back in within 9 s of coming out, the line kept too; later, from the
 new waterline); a
 body asleep is as it was (sunk to the bed or floating in a lake: still
@@ -13598,7 +13705,7 @@ body to see). The shading pass takes the most of the wet decals over a
 pixel and wets it with the rain (the wetter counted, not both), after
 the voxel cones' dry roughness is taken (the cones follow the dry
 roughness: wetting adds none; `wet_surfaces` off leaves wet decals on).
-`get_physics` reports `wet`. Not yet: drips, wet voxel colours,
+`get_physics` reports `wet`. Not yet: wet voxel colours,
 kinematic bodies; what stands near a wet thing inside its box (the
 ground under a crate's corner) is wetted with it.
 
@@ -16658,7 +16765,7 @@ voxels, in the world), so the image is as sharp moving as standing still.
   those new or rebuilt still waiting. Timed as "gi".
 - Known limits: the light is only as fine as the voxels (0.25 m near the
   camera, doubling outwards), so small gaps and contact shadows are left
-  to later small-scale occlusion; walls thinner than a voxel leak light;
+  to ambient occlusion and the near light (bounce within its radius); walls thinner than a voxel leak light;
   coarse voxels are fuller than what they hold, so cones far out see a
   little too much blocked; emissive surfaces do not light the voxels yet;
   light lags changes by up to a round of the pool.
@@ -17405,7 +17512,12 @@ under that hill is no floor (nor one on the map: wide, under the terrain,
 more than 4 m from anything with an underside between, which a cave has). Followers and orders take `short_of` as being as
 near as it gets. One at the end of a way it was given, a storey off, looks on
 the map once for the rest of it: a trip's road may not know the stairs. A person's trip fails likewise (`PeopleTravel::give_up`). One on a
-deck without a way down fails as stuck: it does not step off.
+deck or roof without a way down does not step off: the map has no floor there,
+so its way begins on the ground below (`Walker::cut_off`), and held up once at
+the edge (three times among others) it fails with "no way down there". On
+what moves, as a lift, it waits as before, and what begins to move under it
+later (a lift nothing drove until then) sends it on its way again,
+also after a saved game is loaded, but not one told to stay (`stay`).
 
 A walker wedged among people standing slips through them only past one who
 has arrived and stands in its way, with a free spot beyond and the way

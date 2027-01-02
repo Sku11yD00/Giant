@@ -243,6 +243,7 @@ public:
     bool put_at(const DVec3& feet);
 
     std::optional<sim::CharacterState> player() const;
+    sim::CharacterId player_id() const { return m_player; } // (k_no_character: not playing)
     sim::BodyId player_body() const;
     const PlayerInput& input() const { return m_input; }
     const PlayerSettings& settings() const { return m_settings; }
