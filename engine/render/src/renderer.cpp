@@ -882,6 +882,8 @@ bool Renderer::init() {
     }
     GeometryStreamer::Budget budget;
     budget.bytes_per_frame = std::max<u64>(m_desc.stream_bytes_per_frame, 1);
+    budget.ms_per_frame = m_desc.stream_ms_per_frame;
+    budget.least_bytes_per_frame = m_desc.stream_least_bytes_per_frame;
     m_streamer->set_budget(budget);
     pipelines.compute(m_cull_reset, shaders::cull_reset_cs(), "cull: reset");
     pipelines.compute(m_cull_prepare, shaders::cull_prepare_cs(), "cull: prepare arguments");
@@ -10746,6 +10748,8 @@ void Renderer::copy_streaming_stats() {
     m_stats.resident_groups = s.resident_groups;
     m_stats.total_groups = s.total_groups;
     m_stats.streamed_in = s.loaded;
+    m_stats.streamed_bytes = s.loaded_bytes;
+    m_stats.stream_budget_bytes = s.budget_bytes;
     m_stats.evicted = s.evicted;
     m_stats.waiting = s.waiting;
     const VoxelStats& v = m_voxels->stats();
