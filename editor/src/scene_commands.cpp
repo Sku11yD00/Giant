@@ -2,10 +2,12 @@
 // the AI (over MCP) build and light a scene. Every scene change is undoable;
 // the camera is view state and is not.
 #include "building_commands.h"
+#include "living_building.h"
 #include "editor_commands.h"
 #include "grime_card.h"
 #include "material_maps.h"
 #include "mesh_library.h"
+#include "model_mesh.h"
 #include "scatter_by_kind.h"
 #include "texture_library.h"
 #include "physics_state.h"
@@ -26,6 +28,7 @@
 #include <algorithm>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <future>
 #include <chrono>
 #include <memory>
@@ -1512,6 +1515,9 @@ Json render_settings_json(const EditorState& state) {
             {"exposure_speed_down", state.render_settings.exposure_speed_down},
             {"bloom", state.render_settings.bloom},
             {"bloom_strength", state.render_settings.bloom_strength},
+            {"local_exposure", state.render_settings.local_exposure},
+            {"local_exposure_highlights", state.render_settings.local_exposure_highlights},
+            {"local_exposure_shadows", state.render_settings.local_exposure_shadows},
             {"grime", state.render_settings.grime},
             {"night_vision", state.render_settings.night_vision},
             {"tone_mapper", render::k_tone_mapper_names[static_cast<u32>(state.render_settings.tone_mapper) % render::k_tone_mapper_count]},
@@ -1656,7 +1662,8 @@ Json render_settings_json(const EditorState& state) {
                 {"bright_stops", std::isfinite(s.bright_stops) ? Json(s.bright_stops) : Json(nullptr)},
                 {"outside_stops", std::isfinite(s.outside_stops) ? Json(s.outside_stops) : Json(nullptr)},
                 {"bins", s.exposure_bins},
-                {"bloom", s.bloom}}},
+                {"bloom", s.bloom},
+                {"local", s.local_exposure}}},
               {"hdr",
                {{"on", s.hdr},
                 {"peak_nits", s.hdr_peak_nits},
@@ -3199,6 +3206,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                      return CommandResult::failure(k_ids_exhausted);
                  }
                  *placed = *state.scene.find(id);
+                 forget_building_pieces(state, context, std::vector<EntityId>(sources.begin(), sources.end()));
                  *removed = state.scene.remove_many(sources);
                  if (state.scene.find(state.selected) == nullptr) state.selected = 0;
              }
@@ -3738,15 +3746,21 @@ void place_loaded(ai::CommandRegistry& registry, EditorState& state) {
     std::unordered_map<std::string, MeshLibrary::Loading> answers; // (many of one file: asked once)
     u32 landed = 0;
     std::vector<std::shared_ptr<Placing>> waiting;
+    std::unordered_set<std::string> awaited; // files one asked for earlier still waits for: theirs land in the order asked
     for (const std::shared_ptr<Placing>& placing : state.placing) {
         Placing& p = *placing;
         if (p.scene != state.scene_generation) {
             log_info("editor", "not placed: " + p.file + " (another scene was opened while it was read)");
             continue;
         }
+        if (awaited.contains(p.file)) {
+            waiting.push_back(placing);
+            continue;
+        }
         if (p.reading.valid()) {
             if (p.reading.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
                 waiting.push_back(placing);
+                awaited.insert(p.file);
                 continue;
             }
             std::tie(p.paths, p.failed) = p.reading.get();
@@ -4017,6 +4031,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  }
                  ids->push_back(id);
              }
+             // (A living building remembers the places left empty.)
+             forget_building_pieces(state, context, *ids);
              auto removed = std::make_shared<std::vector<world::Scene::Removed>>(
                  state.scene.remove_many(*ids)); // one pass, even for a whole forest
              if (state.scene.find(state.selected) == nullptr) {
@@ -4204,9 +4220,16 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (state.meshes != nullptr) state.meshes->follow_animations(loaded);
              const ForgetCuts forget;
              const Recut recut = state.meshes != nullptr ? recut_kits(*state.meshes, loaded.kits) : Recut{};
-             Json mesh_errors = import_meshes(state, meshes_used(loaded));
+             // (Models are made from the scene that has them: once it is there.)
+             models_as_now(loaded);
+             std::vector<std::string> files = meshes_used(loaded);
+             const auto made = std::stable_partition(files.begin(), files.end(), [](const std::string& m) { return !is_model_path(m); });
+             const std::vector<std::string> models(made, files.end());
+             files.erase(made, files.end());
+             Json mesh_errors = import_meshes(state, files);
              const usize count = loaded.size();
              swap_scene(state, std::move(loaded), context);
+             for (Json& e : import_meshes(state, models)) mesh_errors.push_back(std::move(e));
              Json result = {{"entities", count}};
              recut.add_to(result);
              if (!mesh_errors.empty()) result["mesh_errors"] = std::move(mesh_errors);
@@ -4265,6 +4288,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                                      ? recut_kits(*state.meshes, next.kits, [&w](const world::Kit& was, const world::Kit& now) { w.mods_kit_cut_again(was, now); })
                                      : Recut{};
              // swap_scene takes the next generation: the one open() was given.
+             models_as_now(next);
              auto memo = w.memo(next);
              swap_scene(state, std::move(next), context, std::move(memo));
              // The world's meshes, and those of the looks and kits its mods brought (not in its list: they are not its own).
@@ -4283,6 +4307,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  std::erase_if(meshes, [&](const std::string& path) { return recut.gone.contains(path); });
                  for (const std::string& path : meshes_used(state.scene))
                      if (MeshLibrary::cut_ask(path)) meshes.push_back(path);
+             }
+             // (Models of its unloaded parts are made as those come: follow_made_meshes.)
+             std::erase_if(meshes, [](const std::string& path) { return is_model_path(path); });
+             for (const std::string& path : meshes_used(state.scene)) {
+                 if (is_model_path(path)) meshes.push_back(path);
              }
              Json mesh_errors = import_meshes(state, meshes);
              // The mods' scripts that run with this opening (the main loop loads them after this frame).
@@ -4986,6 +5015,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"exposure_bright", {{"type", "boolean"}, {"description", "By day the view's bright part, where it is daylight (about as bright as open ground), is kept from burning though most of the view is shade: sunlit ground under a wood's crowns stays ground coloured. A room's walls by a window and a lamp's light, far under the open, change nothing. Default on."}}},
                 {"exposure_speed_up", number(0, 100, "Stops a second brightening. Default 3.")},
                 {"exposure_speed_down", number(0, 100, "Stops a second darkening. Default 1.5.")},
+                {"local_exposure", {{"type", "boolean"}, {"description", "Bright places in the view (a window or door seen from inside) brought down and dark ones up, each by its own mean brightness, the detail inside each kept; made each frame, no history. Default off."}}},
+                {"local_exposure_highlights", number(0, 1, "Of each stop a place is over middle grey, how much local exposure takes back. Default 0.25.")},
+                {"local_exposure_shadows", number(0, 1, "Of each stop a place is under middle grey, how much local exposure gives. Default 0.1.")},
                 {"bloom", {{"type", "boolean"}}},
                 {"bloom_strength", number(0, 1, "Share of each pixel's light spread round. Default 0.04.")},
                 {"grime", {{"type", "boolean"}, {"description", "Materials' grime (copies' brightness, blotches, dirt from the ground, the ground's creep, rain streaks, algae) as each asks. Default true; false to compare or measure."}}},
@@ -5178,6 +5210,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.exposure_bright = args.value("exposure_bright", r.exposure_bright);
              r.exposure_speed_up = args.value("exposure_speed_up", r.exposure_speed_up);
              r.exposure_speed_down = args.value("exposure_speed_down", r.exposure_speed_down);
+             r.local_exposure = args.value("local_exposure", r.local_exposure);
+             r.local_exposure_highlights = args.value("local_exposure_highlights", r.local_exposure_highlights);
+             r.local_exposure_shadows = args.value("local_exposure_shadows", r.local_exposure_shadows);
              r.bloom = args.value("bloom", r.bloom);
              r.bloom_strength = args.value("bloom_strength", r.bloom_strength);
              r.grime = args.value("grime", r.grime);

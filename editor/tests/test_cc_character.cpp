@@ -595,6 +595,60 @@ const char* k_hair_json = R"({
   }
 })";
 
+GIANT_TEST("character creator: the eyes' pink inner corners are found under the tear line's shells") {
+    // Quads of four corners each: position about (x, y), uv box (u, v) to (u + du, v + dv).
+    geometry::TriangleMesh mesh;
+    std::vector<u16> materials;
+    const auto quad = [&](u16 material, float x, float y, float size, float u, float v, float du, bool split = false) {
+        const auto corner = [&](float cx, float cy) {
+            geometry::Vertex k{};
+            k.position = {x + cx * size, y + cy * size, 0.0f};
+            k.uv = {u + cx * du, v + cy * du};
+            mesh.vertices.push_back(k);
+            return static_cast<u32>(mesh.vertices.size() - 1);
+        };
+        const u32 a = corner(0, 0), b = corner(1, 0), c = corner(1, 1);
+        // (split: the second triangle's shared corners are vertices of their own, as a hard edge makes them.)
+        const u32 a2 = split ? corner(0, 0) : a, c2 = split ? corner(1, 1) : c, d = corner(0, 1);
+        for (const u32 i : {a, b, c, a2, c2, d}) mesh.indices.push_back(i);
+        materials.insert(materials.end(), {material, material});
+    };
+    constexpr u16 skin = 0, left = 1, right = 2, other = 3;
+    quad(left, 1.0f, 0.0f, 1.0f, 0, 0, 1);
+    quad(right, -2.0f, 0.0f, 1.0f, 0, 0, 1);
+    quad(skin, 0.95f, 0.0f, 0.1f, 0.875f, 0.5f, 0.0625f, true); // her left corner, in two triangles parted in the mesh alone
+    quad(skin, -1.05f, 0.0f, 0.1f, 1.0625f, 0.5f, 0.0625f);     // her right: its uvs one along
+    quad(skin, 1.0f, 0.0f, 3.0f, 0.25f, 0.25f, 0.25f);          // a cheek: touches the shell, and reaches away
+    quad(other, 1.0f, 0.0f, 0.1f, 0.0f, 0.0f, 0.1f);            // not skin
+    const std::vector<u16> shells{left, right};
+    const auto found = cc_eye_corners(mesh, materials, skin, shells);
+    GIANT_CHECK(found.size() == 2);
+    if (found.size() == 2) {
+        GIANT_CHECK((found[0] == std::array<float, 4>{0.875f, 0.5f, 0.9375f, 0.5625f}));
+        GIANT_CHECK((found[1] == std::array<float, 4>{0.0625f, 0.5f, 0.125f, 0.5625f}));
+    }
+    GIANT_CHECK(cc_eye_corners(mesh, materials, skin, std::span(shells).first(1)).size() == 1);
+    GIANT_CHECK(cc_eye_corners(mesh, materials, skin, {}).empty() && cc_eye_corners(mesh, materials, 9, shells).empty());
+    // One material with both eyes' shells in it: each measured by itself, not by the gap between them.
+    std::vector<u16> joined = materials;
+    std::replace(joined.begin(), joined.end(), right, left);
+    quad(skin, 1.9f, 0.9f, 0.5f, 0.75f, 0.0f, 0.0625f); // (a socket: past a fifth of one shell, within one of both)
+    joined.insert(joined.end(), {skin, skin});
+    GIANT_CHECK(cc_eye_corners(mesh, joined, skin, std::span(shells).first(1)) == found);
+    // Other skin painted in part among a corner: it is left alone.
+    quad(skin, 5.0f, 5.0f, 0.5f, 0.90625f, 0.53125f, 0.0625f);
+    GIANT_CHECK(cc_eye_corners(mesh, materials, skin, shells).size() == 1);
+    mesh.indices.resize(mesh.indices.size() - 6);
+    materials.resize(materials.size() - 2);
+    const std::vector<u16> nowhere{7};
+    GIANT_CHECK(cc_eye_corners(mesh, materials, skin, nowhere).empty() && cc_eye_corners({}, {}, skin, shells).empty());
+    // At another size the same; a broken corner says nothing rather than something wrong.
+    for (geometry::Vertex& v : mesh.vertices) v.position = {v.position.x * 0.01f, v.position.y * 0.01f, v.position.z * 0.01f};
+    GIANT_CHECK(cc_eye_corners(mesh, materials, skin, shells) == found);
+    mesh.vertices[8].uv.u = std::numeric_limits<float>::quiet_NaN();
+    GIANT_CHECK(cc_eye_corners(mesh, materials, skin, shells).empty());
+}
+
 GIANT_TEST("character creator: hair takes its own maps and numbers: flow, root and ID maps, shine, light through it, "
            "root to tip colours and dyes") {
     const Folder folder("giant_cc_hair");

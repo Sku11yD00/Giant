@@ -1716,6 +1716,15 @@ struct RenderSettings {
     bool exposure_bright = true;
     float exposure_speed_up = 3.0f;     // stops a second, 0 (held) to 100
     float exposure_speed_down = 1.5f;
+    // Local exposure (lit views): as the eye does, a bright place in the view (a window or a door
+    // seen from inside, the sky's glare on a street) is brought down and a dark one up, each by
+    // its own mean brightness round it, while the detail inside each stays as it is (post.slang,
+    // a bilateral grid made each frame: no history, no halo at the edge between them).
+    // local_exposure_highlights: of each stop a place is over middle grey, how much is taken back
+    // (0 to 1); local_exposure_shadows: of each stop under it, how much is given (0 to 1).
+    bool local_exposure = false;
+    float local_exposure_highlights = 0.25f;
+    float local_exposure_shadows = 0.1f;
     // Bloom (lit views): light spread round bright things as a lens does,
     // from the light before exposure blurred over six halvings of the
     // screen, mixed in as bloom_strength (0 to 1) of every pixel's light
@@ -2563,6 +2572,7 @@ struct RenderStats {
     // -16 to 8, exposure.h). For tuning the metering from a script; all 0 before the first.
     std::array<u32, 64> exposure_bins{};
     bool bloom = false;
+    bool local_exposure = false; // bright and dark places in the view each brought towards middle grey
     // HDR output (this frame): drawn into an HDR10 target, with the peak
     // and paper white used (nits).
     bool hdr = false;
@@ -2830,6 +2840,15 @@ struct PictureLook {
     bool neutral = true; // nothing to do: the pass is as without it
 };
 PictureLook picture_look(const RenderSettings& settings);
+
+// Local exposure as the image's last pass takes it (RenderSettings' local_exposure*, kept in 0 to 1):
+// on only in lit views and with something to do.
+struct LocalExposure {
+    bool on = false;
+    float highlights = 0.0f; // of each stop a place is over middle grey, how much is taken back
+    float shadows = 0.0f;    // of each stop under it, how much is given
+};
+LocalExposure local_exposure(const RenderSettings& settings);
 
 // The colour-blind filter as the image's last pass takes it: bits 6 and 7
 // of its flags the kind, bits 8 to 15 the strength in 255ths (0: no filter).
@@ -3558,6 +3577,8 @@ private:
     rhi::PipelineHandle m_histogram;
     rhi::PipelineHandle m_bloom_down;
     rhi::PipelineHandle m_dof_pass;
+    rhi::PipelineHandle m_local_grid_pass; // local exposure: the grid, then spread
+    rhi::PipelineHandle m_local_blur_pass;
     rhi::PipelineHandle m_ao_gtao;
     rhi::PipelineHandle m_ao_denoise;
     rhi::TextureHandle m_ao_raw; // half size: cs_gtao's, then cs_denoise's into m_ao
@@ -3771,6 +3792,9 @@ private:
     // Depth of field's blurred light at half size (a: how blurred, 0 to 1); made with the frame's
     // targets whether it is on or not, so turning it on makes nothing.
     rhi::TextureHandle m_dof;
+    rhi::TextureHandle m_local_grid; // local exposure's grid: (cells across x bins) by cells down
+    rhi::TextureHandle m_local_blur; // and spread
+    u32 m_local_cells_x = 0;
     u32 m_bloom_width[k_bloom_halvings] = {};
     u32 m_bloom_height[k_bloom_halvings] = {};
     // (Blurry reflections make their levels in m_bloom_downs too, before

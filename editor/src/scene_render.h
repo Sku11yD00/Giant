@@ -97,7 +97,7 @@ struct SceneFrame {
     struct Face {
         world::EntityId entity = 0; // 0: a free slot
         std::shared_ptr<const FaceWrinkles> wrinkles;
-        std::vector<world::SkinShineArea> areas; // its skin's, cooked into the roughness maps
+        world::SkinShine shine; // its skin's areas and wet spots alone, cooked into the roughness maps
         // Its skin's colour shade and second normal map, cooked into the sets' colour and normal
         // maps too (they lie over the skin's own: a mouth's shading stays under a crease).
         world::ColourShade shade;

@@ -3670,6 +3670,141 @@ GIANT_TEST("render: d3d12 global illumination bounces colour and shuts out the s
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 snow on the ground lights what stands by it, and none lies under a roof") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    RendererDesc rd;
+    rd.voxel_clipmap.levels = 6;
+    rd.voxel_clipmap.bricks_per_axis = 16;
+    rd.voxel_bricks = 4096;
+    auto renderer = Renderer::create(*device, rd);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A dark floor 4 x 4 m between three walls 2.6 m tall, its fourth side open, with no ground round it: the
+    // light on the far wall is the sky's and what the floor sends on. An overcast day (no sun).
+    const DVec3 origin{25'000.0, 40.0, -18'000.0};
+    const float t = 0.25f, half = 2.0f, tall = 2.6f, outer = 2.0f * (half + t);
+    std::vector<Instance> instances;
+    const auto cube = [&](double x, double y, double z, float sx, float sy, float sz) {
+        Instance i;
+        i.mesh = renderer->builtin(BuiltinMesh::cube);
+        i.position = origin + DVec3{x, y, z};
+        i.scale = {sx, sy, sz};
+        i.material = 0;
+        instances.push_back(i);
+    };
+    cube(0.0, -t / 2.0, 0.0, outer, t, outer);
+    cube(-(half + t / 2.0), tall / 2.0, 0.0, t, tall, outer);
+    cube(half + t / 2.0, tall / 2.0, 0.0, t, tall, outer);
+    cube(0.0, tall / 2.0, -(half + t / 2.0), 2.0f * half, tall, t);
+    cube(0.0, tall + t / 2.0, 0.0, outer, t, outer); // the roof, last
+    const usize shed = instances.size();
+    // Apart from it, a hall 20 m long with open sides under a low roof that reaches past its floor: big voxels (4 m
+    // and up) hold floor and roof in one.
+    const double hall = 200.0;
+    cube(hall, 1.0 - t / 2.0, 0.0, 12.0f, t, 20.0f);
+    cube(hall, 1.0 + 1.1, -10.0 - t / 2.0, 12.0f, 2.2f, t);
+    cube(hall, 3.2 + t / 2.0, 0.0, 16.0f, t, 24.0f);
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.12f, 0.12f, 0.12f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame = measured_frame();
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.voxel_ms_per_frame = 1000.0f;
+    frame.settings.gi_bricks_per_frame = 4096;
+    frame.settings.gi_ms_per_frame = 0.0f; // (every brick lit each frame)
+    frame.settings.gi = true;
+    frame.settings.physical_sky = false;
+    frame.settings.clouds = false;
+    frame.settings.debug_view = DebugView::lighting; // (the light alone)
+    frame.materials = materials;
+    frame.sky.on = true;
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.8f, 0.8f, 0.8f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    frame.view.position = origin + DVec3{0.0, 1.3, 1.0};
+    const auto seen = [&](std::span<const Instance> what, float snow) {
+        frame.instances = what;
+        frame.sky.snow_cover = snow;
+        for (int i = 0; i < 20; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        const std::vector<u8> p = device->read_texture(target);
+        if (p.size() != k_w * k_h * 4) return -1.0;
+        double sum = 0.0;
+        int n = 0;
+        for (u32 y = 3 * k_h / 8; y < 3 * k_h / 4; ++y) { // (the wall's lower part)
+            for (u32 x = 3 * k_w / 8; x < 5 * k_w / 8; ++x) {
+                const double c = p[(static_cast<usize>(y) * k_w + x) * 4 + 1] / 255.0;
+                sum += c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+                ++n;
+            }
+        }
+        return sum / n;
+    };
+    const auto wall_light = [&](bool roof, float snow) { return seen(std::span<const Instance>(instances).first(roof ? shed : shed - 1), snow); };
+    const double open_bare = wall_light(false, 0.0f), open_snow = wall_light(false, 1.0f), open_after = wall_light(false, 0.0f);
+    GIANT_CHECK(renderer->last_stats().gi);
+    const double under_bare = wall_light(true, 0.0f), under_snow = wall_light(true, 1.0f);
+    std::printf("snow's light on a wall: in the open %.4f, with snow %.4f, melted %.4f; under a roof %.4f, with snow %.4f\n", open_bare, open_snow,
+                open_after, under_bare, under_snow);
+    GIANT_CHECK(open_bare > 0.02 && open_snow > 1.12 * open_bare); // (1.32 by an exact ray trace of it)
+    GIANT_CHECK(std::abs(open_after - open_bare) < 0.05 * open_bare);
+    GIANT_CHECK(under_bare > 0.002 && std::abs(under_snow - under_bare) < 0.1 * under_bare);
+    // A house front (its roof's texel of the cover map reaches a hand past it) before a snowed bank rising at 35 degrees
+    // from 2.4 m off: the bank's snow lights it, whatever lies over the house. (Counted as under that roof, it got two
+    // thirds of that: shown 1.43 times as bright by a model of the cones, 1.61 as it should be.)
+    const double street = 400.0;
+    const usize before = instances.size();
+    cube(street, 2.0, -3.9, 12.0f, 4.0f, 1.0f);
+    cube(street, 4.1, -5.4, 12.0f, 0.2f, 4.0f);
+    const float rise = 35.0f * 3.14159265f / 180.0f;
+    const double up = std::cos(static_cast<double>(rise)), back = std::sin(static_cast<double>(rise));
+    cube(street, 4.0 * back / up - 0.125 * up, 3.0 + 0.125 * back, 24.0f, 0.25f, static_cast<float>(8.0 / up));
+    instances.back().rotation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -rise);
+    const std::vector<Instance> front(instances.begin() + static_cast<std::ptrdiff_t>(before), instances.end());
+    instances.resize(before);
+    frame.view.position = origin + DVec3{street, 1.5, -1.2};
+    const double front_bare = seen(front, 0.0f), front_snow = seen(front, 1.0f);
+    std::printf("a house front by a snowed bank %.4f, with snow %.4f\n", front_bare, front_snow);
+    GIANT_CHECK(front_bare > 0.02 && front_snow > 1.52 * front_bare);
+    frame.view.position = origin + DVec3{hall, 2.1, -7.0};
+    const std::span<const Instance> hall_only = std::span<const Instance>(instances).subspan(shed);
+    // (Its depth is so dark, 0.0002 under this sky, less than a step of the picture, that it is seen under a sky
+    // k_bright times as bright. What the roof's own snow lends it, through the voxels where the end wall meets the
+    // roof, is weighed against what snow adds in the open.)
+    constexpr float k_bright = 20.0f;
+    frame.lighting.sky_light *= k_bright;
+    frame.lighting.ground_light *= k_bright;
+    const double hall_bare = seen(hall_only, 0.0f) / k_bright, hall_snow = seen(hall_only, 1.0f) / k_bright;
+    std::printf("in a long low hall %.6f, with snow %.6f\n", hall_bare, hall_snow);
+    GIANT_CHECK(hall_bare > 0.00002 && std::abs(hall_snow - hall_bare) < 0.01 * (open_snow - open_bare));
+    GIANT_CHECK(device->validation_errors() == 0);
+    GIANT_CHECK(!device->device_lost());
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
@@ -7221,8 +7356,11 @@ GIANT_TEST("render: d3d12 a rainbow stands round the point opposite the sun wher
     };
     struct Seen {
         long differ = 0;   // pixels plainly not as without the bow
-        long lighter = 0;  // of them, lighter
+        long bows = 0;     // of them, the two bows: not where the sky darkens between (42.2 to 50.6 degrees: 48.7 to 65.4 pixels)
+        long lighter = 0;  // of those, lighter
         long inside = 0;   // of them, well inside the ring (under 30 pixels from the middle)
+        long between = 0;  // the change between the two bows (52 to 58 pixels out, 44 to 48 degrees), all of it
+        long between_pixels = 0;
         double red_at = 0.0;  // how far out the bow's red lies, in pixels (weighted by red over blue)
         double blue_at = 0.0; // and its blue
     };
@@ -7237,7 +7375,13 @@ GIANT_TEST("render: d3d12 a rainbow stands round the point opposite the sun wher
                 const int d = dr + dg + db;
                 const double out = std::hypot(static_cast<double>(x) + 0.5 - k_w * 0.5, static_cast<double>(y) + 0.5 - k_h * 0.5);
                 seen.differ += std::abs(d) > 6 ? 1 : 0;
-                seen.lighter += d > 6 ? 1 : 0;
+                if (out > 52.0 && out < 58.0) { // (the dark band: counted by itself)
+                    seen.between += d;
+                    ++seen.between_pixels;
+                } else if (out <= 48.5 || out >= 65.5) {
+                    seen.bows += std::abs(d) > 6 ? 1 : 0;
+                    seen.lighter += d > 6 ? 1 : 0;
+                }
                 seen.inside += std::abs(d) > 6 && out < 30.0 ? 1 : 0;
                 // (The first bow alone, 40 to 56 pixels out: the second's colours run the other way.)
                 if (out > 40.0 && out < 56.0) {
@@ -7306,12 +7450,15 @@ GIANT_TEST("render: d3d12 a rainbow stands round the point opposite the sun wher
     const std::vector<u8> moon_none = draw();
     frame.sky.rainbow = 1.0f;
     const Seen moon = compare(draw(), moon_none);
+    std::printf("rainbow: the two bows' %ld pixels, %ld of them lighter\n", bow.bows, bow.lighter);
     std::printf("rainbow: %ld pixels differ (%ld lighter, %ld inside the ring), red %.1f pixels out, blue %.1f; without rain %ld, by the moon %ld\n",
                 bow.differ, bow.lighter, bow.inside, bow.red_at, bow.blue_at, dry.differ, moon.differ);
     GIANT_CHECK(bow.differ > 300);            // a ring of it (the first bow alone is some 600 pixels)
     // Light added on the whole (a band holds back a little of the other colours behind it, and
     // a drop before the bow is drawn by what is behind it: some pixels may come out darker).
-    GIANT_CHECK(bow.lighter * 2 >= bow.differ);
+    GIANT_CHECK(bow.bows > 300 && bow.lighter * 2 >= bow.bows);
+    std::printf("rainbow: between the bows %.2f a pixel over %ld\n", static_cast<double>(bow.between) / static_cast<double>(std::max(bow.between_pixels, 1l)), bow.between_pixels);
+    GIANT_CHECK(bow.between_pixels > 500 && bow.between < -2 * bow.between_pixels); // darker there than without them
     GIANT_CHECK(bow.inside == 0);             // a ring, not a disc
     GIANT_CHECK(bow.red_at > bow.blue_at + 0.5 && bow.blue_at > 40.0); // red on the outside
     std::printf("rainbow: the red crosses the middle column at rows %d and %d; tilted 5 degrees at %d and %d\n", level.first, level.second,
@@ -13067,6 +13214,25 @@ GIANT_TEST("render: exposure, bloom and tone mapping after shading; auto exposur
     GIANT_CHECK(!s.draw(frame).bloom);
     frame.settings.bloom_strength = NAN;
     GIANT_CHECK(!s.draw(frame).bloom);
+    // Local exposure: off by default; on with something to do; nothing with both amounts 0 or nonsense.
+    GIANT_CHECK(!s.draw(frame).local_exposure);
+    frame.settings.local_exposure = true;
+    GIANT_CHECK(s.draw(frame).local_exposure);
+    frame.settings.local_exposure_highlights = 0.0f;
+    frame.settings.local_exposure_shadows = NAN;
+    GIANT_CHECK(!s.draw(frame).local_exposure);
+    frame.settings.local_exposure_shadows = 0.1f;
+    GIANT_CHECK(s.draw(frame).local_exposure);
+    {
+        RenderSettings l;
+        l.local_exposure = true;
+        l.local_exposure_highlights = 7.0f;
+        l.local_exposure_shadows = -INFINITY;
+        const LocalExposure kept = local_exposure(l);
+        GIANT_CHECK(kept.on && kept.highlights == 1.0f && kept.shadows == 0.0f);
+        l.debug_view = DebugView::clusters;
+        GIANT_CHECK(!local_exposure(l).on);
+    }
     // Nonsense kept sane.
     frame.settings.bloom_strength = 0.04f;
     frame.settings.auto_exposure = true;
@@ -13080,7 +13246,7 @@ GIANT_TEST("render: exposure, bloom and tone mapping after shading; auto exposur
     // Views of the geometry: shown as they are, nothing measured or bloomed.
     frame.settings.debug_view = DebugView::clusters;
     st = s.draw(frame);
-    GIANT_CHECK(!st.auto_exposure && !st.bloom && st.post_draws == 1);
+    GIANT_CHECK(!st.auto_exposure && !st.bloom && !st.local_exposure && st.post_draws == 1);
     frame.settings.debug_view = DebugView::voxels;
     st = s.draw(frame);
     GIANT_CHECK(!st.auto_exposure && !st.bloom && st.post_draws == 0);
@@ -19520,4 +19686,91 @@ GIANT_TEST("render: the year turns what is green, each tree its own colour, and 
             }
         }
     }
+}
+
+GIANT_TEST("render: d3d12 local exposure: a sunlit floor comes down, a shaded wall up, the wall the same by the floor as high up") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 128;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // The camera 1.5 m up, 6 m from a white wall whose foot meets the floor about row 92; the floor
+    // white too and in the sun from straight above, the wall edge on to it, lit by a dim sky alone.
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = DVec3{500.0, 0.0, 0.0};
+    instances[0].scale = {20.0f, 1.0f, 20.0f};
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = DVec3{500.0, 5.0, -3.0}; // its front face at z -2
+    instances[1].scale = {20.0f, 10.0f, 2.0f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.7f, 0.7f, 0.7f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame = measured_frame();
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.tone_mapper = ToneMapper::linear;
+    frame.view.position = DVec3{500.0, 1.5, 4.0};
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.exposure = 1.0f;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {2.0f, 2.0f, 2.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    const auto draw = [&](bool local) {
+        frame.settings.local_exposure = local;
+        int quiet = 0;
+        for (int i = 0; i < 64 && (i < 3 || quiet < 4); ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+            const RenderStats& st = renderer->last_stats();
+            quiet = st.streamed_in == 0 && st.waiting == 0 ? quiet + 1 : 0;
+        }
+        GIANT_CHECK(renderer->last_stats().local_exposure == local);
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // A pixel's light again (the linear tone mapper's sRGB undone), the middle column.
+    const auto light = [](const std::vector<u8>& image, u32 y) {
+        const usize i = (static_cast<usize>(y) * k_w + k_w / 2) * 4 + 1;
+        if (i >= image.size()) return -1.0;
+        const double v = image[i] / 255.0;
+        return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+    };
+    const std::vector<u8> off = draw(false);
+    const std::vector<u8> on = draw(true);
+    std::printf("    wall high up %.4f -> %.4f; wall by the floor %.4f -> %.4f; sunlit floor %.4f -> %.4f\n", light(off, 40),
+                light(on, 40), light(off, 86), light(on, 86), light(off, 115), light(on, 115));
+    GIANT_CHECK(light(off, 40) > 0.0 && light(off, 86) > 0.0 && light(off, 115) > 0.0 && light(off, 115) < 0.99);
+    // The bright floor comes down and the dim wall up.
+    GIANT_CHECK(light(on, 115) < light(off, 115) * 0.9);
+    GIANT_CHECK(light(on, 40) > light(off, 40) * 1.1);
+    // No halo: the wall by the bright floor is lifted as much as high up (within a tenth), not darkened by it.
+    const double high = light(on, 40) / light(off, 40);
+    const double low = light(on, 86) / light(off, 86);
+    GIANT_CHECK(std::abs(low / high - 1.0) < 0.1);
 }

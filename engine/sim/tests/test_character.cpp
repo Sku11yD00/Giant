@@ -594,6 +594,247 @@ GIANT_TEST("character: jumps (once, a press just before landing counts) and land
     GIANT_CHECK(top < 0.45 && top > 0.3 && back > 0.0 && back < 0.6);
 }
 
+// Where it is on a deck at `at`, turned by `yaw`.
+DVec3 aboard(const DVec3& p, const DVec3& at, double yaw) {
+    const double x = p.x - at.x, z = p.z - at.z;
+    return {x * std::cos(yaw) - z * std::sin(yaw), p.y - at.y, x * std::sin(yaw) + z * std::cos(yaw)};
+}
+Quat turned(double yaw) { return {0.0f, static_cast<float>(std::sin(0.5 * yaw)), 0.0f, static_cast<float>(std::cos(0.5 * yaw))}; }
+Part block(Vec3 half, Vec3 at) {
+    Part p;
+    p.shape = BoxShape{half};
+    p.offset = at;
+    return p;
+}
+
+GIANT_TEST("character stress: steps on what moves (a boat's, a lift's) are climbed as on still ground, whichever way it goes") {
+    struct Goes {
+        double speed, spin, rise;
+    };
+    constexpr float k_tread = 0.3f;
+    constexpr int k_steps = 5;
+    int still = 0; // steps of the clock it takes where nothing moves
+    for (const Goes& g : {Goes{0.0, 0.0, 0.0}, Goes{1.0, 0.0, 0.0}, Goes{3.0, 0.0, 0.0}, Goes{8.0, 0.2, 0.0}, Goes{20.0, 0.0, 0.0}, Goes{0.0, 0.0, 2.0}, Goes{0.0, 0.0, -2.0}, Goes{8.0, 0.0, 1.0}}) {
+        for (const float riser : {0.17f, 0.3f}) {
+            for (int way = 0; way < 4; ++way) {
+                JobSystem jobs(1);
+                PhysicsWorld physics(jobs);
+                BodyDesc deck;
+                deck.motion = Motion::kinematic;
+                deck.parts.push_back(block({6.0f, 0.1f, 3.0f}, {0.0f, -0.1f, 0.0f}));
+                for (int i = 0; i < k_steps; ++i) {
+                    const float top = riser * static_cast<float>(i + 1), from = 1.0f + k_tread * static_cast<float>(i);
+                    deck.parts.push_back(block({0.5f * (6.0f - from), 0.5f * top, 3.0f}, {0.5f * (6.0f + from), 0.5f * top, 0.0f}));
+                }
+                const BodyId boat = physics.add(deck);
+                CharacterDesc desc;
+                desc.position = {-1.0 + 0.03 * way, 0.02, 0.0};
+                const CharacterId id = physics.add_character(desc);
+                DVec3 at{};
+                double yaw = 0.0;
+                int up = 0;
+                const double to = way * std::numbers::pi / 2.0;
+                for (int i = 0; i < 360 && up == 0; ++i) {
+                    const double on = std::min(1.0, i / 60.0) / 60.0; // a second to come to speed
+                    at.x += g.speed * std::cos(to) * on;
+                    at.z += g.speed * std::sin(to) * on;
+                    at.y += g.rise * on;
+                    yaw += g.spin * on;
+                    physics.move_kinematic(boat, at, turned(yaw));
+                    if (i == 90) GIANT_CHECK(state(physics, id).on_ground);
+                    if (i > 90) physics.set_character_input(id, {{static_cast<float>(1.4 * std::cos(yaw)), 0.0f, static_cast<float>(-1.4 * std::sin(yaw))}});
+                    physics.step(1.0 / 60.0);
+                    const DVec3 p = aboard(state(physics, id).position, at, yaw);
+                    if (p.x > 1.0 + static_cast<double>(k_tread) * k_steps && std::fabs(p.y - static_cast<double>(riser) * k_steps) < 0.05) up = i;
+                }
+                if (g.speed == 0.0 && g.rise == 0.0) still = std::max(still, up);
+                GIANT_CHECK(up > 0 && up <= still + 6);
+            }
+        }
+    }
+}
+
+GIANT_TEST("character stress: a crowd walking and hopping about a railed deck under way, turning too, stays aboard and out of each other") {
+    for (const double speed : {3.0, 20.0}) {
+        for (const double spin : {0.0, 0.3}) {
+            JobSystem jobs(1);
+            PhysicsWorld physics(jobs);
+            BodyDesc deck;
+            deck.motion = Motion::kinematic;
+            deck.parts.push_back(block({5.0f, 0.1f, 3.0f}, {0.0f, -0.1f, 0.0f}));
+            for (const float side : {-1.0f, 1.0f}) {
+                deck.parts.push_back(block({5.0f, 0.5f, 0.05f}, {0.0f, 0.5f, 3.0f * side}));
+                deck.parts.push_back(block({0.05f, 0.5f, 3.0f}, {5.0f * side, 0.5f, 0.0f}));
+            }
+            const BodyId boat = physics.add(deck);
+            std::vector<CharacterId> who;
+            std::vector<double> way(24, 0.0);
+            for (int i = 0; i < 24; ++i) {
+                CharacterDesc desc;
+                desc.position = {-4.0 + (i % 6) * 1.5, 0.02, -2.0 + (i / 6) * 1.3};
+                who.push_back(physics.add_character(desc));
+            }
+            std::mt19937 random(5);
+            DVec3 at{};
+            double yaw = 0.0, overlap = 0.0, out = 0.0, height = 0.0;
+            for (int i = 0; i < 900; ++i) {
+                const double on = std::min(1.0, i / 120.0) / 60.0;
+                at.x += speed * on;
+                yaw += spin * on;
+                physics.move_kinematic(boat, at, turned(yaw));
+                for (std::size_t k = 0; k < who.size(); ++k) {
+                    if (i % 90 == static_cast<int>(k)) way[k] = static_cast<double>(random() % 628u) * 0.01;
+                    physics.set_character_input(who[k], {{static_cast<float>(1.4 * std::cos(way[k] - yaw)), 0.0f, static_cast<float>(1.4 * std::sin(way[k] - yaw))}});
+                }
+                // (Every other one hops about as well.)
+                if (i > 120 && i % 41 == 0) {
+                    for (std::size_t k = static_cast<std::size_t>(i / 41) % 2; k < who.size(); k += 2) physics.jump(who[k], 2.5f);
+                }
+                physics.step(1.0 / 60.0);
+                for (std::size_t k = 0; k < who.size(); ++k) {
+                    const DVec3 mine = state(physics, who[k]).position, p = aboard(mine, at, yaw);
+                    out = std::max({out, std::fabs(p.x) - 4.65, std::fabs(p.z) - 2.65});
+                    height = std::max(height, std::fabs(p.y));
+                    for (std::size_t j = 0; j < k; ++j) {
+                        const DVec3 other = state(physics, who[j]).position;
+                        overlap = std::max(overlap, 0.6 - std::hypot(mine.x - other.x, mine.z - other.z));
+                    }
+                }
+            }
+            GIANT_CHECK(out < 0.05 && height < 1.0 && overlap < 0.1);
+        }
+    }
+}
+
+GIANT_TEST("character: a deck that runs under a fixed wall leaves who stands on it standing before that") {
+    for (const double speed : {2.0, 10.0, 20.0}) {
+        JobSystem jobs(1);
+        PhysicsWorld physics(jobs);
+        const BodyId boat = physics.add(box({0.0, -0.1, 0.0}, {20.0f, 0.1f, 3.0f}, Motion::kinematic));
+        physics.add(box({10.05, 1.55, 0.0}, {0.05f, 1.5f, 5.0f})); // its near face at x = 10, over the deck
+        CharacterDesc desc;
+        desc.position = {0.0, 0.02, 0.0};
+        const CharacterId id = physics.add_character(desc);
+        run(physics, 0.5);
+        DVec3 at{0.0, -0.1, 0.0};
+        while (at.x < 18.0) {
+            at.x += speed / 60.0;
+            physics.move_kinematic(boat, at, {});
+            physics.step(1.0 / 60.0);
+            GIANT_CHECK(state(physics, id).position.x < 9.71);
+        }
+        GIANT_CHECK(state(physics, id).position.x > 9.6 && state(physics, id).on_ground);
+    }
+}
+
+GIANT_TEST("character: aboard, who steps second is not shoved; held by a wall one stands still; nobody ashore is run into; a fast plate throws, a slow lift does not") {
+    // One walks up against another who stands, on a deck at 8 m/s: as far as on still ground, whoever was there first.
+    for (const double speed : {8.0, -8.0}) {
+        double went[2][2] = {};
+        for (int moving = 0; moving < 2; ++moving) {
+            for (int first = 0; first < 2; ++first) {
+                JobSystem jobs(1);
+                PhysicsWorld physics(jobs);
+                const BodyId boat = physics.add(box({0.0, -0.1, 0.0}, {10.0f, 0.1f, 3.0f}, Motion::kinematic));
+                CharacterDesc desc;
+                CharacterId walks = k_no_character, stands = k_no_character;
+                for (int k = 0; k < 2; ++k) {
+                    desc.position = {k == first ? -1.0 : 1.0, 0.02, 0.0};
+                    (k == first ? walks : stands) = physics.add_character(desc);
+                }
+                DVec3 at{0.0, -0.1, 0.0};
+                for (int i = 0; i < 300; ++i) {
+                    at.x += moving != 0 ? speed * std::min(1.0, i / 60.0) / 60.0 : 0.0;
+                    physics.move_kinematic(boat, at, {});
+                    if (i == 90) physics.set_character_input(walks, {{1.4f, 0.0f, 0.0f}});
+                    physics.step(1.0 / 60.0);
+                }
+                went[moving][first] = state(physics, stands).position.x - at.x;
+            }
+        }
+        for (int first = 0; first < 2; ++first) GIANT_CHECK(std::fabs(went[1][first] - went[0][first]) < 0.1);
+    }
+    for (const double speed : {0.5, 1.0, 4.0}) {
+        JobSystem jobs(1);
+        PhysicsWorld physics(jobs);
+        const BodyId boat = physics.add(box({0.0, -0.1, 0.0}, {30.0f, 0.1f, 3.0f}, Motion::kinematic));
+        physics.add(box({2.0, 1.55, 0.0}, {0.5f, 1.5f, 5.0f}));
+        // ... and one who stands on a quay beside it, in the way of another aboard.
+        physics.add(box({0.0, -0.1, 8.0}, {30.0f, 0.1f, 5.0f}));
+        CharacterDesc desc;
+        desc.position = {1.0, 0.02, -1.0};
+        const CharacterId held = physics.add_character(desc);
+        desc.position = {1.0, 0.02, 3.1};
+        const CharacterId ashore = physics.add_character(desc);
+        desc.position = {-0.5, 0.02, 2.8};
+        const CharacterId aboard_near = physics.add_character(desc);
+        DVec3 at{0.0, -0.1, 0.0};
+        double shakes = 0.0, overlap = 0.0;
+        const DVec3 quay = state(physics, ashore).position;
+        for (int i = 0; i < static_cast<int>(240.0 / std::min(speed, 1.0)); ++i) {
+            at.x += speed / 60.0;
+            physics.move_kinematic(boat, at, {});
+            const double was = state(physics, held).position.x;
+            physics.step(1.0 / 60.0);
+            if (at.x > 1.5 && at.x < 15.0) shakes = std::max(shakes, std::fabs(state(physics, held).position.x - was));
+            const DVec3 near_by = state(physics, aboard_near).position, other = state(physics, ashore).position;
+            overlap = std::max(overlap, 0.6 - std::hypot(near_by.x - other.x, near_by.z - other.z));
+        }
+        const DVec3 stayed = state(physics, ashore).position;
+        GIANT_CHECK(shakes < 0.002 && overlap < 0.03 && std::hypot(stayed.x - quay.x, stayed.z - quay.z) < 0.05);
+    }
+    for (const double speed : {2.0, 10.0}) { // up for 0.3 s, and stops
+        JobSystem jobs(1);
+        PhysicsWorld physics(jobs);
+        const BodyId plate = physics.add(box({0.0, -0.1, 0.0}, {2.0f, 0.1f, 2.0f}, Motion::kinematic));
+        const CharacterId id = physics.add_character({});
+        run(physics, 0.3);
+        double y = -0.1, most = 0.0;
+        for (int i = 0; i < 90; ++i) {
+            if (i < 18) y += speed / 60.0;
+            physics.move_kinematic(plate, {0.0, y, 0.0}, {});
+            physics.step(1.0 / 60.0);
+            most = std::max(most, state(physics, id).position.y - y - 0.1);
+        }
+        GIANT_CHECK(speed < 3.0 ? most < 0.02 : most > 3.0);
+    }
+    { // A deck taken away under people close together at 8 m/s: all fly on alike.
+        JobSystem jobs(1);
+        PhysicsWorld physics(jobs);
+        physics.add(ground());
+        const BodyId boat = physics.add(box({0.0, 1.9, 0.0}, {10.0f, 0.1f, 3.0f}, Motion::kinematic));
+        std::vector<CharacterId> who;
+        for (int i = 0; i < 6; ++i) {
+            CharacterDesc desc;
+            desc.position = {0.7 * i, 2.02, 0.0};
+            who.push_back(physics.add_character(desc));
+        }
+        DVec3 at{0.0, 1.9, 0.0};
+        for (int i = 0; i < 90; ++i) {
+            at.x += 8.0 * std::min(1.0, i / 60.0) / 60.0;
+            physics.move_kinematic(boat, at, {});
+            physics.step(1.0 / 60.0);
+        }
+        std::vector<double> left;
+        for (const CharacterId id : who) left.push_back(state(physics, id).position.x);
+        physics.remove(boat);
+        run(physics, 0.5);
+        for (std::size_t k = 0; k < who.size(); ++k) GIANT_CHECK(state(physics, who[k]).position.x - left[k] > 2.5);
+    }
+    // A light box stood on off its middle lies about as it did.
+    JobSystem jobs(1);
+    PhysicsWorld physics(jobs);
+    physics.add(ground());
+    BodyDesc light = box({0.0, 0.25, 0.0}, {0.5f, 0.25f, 0.5f}, Motion::dynamic);
+    light.mass = 40.0f;
+    const BodyId crate = physics.add(light);
+    CharacterDesc desc;
+    desc.position = {0.2, 0.52, 0.1};
+    const CharacterId on = physics.add_character(desc);
+    run(physics, 10.0);
+    GIANT_CHECK(std::hypot(physics.state(crate)->position.x, physics.state(crate)->position.z) < 0.2 && state(physics, on).position.y > 0.45);
+}
+
 GIANT_TEST("character: rides a moving platform, pushes a crate, walks on a height field") {
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);
