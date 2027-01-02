@@ -4036,18 +4036,20 @@ private:
     bool m_shelter_held = false;       // the last frame's are there to go on from
     bool m_shelter_on = false;         // made this frame
     rhi::TextureHandle m_cover;        // r32_float, camera-relative height of what is on top (rain and snow)
-    // Each of its squares (0 the wide, 1 the near one) is drawn every other frame: where in the world the
+    // Its squares (0 the wide, 1 the near, 2 the middle one) are drawn in turns, the near one every other frame: where in the world the
     // one it holds has its corner, the camera's height its heights are from, and whether there is one.
     struct CoverSquare {
         double x = 0.0, y = 0.0, z = 0.0;
         bool drawn = false;
     };
-    CoverSquare m_cover_square[2];
-    void place_cover(const DVec3& cam, CoverSquare (&now)[2], bool (&draw)[2]) const;
-    void hold_cover(gpu::SkyParams& p, const DVec3& cam, const CoverSquare (&now)[2], const bool (&draw)[2]);
-    void draw_cover(rhi::CommandList& cmd, const gpu::SkyPush& to, const bool (&draw)[2], bool bodies);
+    static constexpr int k_cover_squares = 3;
+    CoverSquare m_cover_square[k_cover_squares];
+    void forget_cover(); // (what it holds goes stale unseen)
+    void place_cover(const DVec3& cam, CoverSquare (&now)[k_cover_squares], bool (&draw)[k_cover_squares]) const;
+    void hold_cover(gpu::SkyParams& p, const DVec3& cam, const CoverSquare (&now)[k_cover_squares], const bool (&draw)[k_cover_squares]);
+    void draw_cover(rhi::CommandList& cmd, const gpu::SkyPush& to, const bool (&draw)[k_cover_squares], bool bodies);
     bool draw_cover_alone(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame, rhi::TransientMemory& params);
-    bool m_cover_next = false;   // the square whose turn it is (true: the near one)
+    u32 m_cover_turn = 0;        // of four: wide, near, middle, near
     bool m_cover_bodied = false; // big bodies were in the last ones drawn
     rhi::TextureHandle m_cover_falling; // the same with big bodies in it (what falls stops at a giant overhead too)
     rhi::TextureHandle m_clouds_a;     // rgba16_float, half resolution: the clouds' light and transmittance

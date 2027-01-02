@@ -1294,13 +1294,15 @@ struct SkyParams {
     // square's heights and to the wide one's (each is drawn every other frame, relative to the camera then).
     float cover_near[4];
     float high_sun[4]; // xyz: the light that falls on the high clouds (src/high_sun.h; by night the moon's; water.slang, sky_common.slang k_high_sun_at)
+    float cover_middle[4]; // the cover map's middle square: xy: its corner, camera-relative; z: metres to add to its heights (k_cover_middle_at)
 };
-static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 16 + 16 + 48 + 8 * sizeof(GpuSkyZone) + 16 + 16 + 16 + 16);
+static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 16 + 16 + 48 + 8 * sizeof(GpuSkyZone) + 16 + 16 + 16 + 16 + 16);
 static_assert(offsetof(SkyParams, cold) == offsetof(SkyParams, rainbow) + 16); // sky_common.slang k_cold_at
 static_assert(offsetof(SkyParams, high_cloud) == offsetof(SkyParams, cold) + 16); // sky_common.slang k_high_cloud_at
 static_assert(offsetof(SkyParams, zone_count) == offsetof(SkyParams, high_cloud) + 16); // sky_common.slang k_zones_at
 static_assert(offsetof(SkyParams, under) == offsetof(SkyParams, zone_count) + 48 + 8 * 80 && offsetof(SkyParams, shelter) == offsetof(SkyParams, under) + 16); // sky_common.slang k_under_at
 static_assert(offsetof(SkyParams, high_sun) == offsetof(SkyParams, under) + 48); // sky_common.slang k_high_sun_at
+static_assert(offsetof(SkyParams, cover_middle) == offsetof(SkyParams, under) + 64); // sky_common.slang k_cover_middle_at
 static_assert(offsetof(SkyParams, rainbow) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16); // sky_common.slang k_rainbow_at
 static_assert(offsetof(SkyParams, bolt_light) == 432 + 12 * sizeof(GpuStormCell)); // sky_common.slang k_bolt_at
 static_assert(offsetof(SkyParams, storms) == 432); // sky_common.slang k_storms_at

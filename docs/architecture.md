@@ -3650,8 +3650,9 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   snow on a lake's ice is left out.) The map
   holds a second square under the first, a quarter metre a texel over
   64 m (`k_cover_near`), each on its own grid in the world and drawn
-  every other frame in turns (`Renderer::CoverSquare`; both after a
-  jump), so the two cost what one did. Under them in the same
+  every other frame; a third, half a metre a texel over 128 m, takes turns with
+  the wide one between (`Renderer::CoverSquare`; all after a
+  jump), so they cost what one did. Under them in the same
   texture is their guide (`cs_weather_cover_guide`): the highest and the
   lowest height round each texel, so on flat ground a point over all of
   it is open and one well under it shut after a read or two; only edges
@@ -3659,11 +3660,13 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   texel alone, glass by one gather, `open_sky_glass`.) For surfaces the
   wide square is then read (`open_sky_for`, one gather: how open each of the four
   texels round the point is, blended); all open is the answer.
-  Otherwise, within 28 m the near square is asked at four places
+  (That gather near by only.) Otherwise, within 28 m the near square, to 56 m the middle and then the
+  wide one (each fading into the next over its last metres) is asked at four places
   round the point, and what has most of the metre round it covered is
   shut, so rain and snow end a hand or two inside a roof's edge
-  whichever way it runs, and a wall's foot is not bare; farther off the
-  wide square alone. The edge is ragged by two sizes of noise. What is
+  whichever way it runs, and a wall's foot is not bare. (Farther off one
+  place in the metre squares was asked: a turned house's foot had teeth of bare
+  ground nearly a metre long.) The edge is ragged by two sizes of noise. What is
   low over the point (`k_cover_low` 1.5 m, fading out a metre higher: a
   crate, a car, crates stacked) counts as a thing standing there where
   there is open sky close by; under a ceiling there is none and a table

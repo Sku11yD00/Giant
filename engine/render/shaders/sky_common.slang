@@ -62,6 +62,7 @@ static const uint k_high_cloud_at = k_cold_at + 16u;
 static const uint k_zones_at = k_high_cloud_at + 16u;
 static const uint k_max_sky_zones = 8u;
 static const uint k_under_at = k_zones_at + 48u + k_max_sky_zones * 80u; // (past the zones)
+static const uint k_cover_middle_at = k_under_at + 64u; // the cover map's middle square: xy: its corner, z: metres to add to its heights (open_sky_for alone)
 static const uint k_high_sun_at = k_under_at + 48u; // the light that falls on the high clouds (water.slang alone: in Sky it cost every pixel of the scene)
 // A zone's clouds reach this many metres past its rim (seen from under them they are kilometres
 // up: no wider than the zone, it rained out of a blue sky with one cloud in it), thinning out over
@@ -2423,16 +2424,17 @@ float drift_phase(float time, int layer, out uint fresh) {
     return frac(slides);
 }
 
-// The cover map holds two squares, one above the other: k_cover_size texels of a metre, and under
-// them as many of k_cover_near a side round the camera (a roof's edge near by is drawn where it is),
+// The cover map holds three squares, one above the other: k_cover_size texels of a metre, under
+// them as many of k_cover_near a side round the camera (a roof's edge near by is drawn where it is), and, under
+// the guides of these two, as many of twice k_cover_near (as fine as the voxels are out to there),
 // each on its own texels' grid in the world, so a texel stays in its place as the camera moves. One is
 // drawn a frame, in turns (renderer.cpp): Sky::cover_near has the near one's corner, and what to add
-// to each one's heights, which are from the camera's as it was then.
-// Under the two are their guides (sky.slang cs_weather_cover_guide): for each texel of both the highest
+// to each one's heights, which are from the camera's as it was then (the middle one's: k_cover_middle_at).
+// Under the first two, and under the third, are their guides (sky.slang cs_weather_cover_guide): for each texel of both the highest
 // height in the texels round it that a point in it asks (cover_round), then the same with the lowest.
 // Most points on flat ground and floors are over the one or well under the other: one read, or two, is
 // their answer. (A slope climbs in its own texels, so there the wide square is often read as well.)
-static const uint k_cover_rows = 6u * k_cover_size; // the map's rows (gpu: renderer.cpp k_cover_rows)
+static const uint k_cover_rows = 9u * k_cover_size; // the map's rows (gpu: renderer.cpp k_cover_rows)
 int cover_round(bool near) { return near ? 2 : 1; } // texels either side: near by four places a texel aside are asked
 
 // How open to the sky `q` (camera-relative x, z) is for a surface at `p`, facing `n`, by one of the cover
@@ -2507,48 +2509,63 @@ float open_sky_for(Sky s, float3 p, float3 n, bool falling, bool plain = false) 
         // At (or above) what is on top (the map is a voxel low already): open.
         return saturate((p.y + max(n.y, 0.0) * 0.25 - h + 0.25) / 0.5);
     }
-    // For the surfaces: the guide first. Over all there is round the point, or well under it: the answer
-    // the rest would give.
-    const float by_near = saturate((reach - 4.0 - aside) / 6.0); // (the finest voxels end up to two bricks short of the near square's rim)
+    // For the surfaces: by the near square, past it by the middle one, past that by the wide one, each fading
+    // into the next. (The voxels of each's size end up to two bricks short of its rim.)
+    const float by_near = saturate((reach - 4.0 - aside) / 6.0);
+    const float by_middle = saturate((2.0 * reach - 8.0 - aside) / 8.0);
+    const float side = s.cover_size / float(k_cover_size);
+    const float4 near_at = float4(s.cover_near.xyz, k_cover_near);
+    const float4 middle_at = by_near < 1.0 ? float4(load4(read_buffer(s.bolt_buffer), s.bolt_offset - 16u - k_bolt_at + k_cover_middle_at).xyz, 2.0 * k_cover_near)
+                                           : near_at;
+    const float4 wide_at = float4(s.cover_origin, s.cover_near.w, side);
+    // The guide first. Over all there is round the point, or well under it: the answer the rest would give.
     {
         const bool near = by_near >= 1.0;
-        const float2 texel = near ? (q - s.cover_near.xy) / k_cover_near : uv * float(k_cover_size);
+        const bool middle = !near && by_middle >= 1.0;
+        const float4 at = near ? near_at : (middle ? middle_at : wide_at); // xy: its corner; z: to add to its heights; w: metres a texel
+        const float2 texel = (q - at.xy) / at.w;
         const int2 t = clamp(int2(texel), int2(0, 0), int2(int(k_cover_size) - 1, int(k_cover_size) - 1));
-        const int row = t.y + int(k_cover_size) * (near ? 3 : 2);
-        const float level = p.y + max(n.y, 0.0) * 0.25 - (near ? s.cover_near.z : s.cover_near.w);
+        const int row = t.y + int(k_cover_size) * (near ? 3 : (middle ? 7 : 2));
+        const float level = p.y + max(n.y, 0.0) * 0.25 - at.z;
         Texture2D<float> cover = read_texture_float(s.cover);
         if (cover.Load(int3(t.x, row, 0)) - level <= -0.24995) { // (as the sum below takes 0.9999 for all)
             return 1.0;
         }
-        if (near || by_near <= 0.0) {
+        if (near || (by_near <= 0.0 && (middle || by_middle <= 0.0))) {
             // (Not what a leaning surface may climb in its own texels, cover_open's `own` at its most.)
-            const float across = near ? k_cover_near : s.cover_size / float(k_cover_size);
-            const float climbs = n.y > 0.0 ? min((abs(n.x) + abs(n.z)) / max(n.y, 0.1) * (2.0 * across + 1.0), k_cover_own) : 0.0;
-            if (cover.Load(int3(t.x, row + 2 * int(k_cover_size), 0)) - level - climbs >= 0.25) {
+            const float climbs = n.y > 0.0 ? min((abs(n.x) + abs(n.z)) / max(n.y, 0.1) * (2.0 * at.w + 1.0), k_cover_own) : 0.0;
+            if (cover.Load(int3(t.x, row + int(k_cover_size) * (middle ? 1 : 2), 0)) - level - climbs >= 0.25) {
                 return 0.0;
             }
         }
     }
-    // Then the wide square. All open round the point is the answer.
-    const float2 wide = cover_open(s, q, p, n, s.cover_origin, s.cover_size / float(k_cover_size), 0u, s.cover_near.w);
-    // (All open but for the sum's rounding. All shut is not the answer near by: the first texel under a roof
+    // Near by, all open round the point in the wide square is the answer. (All shut is not: the first texel under a roof
     // may be a hand in from its edge, where the near square still says open, and the edge between the two
     // was a straight line along the metres.)
-    if (wide.x >= 0.9999 || (wide.x <= 0.0 && by_near <= 0.0)) {
-        return wide.x >= 0.9999 ? 1.0 : 0.0;
+    if (by_near > 0.0 && cover_open(s, q, p, n, wide_at.xy, side, 0u, wide_at.z).x >= 0.9999) {
+        return 1.0;
     }
-    // Near by: how much of the metre round the point is open, from four places in the near square. A
-    // roof's edge has half of it open whichever way it runs, and so has a wall's foot, a little less for
-    // the voxels being fatter than the wall: shut only where most of it is covered, a hand or two in.
-    float2 close = float2(0.0, 0.0);
-    if (by_near > 0.0) {
+    // How much of the metre (past the near square, of the texel and a half) round the point is open, from four
+    // places in the square. A roof's edge has half of it open whichever way it runs, and so has a wall's foot, a
+    // little less for the voxels being fatter than the wall: shut only where most of it is covered, a hand or two in.
+    // (Asked at one place alone, a turned house's foot had a tooth of bare ground for each of the texels' steps.)
+    const float3 shares = float3(by_near, (1.0 - by_near) * by_middle, (1.0 - by_near) * (1.0 - by_middle));
+    float2 open_by[3] = { float2(0.0, 0.0), float2(0.0, 0.0), float2(0.0, 0.0) };
+    float all_open = 0.0;
+    [loop] for (int k = 0; k < 3; ++k) {
+        if (shares[k] <= 0.0) {
+            continue;
+        }
+        const float4 at = k == 0 ? near_at : (k == 1 ? middle_at : wide_at);
+        const float out_by = k == 0 ? 0.25 : 0.5 * at.w;
         [loop] for (int i = 0; i < 4; ++i) {
-            const float2 aside_by = float2((i & 1) != 0 ? 0.25 : -0.25, (i & 2) != 0 ? 0.25 : -0.25);
-            close += 0.25 * cover_open(s, q + aside_by, p, n, s.cover_near.xy, k_cover_near, k_cover_size, s.cover_near.z);
+            const float2 aside_by = float2((i & 1) != 0 ? out_by : -out_by, (i & 2) != 0 ? out_by : -out_by);
+            open_by[k] += 0.25 * cover_open(s, q + aside_by, p, n, at.xy, at.w, k == 0 ? k_cover_size : (k == 1 ? 6u * k_cover_size : 0u), at.z);
         }
-        if (by_near >= 1.0 && (close.x <= 0.0 || close.x >= 0.9999)) {
-            return close.x <= 0.0 ? 0.0 : 1.0; // (well under a roof, or out from under it)
-        }
+        all_open += shares[k] * open_by[k].x;
+    }
+    if (all_open <= 0.0 || all_open >= 0.9999) {
+        return all_open <= 0.0 ? 0.0 : 1.0; // (well under a roof, or out from under it)
     }
     // Rain and snow blow a little way in under an edge, further here than there: two sizes of noise,
     // 0.5 m and 0.125 m, that wrap with the weather's; each its mean where it is too far off to
@@ -2560,16 +2577,13 @@ float open_sky_for(Sky s, float3 p, float3 n, bool falling, bool plain = false) 
         ragged += (weather_noise(at, 0.5, 79u) - 0.5) * 0.7 * keep.x;
         if (keep.y > 0.0) ragged += (weather_noise(at, 0.125, 73u) - 0.5) * 0.3 * keep.y;
     }
-    // By the wide square alone: where a roof's edge falls between two texels a metre apart is not known,
-    // so only what is well under it is shut (or a wall's foot was bare to its texel's middle).
-    const float far_open = smoothstep(0.04, 0.2, cover_past_things(wide) * (1.0 + 1.2 * ragged));
-    if (by_near <= 0.0) {
-        return far_open;
-    }
-    // (By a share, as the far one: a turned roof's edge has the texels' own even waves, a hand deep and half a
+    // (By a share: a turned roof's edge has the texels' own even waves, a hand deep and half a
     // metre long, and they were plain to see until these were as deep.)
-    const float near_open = smoothstep(0.1, 0.24, cover_past_things(close) * (1.0 + ragged));
-    return lerp(far_open, near_open, by_near);
+    float open = 0.0;
+    [loop] for (int j = 0; j < 3; ++j) {
+        open += shares[j] * smoothstep(0.1, 0.24, cover_past_things(open_by[j]) * (1.0 + ragged));
+    }
+    return open;
 }
 
 float open_sky(Sky s, float3 p, float3 n) {
