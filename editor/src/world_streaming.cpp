@@ -275,6 +275,7 @@ std::optional<std::string> WorldStreaming::open(const std::filesystem::path& fol
     base.reverb_zones = index.reverb_zones;
     base.look_zones = index.look_zones;
     base.building_sets = index.building_sets;
+    base.buildings = index.buildings;
     base.models = index.models;
     base.weather_zones = index.weather_zones;
     base.weather_everywhere = index.weather_everywhere;
@@ -891,6 +892,7 @@ WorldStreaming::Saved WorldStreaming::create(const std::filesystem::path& folder
     m_index.reverb_zones = scene.reverb_zones;
     m_index.look_zones = scene.look_zones;
     m_index.building_sets = scene.building_sets;
+    m_index.buildings = scene.buildings;
     m_index.models = scene.models;
     m_index.weather_zones = scene.weather_zones;
     m_index.weather_everywhere = scene.weather_everywhere;
@@ -1294,6 +1296,7 @@ WorldStreaming::Saved WorldStreaming::write(const world::Scene& scene, std::vect
     m_index.reverb_zones = scene.reverb_zones;
     m_index.look_zones = scene.look_zones;
     m_index.building_sets = scene.building_sets;
+    m_index.buildings = scene.buildings;
     m_index.models = scene.models;
     m_index.weather_zones = scene.weather_zones;
     m_index.weather_everywhere = scene.weather_everywhere;
@@ -1522,7 +1525,7 @@ bool WorldStreaming::unsaved_settings(const world::Scene& scene) const {
            !(scene.particle_looks == m_index.particle_looks) || !(scene.effects == m_index.effects) ||
            !(scene.cutscenes == m_index.cutscenes) || !(scene.sound_emitters == m_index.sound_emitters) ||
            !(scene.reverb_zones == m_index.reverb_zones) || !(scene.look_zones == m_index.look_zones) ||
-           !(scene.building_sets == m_index.building_sets) || !(scene.models == m_index.models) ||
+           !(scene.building_sets == m_index.building_sets) || !(scene.buildings == m_index.buildings) || !(scene.models == m_index.models) ||
            !(scene.weather_zones == m_index.weather_zones) || scene.weather_everywhere != m_index.weather_everywhere ||
            scene.weather_on_lens != m_index.weather_on_lens || scene.icicles != m_index.icicles;
 }

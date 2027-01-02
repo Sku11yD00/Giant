@@ -227,6 +227,9 @@ std::optional<std::string> refused_part(const Entity& e) {
                " of prefab \"" + e.prefab.name + "\" (an entity is in one instance at most, and prefabs do not nest: "
                "unpack_prefab it first)";
     }
+    if (e.building.building != 0) {
+        return "entity " + std::to_string(e.id) + " is a living building's piece (it is made again with its building): release_building it first, or duplicate the piece";
+    }
     return std::nullopt;
 }
 

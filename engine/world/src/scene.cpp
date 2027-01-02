@@ -778,7 +778,7 @@ Scene::Scene(const Scene& other)
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
       routines(other.routines), behaviours(other.behaviours), routes(other.routes),
       particle_looks(other.particle_looks), effects(other.effects), cutscenes(other.cutscenes),
-      sound_emitters(other.sound_emitters), reverb_zones(other.reverb_zones), look_zones(other.look_zones), building_sets(other.building_sets), models(other.models), weather_zones(other.weather_zones), weather_everywhere(other.weather_everywhere), weather_on_lens(other.weather_on_lens), icicles(other.icicles),
+      sound_emitters(other.sound_emitters), reverb_zones(other.reverb_zones), look_zones(other.look_zones), building_sets(other.building_sets), buildings(other.buildings), models(other.models), weather_zones(other.weather_zones), weather_everywhere(other.weather_everywhere), weather_on_lens(other.weather_on_lens), icicles(other.icicles),
       m_character_animations(other.m_character_animations),
       m_character_animations_stamp(other.m_character_animations_stamp), m_entities(other.m_entities),
       m_index(other.m_index),
@@ -794,7 +794,7 @@ Scene::Scene(Scene&& other) noexcept
       routines(std::move(other.routines)), behaviours(std::move(other.behaviours)), routes(std::move(other.routes)),
       particle_looks(std::move(other.particle_looks)),
       effects(std::move(other.effects)), cutscenes(std::move(other.cutscenes)),
-      sound_emitters(std::move(other.sound_emitters)), reverb_zones(std::move(other.reverb_zones)), look_zones(std::move(other.look_zones)), building_sets(std::move(other.building_sets)), models(std::move(other.models)), weather_zones(std::move(other.weather_zones)), weather_everywhere(other.weather_everywhere), weather_on_lens(other.weather_on_lens), icicles(other.icicles), m_character_animations(std::move(other.m_character_animations)),
+      sound_emitters(std::move(other.sound_emitters)), reverb_zones(std::move(other.reverb_zones)), look_zones(std::move(other.look_zones)), building_sets(std::move(other.building_sets)), buildings(std::move(other.buildings)), models(std::move(other.models)), weather_zones(std::move(other.weather_zones)), weather_everywhere(other.weather_everywhere), weather_on_lens(other.weather_on_lens), icicles(other.icicles), m_character_animations(std::move(other.m_character_animations)),
       m_character_animations_stamp(other.m_character_animations_stamp), m_entities(std::move(other.m_entities)),
       m_index(std::move(other.m_index)), m_next_id(other.m_next_id), m_damage(std::move(other.m_damage)),
       m_kept_kits(std::move(other.m_kept_kits)), m_game(std::move(other.m_game)),
@@ -868,6 +868,7 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         reverb_zones = std::move(other.reverb_zones);
         look_zones = std::move(other.look_zones);
         building_sets = std::move(other.building_sets);
+        buildings = std::move(other.buildings);
         models = std::move(other.models);
         weather_zones = std::move(other.weather_zones);
         weather_everywhere = other.weather_everywhere;
@@ -1976,6 +1977,29 @@ Json look_zones_json(std::span<const LookZone> zones) {
     return list;
 }
 
+Json buildings_json(std::span<const Building> buildings) {
+    Json list = Json::array();
+    const Building d;
+    for (const Building& b : buildings) {
+        Json one{{"id", b.id}, {"name", b.name}, {"position", dvec3_json(b.position)}, {"set", b.look.set}, {"roof", b.look.roof}, {"storeys", b.storeys}, {"pieces", b.pieces}};
+        if (b.yaw != 0.0f) one["yaw"] = b.yaw;
+        if (b.look.pitch != d.look.pitch) one["pitch"] = b.look.pitch;
+        if (b.look.overhang != d.look.overhang) one["overhang"] = b.look.overhang;
+        if (b.look.roof_edges != d.look.roof_edges) one["roof_edges"] = b.look.roof_edges;
+        if (b.look.floors != d.look.floors) one["floors"] = b.look.floors;
+        if (b.look.door != d.look.door) one["door"] = b.look.door;
+        if (b.look.stairs != d.look.stairs) one["stairs"] = b.look.stairs;
+        if (b.look.windows != d.look.windows) one["windows"] = b.look.windows;
+        if (b.seed != 0) one["seed"] = b.seed;
+        Json points = Json::array();
+        for (const BuildingPoint& p : b.points) points.push_back(Json::array({p.x, p.z, p.side}));
+        one["points"] = std::move(points);
+        if (!b.gone.empty()) one["gone"] = b.gone;
+        list.push_back(std::move(one));
+    }
+    return list;
+}
+
 // (The module always written, so a set reads plainly; the rest only where not its default.)
 Json building_sets_json(std::span<const BuildingSet> sets) {
     Json list = Json::array();
@@ -2967,6 +2991,11 @@ Json entity_json(const Entity& e) {
         if (!e.animation.matched.empty()) entity["animation"]["matched"] = e.animation.matched;
     }
     if (!(e.character == EntityCharacter{})) entity["character"] = character_json(e.character);
+    if (e.building.building != 0) {
+        const Quat& q = e.building.turn;
+        entity["building"] = {{"id", e.building.building}, {"key", e.building.key}, {"at", vec3_json(e.building.at)}, {"turn", Json::array({q.x, q.y, q.z, q.w})}};
+        if (e.building.kit != 0) entity["building"]["kit"] = e.building.kit;
+    }
     if (!e.prefab.name.empty()) {
         const Transform& o = e.prefab.origin;
         const Quat& q = o.rotation;
@@ -3366,6 +3395,7 @@ std::string save_scene(const Scene& scene) {
     if (!scene.reverb_zones.empty()) out["reverb_zones"] = reverb_zones_json(scene.reverb_zones);
     if (!scene.look_zones.empty()) out["look_zones"] = look_zones_json(scene.look_zones);
     if (!scene.building_sets.empty()) out["building_sets"] = building_sets_json(scene.building_sets);
+    if (!scene.buildings.empty()) out["buildings"] = buildings_json(scene.buildings);
     if (!scene.models.empty()) out["models"] = models_json(scene.models);
     if (!scene.weather_zones.empty()) out["weather_zones"] = weather_zones_json(scene.weather_zones);
     if (scene.weather_everywhere) out["weather_everywhere"] = true;
@@ -4624,6 +4654,62 @@ void read_building_sets(Reader& root, std::vector<BuildingSet>& out, std::string
     });
 }
 
+void read_buildings(Reader& root, std::vector<Building>& out, std::string& error) {
+    read_named_list(root, "buildings", k_max_buildings, out, error, [&](Reader& r, const std::string&, Building& b) {
+        r.id("id", b.id, true, k_max_building_id);
+        r.string("name", b.name, true, k_max_name_bytes);
+        r.vec3("position", b.position, -1e8, 1e8);
+        r.number("yaw", b.yaw, -360, 360);
+        r.string("set", b.look.set, true, k_max_name_bytes);
+        r.string("roof", b.look.roof, false, 16);
+        r.number("pitch", b.look.pitch, 5, 75);
+        r.number("overhang", b.look.overhang, 0, 2);
+        r.boolean("roof_edges", b.look.roof_edges);
+        r.boolean("floors", b.look.floors);
+        r.boolean("door", b.look.door);
+        r.boolean("stairs", b.look.stairs);
+        const auto whole = [&](const char* key, u32& value, i32 from, i32 to) {
+            i32 v = static_cast<i32>(value);
+            r.integer(key, v, from, to);
+            value = static_cast<u32>(v);
+        };
+        whole("windows", b.look.windows, 0, 16);
+        whole("storeys", b.storeys, 1, static_cast<i32>(k_max_building_storeys));
+        whole("seed", b.seed, 0, 1000000000);
+        whole("pieces", b.pieces, 0, 100000000);
+        if (const Json* points = r.get("points", true); points != nullptr && r.ok()) {
+            if (!points->is_array() || points->size() < 3 || points->size() > k_max_building_points) {
+                r.fail("points", "must be an array of 3 to " + std::to_string(k_max_building_points) + " [x, z, side]");
+            } else {
+                for (const Json& p : *points) {
+                    if (!p.is_array() || p.size() != 3 || !p[2].is_number_unsigned() || p[2].get<u64>() > k_max_building_side || !p[0].is_number() || !p[1].is_number() || !(std::abs(p[0].get<double>()) <= 1e6) || !(std::abs(p[1].get<double>()) <= 1e6)) {
+                        r.fail("points", "must be [x, z, side] each, within 1,000 km");
+                        break;
+                    }
+                    b.points.push_back({p[0].get<double>(), p[1].get<double>(), p[2].get<u32>()});
+                }
+            }
+        }
+        if (const Json* gone = r.get("gone", false); gone != nullptr && r.ok()) {
+            if (!gone->is_array() || gone->size() > k_max_building_gone) {
+                r.fail("gone", "must be an array of at most " + std::to_string(k_max_building_gone));
+            } else {
+                for (const Json& k : *gone) {
+                    if (!k.is_number_unsigned() || k.get<u64>() == 0 || k.get<u64>() > k_max_building_key) {
+                        r.fail("gone", "must be whole numbers from 1 to 2^52 - 1");
+                        break;
+                    }
+                    b.gone.push_back(k.get<u64>());
+                }
+            }
+        }
+        if (r.ok()) {
+            if (const std::string bad = building_problem(b); !bad.empty()) r.fail("", bad);
+            else if (std::any_of(out.begin(), out.end(), [&](const Building& o) { return o.id == b.id; })) r.fail("id", "is used twice");
+        }
+    });
+}
+
 void read_models(Reader& root, std::vector<Model>& out, std::string& error) {
     read_named_list(root, "models", k_max_models, out, error, [&](Reader& r, const std::string&, Model& m) {
         r.string("name", m.name, true, k_max_name_bytes);
@@ -5466,6 +5552,15 @@ void read_entity(const Json& json, const std::string& path, Entity& e, std::stri
         if (fr.ok()) {
             if (const auto bad = check_entity_effect(e.effect)) fr.fail("", *bad);
         }
+    }
+    if (const Json* f = r.get("building", false); f != nullptr && r.ok()) {
+        Reader br(*f, path + ".building", error);
+        br.id("id", e.building.building, true, k_max_building_id);
+        br.id("key", e.building.key, true, k_max_building_key);
+        br.id("kit", e.building.kit, false, k_max_building_key);
+        br.vec3("at", e.building.at, -1e6, 1e6);
+        br.quat("turn", e.building.turn);
+        br.finish();
     }
     if (const Json* f = r.get("prefab", false); f != nullptr && r.ok()) {
         Reader pr(*f, path + ".prefab", error);
@@ -7430,6 +7525,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     read_reverb_zones(root, scene.reverb_zones, error);
     read_look_zones(root, scene.look_zones, error);
     read_building_sets(root, scene.building_sets, error);
+    read_buildings(root, scene.buildings, error);
     read_models(root, scene.models, error);
     read_weather_zones(root, scene.weather_zones, error);
     root.boolean("weather_everywhere", scene.weather_everywhere);
@@ -7603,6 +7699,7 @@ std::string save_world_index(const WorldIndex& world) {
     if (!world.reverb_zones.empty()) out["reverb_zones"] = reverb_zones_json(world.reverb_zones);
     if (!world.look_zones.empty()) out["look_zones"] = look_zones_json(world.look_zones);
     if (!world.building_sets.empty()) out["building_sets"] = building_sets_json(world.building_sets);
+    if (!world.buildings.empty()) out["buildings"] = buildings_json(world.buildings);
     if (!world.models.empty()) out["models"] = models_json(world.models);
     if (!world.weather_zones.empty()) out["weather_zones"] = weather_zones_json(world.weather_zones);
     if (world.weather_everywhere) out["weather_everywhere"] = true;
@@ -7705,6 +7802,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
     read_reverb_zones(root, world.reverb_zones, error);
     read_look_zones(root, world.look_zones, error);
     read_building_sets(root, world.building_sets, error);
+    read_buildings(root, world.buildings, error);
     read_models(root, world.models, error);
     read_weather_zones(root, world.weather_zones, error);
     root.boolean("weather_everywhere", world.weather_everywhere);

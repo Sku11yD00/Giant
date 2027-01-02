@@ -3229,7 +3229,7 @@ GIANT_TEST("building roof edges: a set's gutter runs along every eave, level wit
             }
         }
         std::printf("    %s: %zu pieces on %zu houses, %zu kits\n", make.what, laid, std::size(houses), f.state.scene.kits.size());
-        // Off: none. A flat roof or none: none. And undo takes them with the house.
+        // Off: none. No roof: none; a flat one all round. And undo takes them with the house.
         const auto edges_in = [&](const ai::CommandResult& r) {
             usize count = 0;
             for (const Json& id : r.value["ids"]) count += f.state.scene.find(id.get<world::EntityId>())->name == "roof_edge" ? usize{1} : usize{0};
@@ -3239,7 +3239,9 @@ GIANT_TEST("building roof edges: a set's gutter runs along every eave, level wit
         const ai::CommandResult off = f.run("build_building", {{"set", "art"}, {"points", plain}, {"roof_edges", false}});
         GIANT_CHECK(off.ok && edges_in(off) == usize{0});
         const ai::CommandResult flat = f.run("build_building", {{"set", "art"}, {"points", plain}, {"roof", "flat"}});
-        GIANT_CHECK(flat.ok && edges_in(flat) == usize{0});
+        GIANT_CHECK(flat.ok && edges_in(flat) > usize{0});
+        const ai::CommandResult open = f.run("build_building", {{"set", "art"}, {"points", plain}, {"roof", "none"}});
+        GIANT_CHECK(open.ok && edges_in(open) == usize{0});
         const usize before = f.state.scene.entities().size();
         const ai::CommandResult on = f.run("build_building", {{"set", "art"}, {"points", plain}});
         GIANT_CHECK(on.ok && edges_in(on) > usize{0});
@@ -3268,7 +3270,8 @@ GIANT_TEST("building roof edges: only strips run along an eave, corners and pane
     const ai::CommandResult none = f.run("build_building", {{"set", "art"}, {"points", plain}});
     GIANT_CHECK(none.ok && none.value.contains("no_roof_edges") && edges_in(none).empty());
     GIANT_CHECK(!f.run("build_building", {{"set", "art"}, {"points", plain}, {"roof_edges", false}}).value.contains("no_roof_edges"));
-    GIANT_CHECK(!f.run("build_building", {{"set", "art"}, {"points", plain}, {"roof", "flat"}}).value.contains("no_roof_edges"));
+    GIANT_CHECK(!f.run("build_building", {{"set", "art"}, {"points", plain}, {"roof", "none"}}).value.contains("no_roof_edges"));
+    GIANT_CHECK(f.run("build_building", {{"set", "art"}, {"points", plain}, {"roof", "flat"}}).value.contains("no_roof_edges"));
     // With strips beside them, two of a length and one not: the two, never the odd ones; one weighed 0 is not laid.
     write_box(f.folder / "Roof_Edge_A.glb", {0, 0, 0}, {4, 0.2f, 0.1f});
     write_box(f.folder / "Roof_Edge_B.glb", {0, 0, 0}, {4, 0.2f, 0.1f});
@@ -3303,7 +3306,7 @@ GIANT_TEST("building roof edges: only strips run along an eave, corners and pane
     GIANT_CHECK(!edges_in(f.run("build_building", {{"set", "grey box"}, {"points", plain}, {"roof", "gable"}})).empty());
 }
 
-GIANT_TEST("building roof edges: an end cap never tiles an eave, a file gone is named, no file is read for a flat roof, the tool keeps the switch") {
+GIANT_TEST("building roof edges: an end cap never tiles an eave, a file gone is named, no file is read for a house without a roof, the tool keeps the switch") {
     Fixture f;
     write_box(f.folder / "Wall.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
     write_box(f.folder / "Floor.glb", {0, -0.2f, 0}, {4, 0, 4});
@@ -3316,7 +3319,7 @@ GIANT_TEST("building roof edges: an end cap never tiles an eave, a file gone is 
     const Json plain = {at(0, 0, 0), at(12, 0, 0), at(12, 0, 8), at(0, 0, 8)};
     const std::string gutter = path_to_utf8(f.folder / "Gutter_Straight.glb");
     GIANT_CHECK(f.run("build_building", {{"set", "art"}, {"points", plain}, {"roof", "none"}}).ok);
-    GIANT_CHECK(f.run("build_building", {{"set", "art"}, {"points", plain}, {"roof", "flat"}}).ok);
+    GIANT_CHECK(f.run("build_building", {{"set", "art"}, {"points", plain}, {"roof", "flat"}, {"overhang", 0}}).ok);
     GIANT_CHECK(std::none_of(f.state.scene.building_sets[0].pieces.begin(), f.state.scene.building_sets[0].pieces.end(), [&](const world::BuildingPiece& p) {
         return p.role == BuildingRole::roof_edge && f.meshes.find(p.mesh) != nullptr;
     }));
@@ -3339,6 +3342,11 @@ GIANT_TEST("building roof edges: an end cap never tiles an eave, a file gone is 
     std::filesystem::remove(f.folder / "Fascia_Gone.glb");
     const ai::CommandResult gone = f.run("build_building", {{"set", "art"}, {"points", plain}, {"roof", "gable"}});
     GIANT_CHECK(gone.ok && gone.value.contains("no_roof_edges") && gone.value["no_roof_edges"].get<std::string>().starts_with("Fascia_Gone: "));
+    // And beside a good gutter: that runs along the eaves, and the board missing on the slanting ends is told.
+    for (world::BuildingSet& s : f.state.scene.building_sets) s.pieces.push_back({BuildingRole::roof_edge, gutter, "", 1.0f});
+    const ai::CommandResult half = f.run("build_building", {{"set", "art"}, {"points", plain}, {"roof", "gable"}});
+    GIANT_CHECK(half.ok && half.value.contains("no_roof_edges") && half.value["no_roof_edges"].get<std::string>().starts_with("only its gutter: Fascia_Gone: "));
+    GIANT_CHECK(!f.run("build_building", {{"set", "art"}, {"points", plain}, {"roof", "hip"}}).value.contains("no_roof_edges"));
     register_viewport_commands(f.commands, f.state);
     const ai::CommandResult t = f.run("set_viewport_tool", {{"build_roof_edges", false}});
     GIANT_CHECK(t.ok && t.value["build_roof_edges"] == false && !f.state.tool.build_roof_edges);
@@ -3384,6 +3392,486 @@ GIANT_TEST("building roof edges: one swapped for another keeps its length, back 
     const std::vector<WorldBox> back = boxes();
     for (usize i = 0; i < ids.size(); ++i) {
         for (const WorldBox& box : {undone[i], back[i]}) GIANT_CHECK(length(box.lo - a[i].lo) < 2e-3 && length(box.hi - a[i].hi) < 2e-3);
+    }
+}
+
+namespace {
+
+// A placed roof edge as it stands: its box's corner at the back's top, and along it, out of the house and down.
+struct Laid {
+    DVec3 from, along, out, down; // (each as long as the box)
+    world::EntityId id = 0;
+    bool holds(const DVec3& p, double by) const {
+        const DVec3 d = p - from;
+        for (const DVec3* a : {&along, &out, &down}) {
+            const double n = std::sqrt(a->x * a->x + a->y * a->y + a->z * a->z), t = (d.x * a->x + d.y * a->y + d.z * a->z) / n;
+            if (t < -by || t > n + by) return false;
+        }
+        return true;
+    }
+};
+std::vector<Laid> laid_edges(Fixture& f, const Json& ids, const std::vector<RoofEdgePiece>& pieces) {
+    std::vector<Laid> out;
+    for (const Json& id : ids) {
+        const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+        if (e.name != "roof_edge") continue;
+        const std::optional<PlacedPiece> piece = building_piece_of(f.state.scene, e);
+        GIANT_CHECK(piece.has_value());
+        if (!piece) continue;
+        const auto q = std::find_if(pieces.begin(), pieces.end(), [&](const RoofEdgePiece& r) { return r.variant == piece->variant; });
+        GIANT_CHECK(q != pieces.end());
+        if (q == pieces.end()) continue;
+        const double by = static_cast<double>(piece->by.x);
+        const auto turned = [&](double x, double y, double z) {
+            const Vec3 r = rotate(e.transform.rotation, Vec3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)});
+            return DVec3{r.x, r.y, r.z};
+        };
+        const double deep = q->hi.z - q->lo.z;
+        out.push_back({e.transform.position + turned(q->lo.x * by, q->hi.y, q->turned ? q->hi.z : q->lo.z), turned((q->hi.x - q->lo.x) * by, 0, 0),
+                       turned(0, 0, q->turned ? -deep : deep), turned(0, q->lo.y - q->hi.y, 0), e.id});
+    }
+    return out;
+}
+void write_art(Fixture& f, const char* edge, const Vec3& lo, const Vec3& hi) {
+    write_box(f.folder / "Wall.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
+    write_box(f.folder / "Floor.glb", {0, -0.2f, 0}, {4, 0, 4});
+    write_box(f.folder / "Roof.glb", {0, -0.15f, 0}, {4, 0, 4});
+    if (edge != nullptr) write_box(f.folder / edge, lo, hi);
+    GIANT_CHECK(f.run("make_building_set", {{"name", "art"}, {"folder", path_to_utf8(f.folder)}, {"replace", true}}).ok);
+}
+
+} // namespace
+
+GIANT_TEST("building roof edges: boards run up a gable's slanting ends, flush with the tiles, unbroken from eave to ridge, and close its corners") {
+    struct Make {
+        Vec3 lo, hi;
+    };
+    const Make makes[] = {{{0, -0.15f, 0}, {4, 0, 0.12f}}, {{0, -0.15f, -0.12f}, {4, 0, 0}}, {{-1.5f, 0, -0.06f}, {1.5f, 0.15f, 0.06f}}, {{0, 0, 0}, {0.12f, 0.15f, 4}}};
+    struct House {
+        double a, b, pitch, past, turned;
+        bool back;
+    };
+    const House houses[] = {{12, 8, 35, 0.4, 0, false}, {13.3, 7.1, 25, 0.4, 33, true}, {12, 8, 60, 0.4, -71, false}, {4, 4, 35, 0.05, 0, false}, {8, 21, 5, 2.0, 12, true}, {8, 12, 75, 0.4, 0, false}};
+    for (const Make& make : makes) {
+        Fixture f;
+        write_art(f, "Fascia.glb", make.lo, make.hi);
+        const std::vector<RoofEdgePiece> pieces = roof_edge_pieces(f.state, f.state.scene.building_sets[0], true, nullptr, RoofEdgeOn::slopes);
+        GIANT_CHECK(pieces.size() == usize{1});
+        for (usize n = 0; n < std::size(houses); ++n) {
+            const House& h = houses[n];
+            const double x0 = 100.0 * static_cast<double>(n), turn = h.turned * 3.14159265358979323846 / 180.0;
+            const auto world_point = [&](double x, double z) { return at(x0 + x * std::cos(turn) - z * std::sin(turn), 0, x * std::sin(turn) + z * std::cos(turn)); };
+            const auto flat_local = [&](const DVec3& d) { return DVec3{d.x * std::cos(turn) + d.z * std::sin(turn), d.y, -d.x * std::sin(turn) + d.z * std::cos(turn)}; };
+            Json rect = {world_point(0, 0), world_point(h.a, 0), world_point(h.a, h.b), world_point(0, h.b)};
+            if (h.back) rect = {rect[0], rect[3], rect[2], rect[1]};
+            const ai::CommandResult r = f.run("build_building", {{"set", "art"}, {"points", rect}, {"roof", "gable"}, {"pitch", h.pitch}, {"overhang", h.past}});
+            GIANT_CHECK(r.ok && !r.value.contains("no_roof_edges"));
+            if (!r.ok) continue;
+            // In the house's frame: u along its ridge, t across it from the ridge, y up.
+            const bool ridge_x = h.a >= h.b;
+            const double length = ridge_x ? h.a : h.b;
+            const auto house = [&](const DVec3& p) {
+                const DVec3 q = flat_local(p - DVec3{x0, 0, 0});
+                return ridge_x ? DVec3{q.x, q.y, q.z - h.b * 0.5} : DVec3{q.z, q.y, q.x - h.a * 0.5};
+            };
+            double ridge_y = -1e9, eave_y = 1e9, lo_u = 1e9, hi_u = -1e9;
+            for (const Json& id : r.value["ids"]) {
+                const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+                if (e.name != "roof") continue;
+                const std::optional<PlacedPiece> piece = building_piece_of(f.state.scene, e);
+                for (int c = 0; piece && c < 4; ++c) {
+                    const Vec3 t = rotate(e.transform.rotation, Vec3{c & 1 ? 4.0f * piece->by.x : 0.0f, 0.0f, c & 2 ? 4.0f * piece->by.z : 0.0f});
+                    const DVec3 p = house(e.transform.position + DVec3{t.x, t.y, t.z});
+                    ridge_y = std::max(ridge_y, p.y);
+                    eave_y = std::min(eave_y, p.y);
+                    lo_u = std::min(lo_u, p.x);
+                    hi_u = std::max(hi_u, p.x);
+                }
+            }
+            const double slope = h.pitch * 3.14159265358979323846 / 180.0;
+            double sum[2][2] = {}, eave_lo = 1e9, eave_hi = -1e9;
+            usize level = 0;
+            const std::vector<Laid> edges = laid_edges(f, r.value["ids"], pieces);
+            for (const Laid& l : edges) {
+                const DVec3 from = house(l.from), to = house(l.from + l.along), front = house(l.from + l.out), under = house(l.from + l.down);
+                if (std::abs(from.y - to.y) < 1e-3) {
+                    ++level;
+                    eave_lo = std::min({eave_lo, from.x, to.x});
+                    eave_hi = std::max({eave_hi, from.x, to.x});
+                    continue;
+                }
+                const bool far = (from.x + to.x) * 0.5 > length * 0.5;
+                // Its top edge in the tiles' top, its back on their end (a centimetre in), its outer side away from the house.
+                for (const DVec3& p : {from, to}) {
+                    GIANT_CHECK_NEAR(p.y, ridge_y - std::abs(p.z) * std::tan(slope), 4e-3);
+                    const double out = far ? p.x - hi_u : lo_u - p.x;
+                    GIANT_CHECK(out > -0.0115 && out < -0.0045);
+                    GIANT_CHECK(p.y > eave_y - 3e-3);
+                }
+                GIANT_CHECK_NEAR(far ? front.x - from.x : from.x - front.x, 0.12, 2e-3);
+                GIANT_CHECK(under.y < from.y - 0.15 * std::cos(slope) + 2e-3);
+                sum[far][from.z + to.z > 0.0] += std::sqrt((to.z - from.z) * (to.z - from.z) + (to.y - from.y) * (to.y - from.y));
+            }
+            GIANT_CHECK(level > usize{0});
+            // All of each slanting line, once: sampled from eave to ridge. (Over 45 degrees they stop short of it, by what
+            // keeps each one's square end out of the air over the other.)
+            const double short_by = std::max(0.0, -0.15 / std::tan(2.0 * slope));
+            for (const Laid& l : edges) {
+                for (const DVec3& p : {l.from, l.from + l.along}) {
+                    const DVec3 top = house(p), end = house(p + l.down);
+                    GIANT_CHECK(end.y < ridge_y - std::abs(end.z) * std::tan(slope) + 4e-3 && top.y < ridge_y + 4e-3);
+                }
+            }
+            for (int far = 0; far < 2; ++far) {
+                for (int half = 0; half < 2; ++half) {
+                    GIANT_CHECK_NEAR(sum[far][half], (ridge_y - eave_y) / std::sin(slope) - short_by, 5e-3);
+                }
+            }
+            for (int far = 0; far < 2; ++far) {
+                for (int k = -50; k <= 50; ++k) {
+                    const double reach = (ridge_y - eave_y) / std::tan(slope) - 0.02, t = reach * k / 50.0;
+                    if (std::abs(t) < short_by * std::cos(slope) + 0.01 * std::sin(slope) && short_by > 0.0) continue;
+                    // (Just under the top, in the middle of its depth.)
+                    const DVec3 p{far != 0 ? hi_u + 0.05 : lo_u - 0.05, ridge_y - std::abs(t) * std::tan(slope) - 0.01 / std::cos(slope), t};
+                    usize in = 0;
+                    for (const Laid& l : edges) {
+                        Laid m = l;
+                        const DVec3 o = house(l.from);
+                        const auto dir = [&](const DVec3& d) { return house(l.from + d) - o; };
+                        m.from = o;
+                        m.along = dir(l.along);
+                        m.out = dir(l.out);
+                        m.down = dir(l.down);
+                        in += m.holds(p, 1.5e-3);
+                    }
+                    GIANT_CHECK(in >= usize{1});
+                }
+            }
+            // The eaves' run covers the ends of those that come down to it, and no more.
+            GIANT_CHECK_NEAR(eave_lo, lo_u - 0.118, 4e-3);
+            GIANT_CHECK_NEAR(eave_hi, hi_u + 0.118, 4e-3);
+        }
+    }
+}
+
+GIANT_TEST("building roof edges: a board runs round a flat roof of any outline without a gap, no tile stands out through it") {
+    struct Outline {
+        const char* what;
+        std::vector<std::pair<double, double>> at;
+        bool right; // every corner at right angles: no two boards in one place
+    };
+    std::vector<std::pair<double, double>> round;
+    for (int i = 0; i < 9; ++i) round.emplace_back(10.0 + 10.0 * std::cos(i * 0.69813170079773), 10.0 + 10.0 * std::sin(i * 0.69813170079773));
+    const Outline outlines[] = {{"rectangle", {{0, 0}, {12, 0}, {12, 8}, {0, 8}}, true},
+                                {"off the module", {{0, 0}, {13.3, 0}, {13.3, 7.1}, {0, 7.1}}, true},
+                                {"tiny", {{0, 0}, {2.5, 0}, {2.5, 1.3}, {0, 1.3}}, true},
+                                {"L", {{0, 0}, {16, 0}, {16, 8}, {8, 8}, {8, 16}, {0, 16}}, true},
+                                {"U with points along its sides", {{0, 0}, {4, 0}, {4, 0}, {20, 0}, {20, 12}, {12, 12}, {12, 4}, {8, 4}, {8, 12}, {4, 12}, {0, 12}, {0, 6}}, true},
+                                {"L off the module", {{0, 0}, {15, 0}, {15, 6.3}, {8.9, 6.3}, {8.9, 14.5}, {0, 14.5}}, true},
+                                {"T off the module, first side short", {{5, 0}, {7.2, 0}, {7.2, 9.1}, {13, 9.1}, {13, 12}, {0, 12}, {0, 9.1}, {5, 9.1}}, true},
+                                {"triangle", {{0, 0}, {16, 0}, {0, 12}}, false},
+                                {"cut corner", {{0, 0}, {12, 0}, {16, 4}, {16, 12}, {0, 12}}, false},
+                                {"nine sides", round, false},
+                                {"arrow", {{0, 0}, {12, 6}, {0, 12}, {4, 6}}, false},
+                                {"a long thin slant", {{0, 0}, {30, 0}, {30, 5}, {0, 2}}, false},
+                                {"sliver tips", {{0, 0}, {20, 3}, {24, 11}, {3, 4}}, false}};
+    Fixture f;
+    write_art(f, "Roof_Edge.glb", {0, -0.15f, 0}, {4, 0, 0.12f});
+    const std::vector<RoofEdgePiece> pieces = roof_edge_pieces(f.state, f.state.scene.building_sets[0], true);
+    GIANT_CHECK(pieces.size() == usize{1});
+    double x0 = 0.0;
+    for (const Outline& o : outlines) {
+        for (const double turned : {0.0, 28.0}) {
+            for (const bool back : {false, true}) {
+                x0 += 60.0;
+                const double turn = turned * 3.14159265358979323846 / 180.0;
+                std::vector<DVec3> points;
+                Json json = Json::array();
+                for (const auto& [x, z] : o.at) points.push_back({x0 + x * std::cos(turn) - z * std::sin(turn), 0.0, x * std::sin(turn) + z * std::cos(turn)});
+                if (back) std::reverse(points.begin(), points.end());
+                for (const DVec3& p : points) json.push_back(at(p.x, p.y, p.z));
+                const ai::CommandResult r = f.run("build_building", {{"set", "art"}, {"points", json}, {"roof", "flat"}, {"storeys", 2}});
+                GIANT_CHECK(r.ok && !r.value.contains("no_roof_edges"));
+                if (!r.ok) continue;
+                const std::vector<Laid> edges = laid_edges(f, r.value["ids"], pieces);
+                GIANT_CHECK(!edges.empty());
+                for (const Laid& l : edges) {
+                    GIANT_CHECK(l.from.y > 6.0 + 0.003 && l.from.y < 6.0 + 0.011);
+                    GIANT_CHECK(std::abs(l.along.y) < 1e-4 && l.down.y < -0.14);
+                }
+                // The tiles: over the whole outline and the walls round it, each place under one, none out past the walls.
+                struct Tile {
+                    DVec3 at;
+                    Quat back;
+                    double x, z;
+                    bool triangle;
+                };
+                std::vector<Tile> tiles;
+                for (const Json& id : r.value["ids"]) {
+                    const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+                    if (e.name != "roof" && e.name != "roof_hip") continue;
+                    const std::optional<PlacedPiece> piece = building_piece_of(f.state.scene, e);
+                    GIANT_CHECK(piece.has_value());
+                    if (!piece) continue;
+                    GIANT_CHECK_NEAR(e.transform.position.y, 6.003, 1e-4);
+                    tiles.push_back({e.transform.position, conjugate(e.transform.rotation), 4.0 * static_cast<double>(piece->by.x), 4.0 * static_cast<double>(piece->by.z), e.name == "roof_hip"});
+                }
+                usize missing = 0, double_ = 0, outside = 0, looked = 0;
+                DVec3 lo{1e9, 0, 1e9}, hi{-1e9, 0, -1e9};
+                for (const DVec3& p : points) lo = {std::min(lo.x, p.x), 0, std::min(lo.z, p.z)}, hi = {std::max(hi.x, p.x), 0, std::max(hi.z, p.z)};
+                for (int k = 0; k < 20000; ++k) {
+                    const DVec3 p{lo.x - 2.0 + (hi.x - lo.x + 4.0) * std::fmod(k * 0.7548776662466927, 1.0), 6.0, lo.z - 2.0 + (hi.z - lo.z + 4.0) * std::fmod(k * 0.5698402909980532, 1.0)};
+                    bool in = false;
+                    double off = 1e9; // from the outline
+                    for (usize i = 0, j = points.size() - 1; i < points.size(); j = i++) {
+                        const DVec3 &u = points[i], &v = points[j];
+                        const double dx = v.x - u.x, dz = v.z - u.z, n = dx * dx + dz * dz;
+                        const double t = n > 0.0 ? std::clamp(((p.x - u.x) * dx + (p.z - u.z) * dz) / n, 0.0, 1.0) : 0.0;
+                        off = std::min(off, std::hypot(p.x - u.x - dx * t, p.z - u.z - dz * t));
+                        if ((u.z > p.z) != (v.z > p.z) && p.x < (v.x - u.x) * (p.z - u.z) / (v.z - u.z) + u.x) in = !in;
+                    }
+                    usize any = 0, well = 0;
+                    for (const Tile& t : tiles) {
+                        const Vec3 d = rotate(t.back, Vec3{static_cast<float>(p.x - t.at.x), 0.0f, static_cast<float>(p.z - t.at.z)});
+                        const double x = static_cast<double>(d.x), z = static_cast<double>(d.z);
+                        // (How far within it, by its nearest side.)
+                        const double by = t.triangle ? std::min({x, z, (1.0 - x / t.x - z / t.z) / std::hypot(1.0 / t.x, 1.0 / t.z)}) : std::min({x, z, t.x - x, t.z - z});
+                        any += by > -0.006;
+                        well += by > 0.002;
+                    }
+                    ++looked;
+                    missing += (in || off < 0.09) && any == usize{0};
+                    double_ += well > usize{1};
+                    outside += !in && off > (o.right ? 0.14 : 0.4) && well > usize{0};
+                }
+                if (missing + double_ + outside != 0) std::printf("    %s turned %.0f back %d: %zu tiles, %zu places bare, %zu twice, %zu outside of %zu\n", o.what, turned, back, tiles.size(), missing, double_, outside, looked);
+                GIANT_CHECK(missing == usize{0} && double_ == usize{0} && outside == usize{0});
+                GIANT_CHECK(tiles.size() < usize{90});
+                // At a sharp corner neither's end comes out through the other's front (in a fork).
+                for (const Laid& l : edges) {
+                    for (const Laid& m : edges) {
+                        const double ln = std::sqrt(l.along.x * l.along.x + l.along.z * l.along.z), mn = std::sqrt(m.along.x * m.along.x + m.along.z * m.along.z);
+                        const double with = std::abs(l.along.x * m.along.x + l.along.z * m.along.z) / (ln * mn);
+                        if (&l == &m || with > 0.99 || with < 0.1) continue;
+                        for (const DVec3& p : {l.from, l.from + l.along}) { // its back's ends, where they are within a board's depth over m
+                            const DVec3 d = p - m.from;
+                            const double on = (d.x * m.along.x + d.z * m.along.z) / mn, out = (d.x * m.out.x + d.z * m.out.z) / 0.12;
+                            if (on > 0.0 && on < mn && out > 0.0) GIANT_CHECK(out < 0.123 || out > 1.0);
+                        }
+                    }
+                }
+                // A line round the outline in the middle of the boards' depth: every point of it is in one.
+                std::vector<DVec3> line;
+                for (usize i = 0; i < points.size(); ++i) {
+                    const DVec3 d = points[(i + 1) % points.size()] - points[i];
+                    if (std::abs(d.x) + std::abs(d.z) > 1e-6) line.push_back(points[i]);
+                }
+                double area = 0.0;
+                for (usize i = 0; i < line.size(); ++i) {
+                    const DVec3 a = line[i] - line[0], b = line[(i + 1) % line.size()] - line[0];
+                    area += a.x * b.z - b.x * a.z;
+                }
+                const auto side = [&](usize i) { // its way, and out of the house
+                    const DVec3 d = line[(i + 1) % line.size()] - line[i % line.size()];
+                    const double n = std::sqrt(d.x * d.x + d.z * d.z), s = area > 0.0 ? 1.0 : -1.0;
+                    return std::pair{DVec3{d.x / n, 0, d.z / n}, DVec3{d.z / n * s, 0, -d.x / n * s}};
+                };
+                const double mid = 0.1 - 0.01 + 0.06;
+                const auto corner = [&](usize i) { // where the lines of sides i-1 and i meet
+                    const usize before = (i + line.size() - 1) % line.size();
+                    const auto [ea, oa] = side(before);
+                    const auto [eb, ob] = side(i);
+                    const DVec3 p = line[i] + oa * mid, q = line[i] + ob * mid;
+                    const double cross = ea.x * eb.z - ea.z * eb.x;
+                    if (std::abs(cross) < 1e-6) return q;
+                    const double t = ((q.x - p.x) * eb.z - (q.z - p.z) * eb.x) / cross;
+                    return p + ea * t;
+                };
+                usize bare = 0, twice = 0, samples = 0;
+                for (usize i = 0; i < line.size(); ++i) {
+                    DVec3 a = corner(i), b = corner((i + 1) % line.size());
+                    const DVec3 d = b - a;
+                    const int n = std::max(2, static_cast<int>(std::sqrt(d.x * d.x + d.z * d.z) / 0.03));
+                    for (int k = 0; k < n; ++k) {
+                        DVec3 p = a + d * ((k + 0.37) / n);
+                        p.y = 6.0 - 0.05;
+                        usize in = 0, well = 0;
+                        for (const Laid& l : edges) {
+                            in += l.holds(p, 1e-3);
+                            well += l.holds(p, -2e-3);
+                        }
+                        ++samples;
+                        bare += in == usize{0};
+                        twice += well > usize{1};
+                    }
+                }
+                if (bare != 0 || (o.right && twice != 0)) std::printf("    %s turned %.0f back %d: %zu bare, %zu twice of %zu\n", o.what, turned, back, bare, twice, samples);
+                GIANT_CHECK(bare == usize{0});
+                GIANT_CHECK(!o.right || twice == usize{0});
+            }
+        }
+    }
+}
+
+GIANT_TEST("building roof edges: a gutter never climbs, comes first at the eaves, houses wall to wall keep their ends bare, too many pieces leave them out") {
+    Fixture f;
+    write_box(f.folder / "Gutter.glb", {0, -0.15f, 0}, {4, 0, 0.12f});
+    write_art(f, nullptr, {}, {});
+    const Json plain = {at(0, 0, 0), at(12, 0, 0), at(12, 0, 8), at(0, 0, 8)};
+    const auto count = [&](const ai::CommandResult& r) { // level and slanting, by kit
+        std::map<std::string, std::pair<usize, usize>> out;
+        GIANT_CHECK(r.ok);
+        if (!r.ok) return out;
+        for (const Json& id : r.value["ids"]) {
+            const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+            if (e.name != "roof_edge") continue;
+            auto& [level, slanting] = out[e.kit.substr(0, e.kit.find(" cut "))];
+            ++(std::abs(rotate(e.transform.rotation, Vec3{1, 0, 0}).y) < 1e-3f ? level : slanting);
+        }
+        return out;
+    };
+    const auto build = [&](const char* roof, double overhang = 0.4) { return f.run("build_building", {{"set", "art"}, {"points", plain}, {"roof", roof}, {"overhang", overhang}}); };
+    const std::string gutter = "art: roof_edge Gutter", fascia = "art: roof_edge Fascia";
+    auto got = count(build("gable"));
+    GIANT_CHECK(got.size() == usize{1} && got[gutter].first > usize{0} && got[gutter].second == usize{0});
+    GIANT_CHECK(count(build("flat"))[gutter].first > usize{0}); // (round a flat roof, with nothing better)
+    write_art(f, "Fascia.glb", {0, -0.15f, 0}, {4, 0, 0.12f});
+    got = count(build("gable"));
+    GIANT_CHECK(got[gutter].first > usize{0} && got[gutter].second == usize{0} && got[fascia].first == usize{0} && got[fascia].second > usize{0});
+    got = count(build("flat"));
+    GIANT_CHECK(got[gutter].first == usize{0} && got[fascia].first > usize{0});
+    got = count(build("hip"));
+    GIANT_CHECK(got[gutter].first > usize{0} && got.size() == usize{1});
+    got = count(build("gable", 0.0));
+    GIANT_CHECK(got[gutter].first > usize{0} && got.size() == usize{1});
+    GIANT_CHECK(count(build("flat", 0.0)).empty());
+    // A slanting one swapped for the gutter and back stands where it stood.
+    const ai::CommandResult r = build("gable");
+    std::vector<world::EntityId> ids;
+    std::vector<WorldBox> was;
+    for (const Json& id : r.value["ids"]) {
+        const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+        if (e.name != "roof_edge" || std::abs(rotate(e.transform.rotation, Vec3{1, 0, 0}).y) < 1e-3f) continue;
+        ids.push_back(e.id);
+        was.push_back(*entity_box(f.state.scene, &f.meshes, e));
+    }
+    GIANT_CHECK(!ids.empty());
+    for (int k = 0; k < 2; ++k) {
+        GIANT_CHECK(f.run("swap_building_pieces", {{"ids", ids}}).ok);
+        for (usize i = 0; i < ids.size(); ++i) {
+            const WorldBox now = *entity_box(f.state.scene, &f.meshes, *f.state.scene.find(ids[i]));
+            GIANT_CHECK(length(now.lo - was[i].lo) < 3e-3 && length(now.hi - was[i].hi) < 3e-3);
+        }
+    }
+    // No room for them: the house as it was without, and that is told.
+    const world::BuildingSet& set = f.state.scene.building_sets[0];
+    const std::vector<RoofEdgePiece> edges = roof_edge_pieces(f.state, set, true), slopes = roof_edge_pieces(f.state, set, true, nullptr, RoofEdgeOn::slopes);
+    const std::vector<DVec3> points = {{0, 0, 0}, {12, 0, 0}, {12, 0, 8}, {0, 0, 8}};
+    for (const RoofKind roof : {RoofKind::flat, RoofKind::gable, RoofKind::automatic}) {
+        const auto plan = [&](usize most, bool with) {
+            return plan_building(set, points, 2, true, roof, 35.0f, most, 0.0, 2, true, false, false, 0.15, 0.4, with ? std::span<const RoofEdgePiece>(edges) : std::span<const RoofEdgePiece>{},
+                                 with ? std::span<const RoofEdgePiece>(slopes) : std::span<const RoofEdgePiece>{});
+        };
+        const usize bare = plan(20000, false).places.size(), full = plan(20000, true).places.size();
+        GIANT_CHECK(full > bare);
+        for (usize most = bare; most <= full; ++most) {
+            const BuildingPlan p = plan(most, true);
+            GIANT_CHECK(p.problem.empty() && p.no_room_for_edges == (most < full) && p.places.size() == (most < full ? bare : full));
+        }
+        GIANT_CHECK(!plan(bare - 1, true).problem.empty());
+    }
+}
+
+GIANT_TEST("building roof edges: boards of two depths close a notch, walls without a thickness and a side run back over itself keep theirs, a ridge runs over them") {
+    world::BuildingSet set;
+    set.name = "plain";
+    set.width = 4.0f;
+    set.height = 3.0f;
+    for (const float thickness : {0.0f, 0.2f}) {
+        set.thickness = thickness;
+        set.pieces = {{BuildingRole::wall, "", "wall", 1.0f}, {BuildingRole::floor, "", "floor", 1.0f}, {BuildingRole::roof, "", "roof", 1.0f},
+                      {BuildingRole::roof_edge, "", "deep", 1.0f}, {BuildingRole::roof_edge, "", "thin", 1.0f}, {BuildingRole::roof_ridge, "", "ridge", 1.0f}};
+        std::vector<RoofEdgePiece> edges(2);
+        edges[0].lo = edges[1].lo = {0, -0.15, 0};
+        edges[0].hi = {4, 0, 0.12};
+        edges[1].hi = {4, 0, 0.09};
+        edges[1].variant = 1;
+        const auto plan = [&](const std::vector<DVec3>& points, RoofKind roof) {
+            return plan_building(set, points, 1, true, roof, 35.0f, 20000, 0.0, 0, false, false, false, 0.15, 0.4, edges, edges);
+        };
+        const BuildingPlan back = plan({{0, 0, 0}, {12, 0, 0}, {20, 0, 0}, {12, 0, 0}, {12, 0, 8}, {0, 0, 8}}, RoofKind::flat);
+        GIANT_CHECK(back.problem.empty() && !back.no_room_for_edges);
+        GIANT_CHECK(std::any_of(back.places.begin(), back.places.end(), [](const PiecePlace& p) { return p.role == BuildingRole::roof_edge; }));
+        // The notch of an L at (8, 8), at many places so either depth butts: no slot before the wall.
+        for (int k = 0; k < 40; ++k) {
+            const double x0 = 30.0 * k;
+            const BuildingPlan l = plan({{x0, 0, 0}, {x0 + 16, 0, 0}, {x0 + 16, 0, 8}, {x0 + 8, 0, 8}, {x0 + 8, 0, 16}, {x0, 0, 16}}, RoofKind::flat);
+            const double face = thickness > 0.0f ? 0.09 : 0.0;
+            for (double t = 0.001; t < 1.0; t += 0.004) {
+                usize in_x = 0, in_z = 0; // a hair before each wall's face, going out of the corner
+                for (const PiecePlace& p : l.places) {
+                    if (p.role != BuildingRole::roof_edge) continue;
+                    const Quat q = quat_from_euler({0.0f, p.yaw, 0.0f});
+                    const auto holds = [&](double x, double z) {
+                        const Vec3 d = rotate(conjugate(q), Vec3{static_cast<float>(x - p.at.x), 0.0f, static_cast<float>(z - p.at.z)});
+                        return d.x > -1e-3f && d.x < 4.0f * p.stretch + 1e-3f && d.z > -1e-3f && d.z < static_cast<float>(edges[p.variant.value_or(0)].hi.z) + 1e-3f;
+                    };
+                    in_x += holds(x0 + 8 + face + t, 8 + face + 0.003);
+                    in_z += holds(x0 + 8 + face + 0.003, 8 + face + t);
+                }
+                GIANT_CHECK(in_x > usize{0} && in_z > usize{0});
+            }
+        }
+        const BuildingPlan gable = plan({{0, 0, 0}, {12, 0, 0}, {12, 0, 8}, {0, 0, 8}}, RoofKind::gable);
+        double ridge_lo = 1e9, ridge_hi = -1e9, board_lo = 1e9, board_hi = -1e9;
+        for (const PiecePlace& p : gable.places) {
+            if (p.role == BuildingRole::roof_ridge) {
+                ridge_lo = std::min(ridge_lo, p.at.x);
+                ridge_hi = std::max(ridge_hi, p.at.x + 4.0 * static_cast<double>(p.stretch));
+            } else if (p.role == BuildingRole::roof_edge && p.turn) {
+                board_lo = std::min(board_lo, p.at.x);
+                board_hi = std::max(board_hi, p.at.x);
+            }
+        }
+        GIANT_CHECK(ridge_lo < board_lo - 0.12 && ridge_hi > board_hi + 0.12);
+        GIANT_CHECK(ridge_lo > board_lo - 0.15 && ridge_hi < board_hi + 0.15);
+    }
+}
+
+GIANT_TEST("building roof edges stand: simulated, boards hold up a gable's ends and round a flat roof, and a blast takes some") {
+    BreakFixture f;
+    write_boxes(f.folder / "Roof.glb", {{{0, -0.15f, 0}, {4, 0, 4}}});
+    write_boxes(f.folder / "Fascia.glb", {{{0, -0.15f, 0}, {4, 0, 0.12f}}});
+    GIANT_CHECK(f.run("make_building_set", {{"name", "art"}, {"folder", path_to_utf8(f.folder)}, {"replace", true}}).ok);
+    std::vector<world::EntityId> edges;
+    const Json outlines[] = {{at(0, 0, 0), at(12, 0, 0), at(12, 0, 8), at(0, 0, 8)}, {at(30, 0, 0), at(46, 0, 0), at(46, 0, 8), at(38, 0, 8), at(38, 0, 16), at(30, 0, 16)},
+                              {at(60, 0, 0), at(71, 0, 0), at(75, 0, 5), at(75, 0, 12), at(60, 0, 9)}};
+    usize triangles = 0;
+    for (const Json& points : outlines) {
+        const ai::CommandResult r = f.run("build_building", {{"set", "art"}, {"points", points}});
+        GIANT_CHECK(r.ok && r.value["roof"] == (&points == &outlines[0] ? "gable" : "flat"));
+        for (const Json& id : r.value["ids"]) {
+            if (f.state.scene.find(id.get<world::EntityId>())->name == "roof_edge") edges.push_back(id.get<world::EntityId>());
+            if (&points != &outlines[2] || !f.state.scene.find(id.get<world::EntityId>())->name.starts_with("roof")) continue;
+            // (And a flat roof's tiles and triangles along slanting walls hold too.)
+            triangles += f.state.scene.find(id.get<world::EntityId>())->name == "roof_hip";
+            if (f.state.scene.find(id.get<world::EntityId>())->name != "roof_edge") edges.push_back(id.get<world::EntityId>());
+        }
+    }
+    GIANT_CHECK(triangles >= usize{3});
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    f.frames(240);
+    usize down = 0;
+    for (const world::EntityId id : edges) down += f.down(id);
+    GIANT_CHECK(down == usize{0});
+    for (const Json& where : {at(-0.9, 4.2, 4.0), at(38.0, 2.9, -0.7)}) {
+        usize before = 0, after = 0;
+        for (const world::EntityId id : edges) before += f.down(id);
+        GIANT_CHECK(f.run("explode", {{"position", where}, {"kilograms", 3}}).ok);
+        f.frames(180);
+        for (const world::EntityId id : edges) after += f.down(id);
+        std::printf("    %zu boards, %zu pieces down after 3 kg\n", edges.size(), after - before);
+        GIANT_CHECK(after > before);
     }
 }
 
@@ -3447,6 +3935,164 @@ GIANT_TEST("building roof edges stress: a town of 300 roofs with gutters shares 
     GIANT_CHECK(edges > usize{1500});
     // (Two files whole; a gable's cuts are the module's sixteenths, a hip's one or two a footprint and pitch.)
     GIANT_CHECK(kits.size() <= usize{80});
+}
+
+GIANT_TEST("building roof edges stress: a town of 300 gables and flat roofs with boards shares their cut kits") {
+    Fixture f;
+    write_art(f, "Fascia.glb", {0, -0.15f, 0}, {4, 0, 0.12f});
+    usize edges = 0;
+    std::set<std::string> kits;
+    const auto began = std::chrono::steady_clock::now();
+    for (int i = 0; i < 300; ++i) {
+        const double x = 40.0 * (i % 20), z = 40.0 * (i / 20);
+        const double a = 8.0 + 4.0 * (i % 4), b = 8.0 + 4.0 * (i % 3);
+        const ai::CommandResult r = f.run("build_building", {{"set", "art"}, {"points", {at(x, 0, z), at(x + a, 0, z), at(x + a, 0, z + b), at(x, 0, z + b)}}, {"roof", i % 2 ? "flat" : "gable"}, {"pitch", 25 + 5 * (i % 5)}});
+        GIANT_CHECK(r.ok);
+        for (const Json& id : r.value["ids"]) {
+            const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+            if (e.name != "roof_edge") continue;
+            ++edges;
+            kits.insert(e.kit);
+        }
+    }
+    const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    std::printf("  300 roofs, %zu edge pieces of %zu kits, %zu kits in all: %.2f s\n", edges, kits.size(), f.state.scene.kits.size(), took);
+    GIANT_CHECK(edges > usize{3000});
+    GIANT_CHECK(kits.size() <= usize{40});
+}
+
+GIANT_TEST("building flat roofs: with an edge the walls' tops are covered to their faces at skewed, sharp and slotted outlines, and random ones") {
+    world::BuildingSet set;
+    set.name = "plain";
+    set.width = 4.0f;
+    set.height = 3.0f;
+    set.thickness = 0.2f;
+    set.pieces = {{BuildingRole::wall, "", "wall", 1.0f}, {BuildingRole::roof, "", "roof", 1.0f}, {BuildingRole::roof_edge, "", "board", 1.0f}};
+    world::BuildingSet with_hip = set;
+    with_hip.pieces.push_back({BuildingRole::roof_hip, "", "hip", 1.0f});
+    RoofEdgePiece board;
+    board.lo = {0.0, -0.15, 0.0};
+    board.hi = {4.0, 0.0, 0.12};
+    const std::array<RoofEdgePiece, 1> edges{board};
+    // How many of the points along the sides, a centimetre within the walls' faces and as far within the outline, lie on no tile.
+    const auto bare = [&](const world::BuildingSet& of, const std::vector<DVec3>& points, bool whole_allowed) {
+        const BuildingPlan p = plan_building(of, points, 1, false, RoofKind::flat, 35.0f, 20000, 0.0, 0, false, false, false, 0.15, 0.4, edges, edges);
+        GIANT_CHECK(p.problem.empty());
+        struct Tile {
+            DVec3 at, x, z;
+            bool half;
+        };
+        std::vector<Tile> tiles;
+        for (const PiecePlace& t : p.places) {
+            if (t.role != BuildingRole::roof && t.role != BuildingRole::roof_hip) continue;
+            const double a = static_cast<double>(t.yaw) * 3.14159265358979323846 / 180.0;
+            tiles.push_back({t.at, DVec3{std::cos(a), 0, -std::sin(a)} * (4.0 * static_cast<double>(t.stretch)), DVec3{std::sin(a), 0, std::cos(a)} * (4.0 * static_cast<double>(t.stretch_z)),
+                             t.role == BuildingRole::roof_hip});
+        }
+        if (whole_allowed && std::none_of(tiles.begin(), tiles.end(), [](const Tile& t) { return t.half; })) return usize{0};
+        const auto covered = [&](const DVec3& q) {
+            return std::any_of(tiles.begin(), tiles.end(), [&](const Tile& t) {
+                const DVec3 d = q - t.at;
+                const double u = (d.x * t.x.x + d.z * t.x.z) / (t.x.x * t.x.x + t.x.z * t.x.z), v = (d.x * t.z.x + d.z * t.z.z) / (t.z.x * t.z.x + t.z.z * t.z.z);
+                return u > -2e-3 && v > -2e-3 && (t.half ? u + v < 1.004 : u < 1.002 && v < 1.002);
+            });
+        };
+        double area = 0.0;
+        for (usize i = 0, j = points.size() - 1; i < points.size(); j = i++) area += points[j].x * points[i].z - points[i].x * points[j].z;
+        usize none = 0;
+        for (usize i = 0; i < points.size(); ++i) {
+            const DVec3 a = points[i], b = points[(i + 1) % points.size()];
+            const double n = std::hypot(b.x - a.x, b.z - a.z);
+            const DVec3 e = (b - a) * (1.0 / n), out = DVec3{e.z, 0, -e.x} * (area > 0.0 ? 1.0 : -1.0);
+            for (double s = 0.3; s < n - 0.3; s += 0.07) {
+                for (const double by : {0.085, 0.0, -0.085}) none += covered(a + e * s + out * by) ? usize{0} : usize{1};
+            }
+        }
+        return none;
+    };
+    // (Nine millimetres out of square, as points rounded to centimetres: cut all the same, without a triangle to cut with.)
+    const std::vector<DVec3> skewed = {{0, 0, 0}, {9.7, 0, 0.009}, {9.69, 0, 7.3}, {-0.01, 0, 7.29}};
+    GIANT_CHECK(bare(set, skewed, false) == usize{0});
+    for (const PiecePlace& t : plan_building(set, skewed, 1, false, RoofKind::flat, 35.0f, 20000, 0.0, 0, false, false, false, 0.15, 0.4, edges, edges).places) {
+        if (t.role == BuildingRole::roof) GIANT_CHECK(t.at.x + 4.0 * static_cast<double>(t.stretch) < 9.82 && t.at.z + 4.0 * static_cast<double>(t.stretch_z) < 7.42);
+    }
+    // (A triangle lying across the tiles' own run is the far kind, its picture turned to lie as theirs, either way round.)
+    usize across = 0, along = 0;
+    for (const PiecePlace& t : plan_building(with_hip, std::vector<DVec3>{{0, 0, 0}, {24, 0, 0}, {20, 0, 9}, {5, 0, 9}}, 1, false, RoofKind::flat, 35.0f, 20000, 0.0, 0, false, false, false, 0.15, 0.4, edges, edges).places) {
+        if (t.role != BuildingRole::roof_hip) continue;
+        const bool is_across = std::abs(std::sin(static_cast<double>(t.yaw) * 3.14159265358979323846 / 180.0)) > 0.7;
+        GIANT_CHECK(t.far_end == is_across);
+        ++(is_across ? across : along);
+    }
+    GIANT_CHECK(across > usize{0} && along > usize{0});
+    // A corner of 14 degrees, a notch as sharp, a courtyard reached by a slot of 15 cm.
+    GIANT_CHECK(bare(with_hip, {{0, 0, 0}, {24, 0, 0}, {24, 0, 6}}, false) == usize{0});
+    GIANT_CHECK(bare(with_hip, {{0, 0, 0}, {20, 0, 0}, {20, 0, 12}, {11, 0, 12}, {10, 0, 4}, {9, 0, 12}, {0, 0, 12}}, false) == usize{0});
+    GIANT_CHECK(bare(with_hip, {{0, 0, 0}, {20, 0, 0}, {20, 0, 16}, {10.15, 0, 16}, {10.15, 0, 11}, {15, 0, 11}, {15, 0, 5}, {5, 0, 5}, {5, 0, 11}, {10, 0, 11}, {10, 0, 16}, {0, 0, 16}}, false) == usize{0});
+    u32 seed = 11;
+    const auto random = [&] { return static_cast<double>((seed = seed * 1664525u + 1013904223u) >> 8) / 16777216.0; };
+    usize worst = 0;
+    for (int k = 0; k < 60; ++k) {
+        const usize n = 3 + static_cast<usize>(random() * 9.0);
+        std::vector<DVec3> points;
+        for (usize i = 0; i < n; ++i) {
+            const double a = (static_cast<double>(i) + 0.8 * random()) / static_cast<double>(n) * 6.283185307179586, r = 5.0 + 15.0 * random();
+            points.push_back({r * std::cos(a), 0.0, r * std::sin(a)});
+        }
+        const usize none = bare(with_hip, points, true);
+        if (none > 0) std::printf("  outline %d of %zu corners: %zu points bare\n", k, n, none);
+        worst = std::max(worst, none);
+    }
+    GIANT_CHECK(worst == usize{0});
+}
+
+GIANT_TEST("building flat roofs stress: 200 random outlines are covered by about as many pieces as their area asks for, each within the limit") {
+    world::BuildingSet set;
+    set.name = "plain";
+    set.width = 4.0f;
+    set.height = 3.0f;
+    set.thickness = 0.2f;
+    set.pieces = {{BuildingRole::wall, "", "wall", 1.0f}, {BuildingRole::floor, "", "floor", 1.0f}, {BuildingRole::roof, "", "roof", 1.0f}, {BuildingRole::roof_hip, "", "hip", 1.0f}};
+    u32 seed = 7;
+    const auto random = [&] { return static_cast<double>((seed = seed * 1664525u + 1013904223u) >> 8) / 16777216.0; };
+    usize most = 0, ragged = 0;
+    for (int k = 0; k < 200; ++k) {
+        // A star round its middle: notches, slivers, near-level sides.
+        const usize n = 3 + static_cast<usize>(random() * (k % 20 == 0 ? 200.0 : 12.0));
+        std::vector<DVec3> points;
+        for (usize i = 0; i < n; ++i) {
+            const double a = (static_cast<double>(i) + 0.8 * random()) / static_cast<double>(n) * 6.283185307179586, r = 3.0 + 20.0 * random();
+            points.push_back({r * std::cos(a), 0.0, r * std::sin(a)});
+        }
+        double area = 0.0, tiled = 0.0;
+        for (usize i = 0, j = n - 1; i < n; j = i++) area += (points[j].x * points[i].z - points[i].x * points[j].z) * 0.5;
+        const BuildingPlan p = plan_building(set, points, 1, false, RoofKind::flat, 35.0f, 20000, 0.0, 0, false, false, false, 0.15, 0.4);
+        GIANT_CHECK(p.problem.empty());
+        usize tiles = 0;
+        for (const PiecePlace& t : p.places) {
+            if (t.role != BuildingRole::roof && t.role != BuildingRole::roof_hip) continue;
+            ++tiles;
+            GIANT_CHECK(std::isfinite(t.at.x) && std::isfinite(t.at.z) && t.stretch > 0.0f && t.stretch < 6.0f && t.stretch_z > 0.0f && t.stretch_z < 6.0f);
+            tiled += 16.0 * static_cast<double>(t.stretch) * static_cast<double>(t.stretch_z) * (t.role == BuildingRole::roof_hip ? 0.5 : 1.0);
+        }
+        // (A very ragged one has whole tiles; most have not.)
+        const bool whole = tiles != 0 && std::all_of(p.places.begin(), p.places.end(), [](const PiecePlace& t) { return t.role != BuildingRole::roof_hip; });
+        ragged += whole;
+        if (!whole && std::abs(tiled - std::abs(area)) > 0.02 * static_cast<double>(n) + 0.3) std::printf("  %zu corners: %.3f m2 tiled of %.3f\n", n, tiled, std::abs(area));
+        GIANT_CHECK(whole || std::abs(tiled - std::abs(area)) < 0.02 * static_cast<double>(n) + 0.3);
+        // (Rows part at every corner: a tile's worth for each module of area and some for each corner's row.)
+        GIANT_CHECK(tiles <= usize{64} + 12 * n + static_cast<usize>(std::abs(area) / 8.0));
+        most = std::max(most, tiles);
+    }
+    std::printf("  the most tiles on one: %zu, %zu with whole tiles\n", most, ragged);
+    GIANT_CHECK(ragged <= usize{12});
+    const std::vector<DVec3> house = {{0, 0, 0}, {11, 0, 0}, {15, 0, 5}, {15, 0, 12}, {0, 0, 9}};
+    const usize full = plan_building(set, house, 1, false, RoofKind::flat, 35.0f, 20000, 0.0, 0, false, false, false, 0.15, 0.4).places.size();
+    // (A row asks for room for the most its slants may take, up to four: a little over `full` they all fit.)
+    for (usize limit = 1; limit <= full + 4; ++limit) {
+        const BuildingPlan p = plan_building(set, house, 1, false, RoofKind::flat, 35.0f, limit, 0.0, 0, false, false, false, 0.15, 0.4);
+        GIANT_CHECK(p.problem.empty() ? p.places.size() <= limit && (limit < full + 4 || p.places.size() == full) : limit < full); // (whole tiles where only those fit)
+    }
 }
 
 GIANT_TEST("building roofs stand: simulated, roofs reaching far past the walls hold, a small blast by a wall takes no more of them") {
@@ -3923,11 +4569,14 @@ GIANT_TEST("building sets in the background: with a small set in the tool's hand
         f.state.tool.kind = ViewportTool::Kind::build;
         building_frame(f.commands, f.state);
     };
+    // (Without an edge its flat roof is whole tiles, all made ahead: with one its outer tiles are cut to the walls' faces.)
+    Json whole = house_at(0, 16, 8, "flat");
+    whole["roof_edges"] = false;
     {
         Fixture f;
         copy(f);
         GIANT_CHECK(f.meshes.loading().size() == 26 && frames_until_built(f) > 0);
-        const ai::CommandResult r = build_when_ready(f.commands, f.state, "build_building", house_at(0, 16, 8, "flat"));
+        const ai::CommandResult r = build_when_ready(f.commands, f.state, "build_building", whole);
         GIANT_CHECK(r.ok && !r.value.contains("loading") && !f.state.scene.entities().empty() && f.meshes.read_here() == 0);
         // Nothing is read or cut again with nothing changed; a changed weight finds all there.
         const usize meshes = f.meshes.meshes().size();
@@ -3968,7 +4617,7 @@ GIANT_TEST("building sets in the background: with a small set in the tool's hand
         f.state.tool.kind = ViewportTool::Kind::build;
         building_frame(f.commands, f.state);
         (void)frames_until_built(f);
-        GIANT_CHECK(!build_when_ready(f.commands, f.state, "build_building", house_at(0, 16, 8, "flat")).value.contains("loading"));
+        GIANT_CHECK(!build_when_ready(f.commands, f.state, "build_building", whole).value.contains("loading"));
     }
 }
 

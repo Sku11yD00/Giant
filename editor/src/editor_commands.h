@@ -418,6 +418,7 @@ struct ViewportTool {
     u32 build_windows = 2;
     bool build_door = true;
     bool build_stairs = true;
+    bool build_living = true; // a building keeps its shape and look, to be changed at any time (add_building)
     // The blockout tool (blockout.h): a drag on any surface draws a block's footprint on the grid (snap_position
     // apart), the mouse then pulls its height and a click puts it down (add_block); the picked block's faces are
     // pushed and pulled by the squares on them (set_block push). Its shape (1 to 8), the colour new blocks take,
@@ -532,6 +533,10 @@ struct EditorState {
     // and the move handles then stand aside.
     bool mouse_tool_active() const { return brush.enabled || scatter_brush.enabled || path_draw.enabled; }
     world::EntityId selected = 0; // in the outliner; view state
+    // A living building's piece picked stands for its whole building, unless it is this one (picked alone: a double
+    // click, or its card). View state.
+    world::EntityId building_part = 0;
+    std::optional<world::BuildingLook> building_look; // the look copied from a building's card, to paste on others
     // The editor window's panels, Add menu, layouts and UI size (editor_layout.h): view state.
     EditorLayout layout;
     // Cards other parts of the editor add to the Details panel (details_cards.h).
@@ -1100,6 +1105,8 @@ void register_sound_commands(ai::CommandRegistry& registry, EditorState& state);
 void register_look_zone_commands(ai::CommandRegistry& registry, EditorState& state);
 // Building sets and placing their pieces by role (building_commands.cpp).
 void register_building_commands(ai::CommandRegistry& registry, EditorState& state);
+// Living buildings: kept as a shape and a look, reshaped and restyled (living_building.cpp).
+void register_living_building_commands(ai::CommandRegistry& registry, EditorState& state);
 // Blockout: blocks, their export to Blender and the pieces made there brought back (blockout_commands.cpp).
 void register_blockout_commands(ai::CommandRegistry& registry, EditorState& state);
 void register_model_commands(ai::CommandRegistry& registry, EditorState& state);

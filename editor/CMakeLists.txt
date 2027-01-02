@@ -126,6 +126,8 @@ add_executable(giant_editor
   src/model_mesh.cpp
   src/model_commands.cpp
   src/ui/blockout_tool.cpp
+  src/ui/living_tool.cpp
+  src/ui/living_card.cpp
   src/ui/model_tool.cpp
   src/texture_library.cpp
   src/scene_commands.cpp
@@ -182,6 +184,7 @@ add_executable(giant_editor
   src/sound_commands.cpp
   src/look_zone_commands.cpp
   src/building_commands.cpp
+  src/living_building.cpp
   src/cutscene_state.cpp
   src/cutscene_export.cpp
   src/cutscene_export_commands.cpp
@@ -459,6 +462,7 @@ if(GIANT_BUILD_TESTS)
     tests/test_photo_mode.cpp tests/test_nav_links.cpp tests/test_link_clips.cpp tests/test_unseen_frames.cpp tests/test_nav_link_view.cpp
     tests/test_gamepad_play.cpp tests/test_triggers.cpp tests/test_uses.cpp tests/test_checkpoints.cpp tests/test_play_view.cpp tests/test_growth.cpp tests/test_ragdolls.cpp tests/test_audio.cpp tests/test_game_saves.cpp tests/test_game_ui.cpp tests/test_game_menus.cpp tests/test_game_logic.cpp tests/test_view_jump.cpp tests/test_game_package.cpp tests/test_textures.cpp tests/test_cluster_cache.cpp tests/test_cc_character.cpp tests/test_face_wrinkles.cpp tests/test_chat.cpp tests/test_script_commands.cpp tests/test_mods.cpp tests/test_mcp_pump.cpp tests/test_editor_layout.cpp tests/test_asset_drop.cpp tests/test_asset_files.cpp tests/test_unreal_import.cpp tests/test_find_anything.cpp tests/test_viewport_pick.cpp tests/test_asset_index.cpp tests/test_asset_thumbnails.cpp tests/test_asset_pictures.cpp tests/test_steady_passes.cpp tests/test_jiggle.cpp tests/test_scatter_graph_panel.cpp tests/test_grid_snap.cpp tests/test_building_sets.cpp
     tests/test_model_mesh.cpp tests/test_blockout.cpp
+    tests/test_living_buildings.cpp
     tests/test_assembly_meshes.cpp
     tests/test_snapshots.cpp tests/test_timeline.cpp tests/test_cutscene_export.cpp
     tests/test_translations.cpp

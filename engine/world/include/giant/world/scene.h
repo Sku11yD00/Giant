@@ -15,6 +15,7 @@
 #include "giant/world/effects.h"
 #include "giant/world/material_maps.h"
 #include "giant/world/look_zone.h"
+#include "giant/world/building.h"
 #include "giant/world/building_set.h"
 #include "giant/world/model.h"
 #include "giant/world/soundscape.h"
@@ -836,6 +837,19 @@ struct PrefabLink {
     bool operator==(const PrefabLink&) const = default;
 };
 
+// A piece of a living building (building.h): which one, which of its places the piece fills (the same number each time
+// the building is made, while the place is there), and what it was made as: its kit (a hash of the name; 0: another by
+// hand) and its place in the building's own frame. A piece that is no longer so was changed by hand, and stays as it is
+// when its building is made again. Building 0: none. Kept by the building commands; saved with the entity.
+struct BuildingLink {
+    u64 building = 0;
+    u64 key = 0;
+    u64 kit = 0;
+    Vec3 at{};
+    Quat turn;
+    bool operator==(const BuildingLink&) const = default;
+};
+
 struct Entity {
     EntityId id = 0;
     std::string name;
@@ -869,6 +883,7 @@ struct Entity {
     // is person_entity_id(person), and the scene keeps such entities after
     // all others in its list (so the others' places never depend on them).
     PersonId person = 0;
+    BuildingLink building; // a living building's piece
     PrefabLink prefab; // in a prefab's instance (prefab.h); never on one standing for a person
     bool operator==(const Entity&) const = default;
 };
@@ -2138,6 +2153,8 @@ public:
     // Modular building sets (building_set.h), by name in creation order, at most
     // k_max_building_sets (not tracked: compare).
     std::vector<BuildingSet> building_sets;
+    // Living buildings (building.h), in the order made, at most k_max_buildings (not tracked: compare).
+    std::vector<Building> buildings;
     // Models made in the editor (model.h), by name in creation order, at most k_max_models (not tracked: compare).
     std::vector<Model> models;
     // Places with a weather of their own (weather_zone.h), by name in creation order (a later one
@@ -2335,6 +2352,8 @@ struct WorldIndex {
     std::vector<ReverbZone> reverb_zones;
     std::vector<LookZone> look_zones;
     std::vector<BuildingSet> building_sets;
+    // Living buildings (building.h), in the order made, at most k_max_buildings (not tracked: compare).
+    std::vector<Building> buildings;
     std::vector<Model> models;
     std::vector<WeatherZone> weather_zones;
     bool weather_everywhere = false; // as Scene::weather_everywhere
