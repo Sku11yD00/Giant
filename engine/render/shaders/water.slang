@@ -117,7 +117,7 @@ static const float k_sky_spread = 0.004; // radians of sky still water's finest 
 float3 open_sky(Sky s, float3 dir, float share, float spread) {
     float3 c = sample_sky(s, dir) + aurora_seen(s, dir) * (1.0 - 0.6 * saturate(s.high_clouds) * (1.0 - share));
     [branch] if (share > 0.0 && s.high_clouds > 0.0) {
-        const float4 high = high_clouds(s, dir, dot(dir, s.sun_direction), s.pixel_angle + spread);
+        const float4 high = high_clouds(s, dir, dot(dir, s.sun_direction), s.pixel_angle + spread, true);
         c = lerp(c, high.rgb, high.a * share);
     }
     return c;

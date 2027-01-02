@@ -1293,8 +1293,9 @@ struct SkyParams {
     // The cover map's near square: camera-relative x, z of its corner; then metres to add to the near
     // square's heights and to the wide one's (each is drawn every other frame, relative to the camera then).
     float cover_near[4];
+    float high_sun[4]; // xyz: the light that falls on the high clouds (src/high_sun.h; by night the moon's)
 };
-static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 16 + 16 + 48 + 8 * sizeof(GpuSkyZone) + 16 + 16 + 16);
+static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 16 + 16 + 48 + 8 * sizeof(GpuSkyZone) + 16 + 16 + 16 + 16);
 static_assert(offsetof(SkyParams, cold) == offsetof(SkyParams, rainbow) + 16); // sky_common.slang k_cold_at
 static_assert(offsetof(SkyParams, high_cloud) == offsetof(SkyParams, cold) + 16); // sky_common.slang k_high_cloud_at
 static_assert(offsetof(SkyParams, zone_count) == offsetof(SkyParams, high_cloud) + 16); // sky_common.slang k_zones_at

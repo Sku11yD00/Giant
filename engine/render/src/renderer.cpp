@@ -21,6 +21,7 @@
 #include "sea_ice.h"
 #include "water.h"
 #include "aurora_map.h"
+#include "high_sun.h"
 #include "bolt_shape.h"
 #include "brdf.h"
 #include "exposure.h"
@@ -11623,6 +11624,11 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
                                          : m_high_cloud_rows == 0 ? k_high_cloud_map_size
                                                                   : k_high_cloud_map_hurry);
     p.high_cloud[0] = m_high_cloud_rows + high_cloud_rows == k_high_cloud_map_size ? high_clouds : 0.0f;
+    {
+        // (The moon's `sun_top` is its colour alone: its light at the ground is the measure.)
+        const std::array<float, 3> through = sun_transmittance(k_high_cloud_height, p.sun_direction[1], p.haze);
+        for (u32 c = 0; c < 3; ++c) p.high_sun[c] = p.moon > 0.5f ? p.sun_light[c] : p.sun_top[c] * through[c];
+    }
     // (The northern lights, seen with the stars: read out of their map.)
     AuroraMap aurora_next = m_aurora_kept != nullptr ? *m_aurora_kept : AuroraMap{}; // (kept once this frame draws it)
     AuroraRows aurora_draw;
