@@ -1137,7 +1137,7 @@ float3 eclipsed_sun(Sky s, float3 c, float3 dir, float mu, float plain, float ve
 float3 sky_background(Sky s, float3 dir) {
     float3 c = sample_sky(s, dir);
     const float mu = dot(dir, s.sun_direction);
-    const float4 high = high_clouds(s, dir, mu);
+    const float4 high = high_clouds(s, dir, mu, s.pixel_angle);
     c = lerp(c, high.rgb, high.a);
     float disc = smoothstep(0.99996, 0.99999, mu); // about half a degree across
     if (s.moon > 0.5) {
@@ -1255,7 +1255,8 @@ float high_cloud_dense(Sky s, float4 here, float2 bent, float metres, bool body)
     return dense * lerp(0.35, 1.0, smoothstep(0.3, 0.6, here.g));
 }
 
-float4 high_clouds(Sky s, float3 dir, float mu) {
+// (`pixel`: radians of the sky a pixel takes in: s.pixel_angle, more off a surface that spreads it.)
+float4 high_clouds(Sky s, float3 dir, float mu, float pixel) {
     // (Under a shut deck nothing of it shows: not looked up.)
     if (s.high_clouds <= 0.0 || dir.y <= 0.0 || s.cam_alt >= k_high_cloud_height ||
         ((s.flags & 1u) != 0u && s.zone_count == 0u && s.cloud_cover > 0.85)) {
@@ -1282,7 +1283,7 @@ float4 high_clouds(Sky s, float3 dir, float mu) {
     const SamplerState wrap = get_sampler(k_sampler_linear_wrap);
     // Metres of the layer a pixel is wide: the mean of its two ways (toward the horizon it is long and
     // narrow; by its length the streaks were one flat haze under ten degrees: review).
-    const float spans = t * s.pixel_angle / sqrt(max(dir.y, 0.02));
+    const float spans = t * pixel / sqrt(max(dir.y, 0.02));
     // (Whole multiples of the frame each, so every read wraps where the frame does.)
     const float2 bends = sin((2.0 * k_pi_sky) * (float2(3.0, 7.0) * uv.x + float2(4.0, -9.0) * uv.y + float2(0.1, 0.4)));
     const float2 bent = float2(uv.x, uv.y + dot(bends, float2(0.003, 0.0015)));
