@@ -170,7 +170,9 @@ void register_script_commands(ai::CommandRegistry& registry, EditorState& state)
                             "fresh": {"type": "boolean", "description": "Reloading the loaded file: restart its scripts (OnStop, OnStart) instead of keeping their state. Default false."}}})"),
          false,
          [&state](const Json& args, CommandContext&) {
-             return request_scripts(state, args["path"].get<std::string>(), args.value("fresh", false));
+             CommandResult asked = request_scripts(state, args["path"].get<std::string>(), args.value("fresh", false));
+             if (asked.ok) state.scripts_by_world = false; // (the person's now: they stay when the world goes)
+             return asked;
          }});
 
     add(registry,
@@ -179,6 +181,7 @@ void register_script_commands(ai::CommandRegistry& registry, EditorState& state)
          [&state](const Json&, CommandContext&) {
              state.scripts_unload_requested = true;
              state.scripts_to_load.clear(); // the latest request wins
+             state.scripts_by_world = false;
              state.scripts_request.reset(); // (and a file the person is still asked about is no longer wanted)
              return CommandResult::success({{"unloading", !state.scripts_loaded.empty()}});
          }});

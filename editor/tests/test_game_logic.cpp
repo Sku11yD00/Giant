@@ -29,6 +29,7 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace giant;
@@ -150,6 +151,12 @@ platform::InputEvent key(platform::Key k) {
     e.key = k;
     e.down = true;
     return e;
+}
+
+// Where two levels' texts part, for whoever reads the test's output.
+void tell_apart(const std::string& a, const std::string& b) {
+    const usize at = static_cast<usize>(std::mismatch(a.begin(), a.begin() + static_cast<std::ptrdiff_t>(std::min(a.size(), b.size())), b.begin()).first - a.begin());
+    std::printf("    %s\n    | %s\n", a.substr(at > 200 ? at - 200 : 0, 300).c_str(), b.substr(at > 200 ? at - 200 : 0, 300).c_str());
 }
 
 } // namespace
@@ -290,6 +297,13 @@ GIANT_TEST("game logic: values and events have their bounds") {
     for (const Json& bad : {Json({{"a", Json::array()}}), Json({{"", 1}}), Json({{std::string(129, 'n'), 1}}), Json({{"a", std::string(65537, 'x')}})})
         GIANT_CHECK(!s.run("set_game_values", {{"values", bad}}).ok);
     GIANT_CHECK(s.state.logic.values.empty());
+    // (16 MB in all: a save holds them.)
+    Json large = Json::object();
+    for (int i = 0; i < 255; ++i) large["t" + std::to_string(i)] = std::string(65536, 'x');
+    GIANT_CHECK(s.run("set_game_values", {{"values", large}}).ok);
+    GIANT_CHECK(!s.run("set_game_values", {{"values", {{"more", std::string(65536, 'x')}, {"and", std::string(8192, 'x')}}}}).ok);
+    GIANT_CHECK(s.run("set_game_values", {{"values", {{"t1", 1}, {"more", std::string(65536, 'x')}}}}).ok);
+    GIANT_CHECK(game_values_problem(s.state.logic.values).empty() && s.run("set_game_values", {{"values", Json::object()}, {"clear", true}}).ok);
     Json many = Json::object();
     for (int i = 0; i < 4096; ++i) many["v" + std::to_string(i)] = i;
     GIANT_CHECK(s.run("set_game_values", {{"values", many}}).ok && !s.run("set_game_values", {{"values", {{"one more", 1}}}}).ok);
@@ -352,6 +366,256 @@ GIANT_TEST("game logic: a game's new game waits behind its loading screen; the e
     GIANT_CHECK(!plays.play.playing() && plays.menus->menu() == GameMenus::Menu::loading); // (never the main menu between)
     for (int i = 0; i < 400 && !plays.play.playing(); ++i) plays.frame();
     GIANT_CHECK(plays.play.playing() && plays.at(2).visible);
+    // And again from a game that has gone on for a while ("Try again").
+    plays.frames(5);
+    GIANT_CHECK(plays.game("new_game").ok);
+    plays.frame();
+    GIANT_CHECK(!plays.play.playing() && plays.menus->menu() == GameMenus::Menu::loading);
+    for (int i = 0; i < 400 && !plays.play.playing(); ++i) {
+        GIANT_CHECK(plays.menus->menu() == GameMenus::Menu::loading);
+        plays.frame();
+    }
+    GIANT_CHECK(plays.play.playing() && plays.menus->menu() == GameMenus::Menu::none);
+}
+
+GIANT_TEST("game logic: a new game asked for is none once the game was stopped, or its scene is gone") {
+    Stage s;
+    GIANT_CHECK(s.run("play", {{"on", true}}).ok);
+    s.frames(3);
+    GIANT_CHECK(s.game("new_game").ok && s.run("play", {{"on", false}}).ok);
+    s.frames(4);
+    GIANT_CHECK(!s.play.playing());
+    // Stopped for the new one, and another scene opened in the frame between.
+    GIANT_CHECK(s.run("play", {{"on", true}}).ok);
+    s.frames(3);
+    GIANT_CHECK(s.game("new_game").ok);
+    s.frame();
+    GIANT_CHECK(!s.play.playing() && s.run("new_scene").ok);
+    const DVec3 view = s.state.camera.position;
+    s.frames(4);
+    GIANT_CHECK(!s.play.playing() && s.state.camera.position == view);
+}
+
+GIANT_TEST("game logic: what a game makes never takes the number of the level's own, made later or not in yet") {
+    Stage s;
+    GIANT_CHECK(s.run("play", {{"on", true}}).ok);
+    s.frames(3);
+    const u64 key_id = s.game("create_entity", {{"shape", "cube"}, {"name", "Key"}, {"position", {1, 1, 1}}}).value["id"].get<u64>();
+    const u64 mine = s.run("create_entity", {{"shape", "cube"}, {"name", "Mine"}, {"position", {2, 1, 1}}}).value["id"].get<u64>();
+    GIANT_CHECK(key_id >= world::k_made_entity_base && mine == 6);
+    GIANT_CHECK(s.run("save_game", {{"slot", "one"}}).ok);
+    s.settle();
+    GIANT_CHECK(s.run("play", {{"on", false}}).ok && s.run("save_world").ok);
+    const std::string before = s.level();
+    for (int i = 0; i < 2; ++i) {
+        GIANT_CHECK(s.run("load_game", {{"slot", "one"}}).ok);
+        s.settle();
+        GIANT_CHECK(s.at(key_id).name == "Key" && s.at(mine).name == "Mine");
+        // (One more of the game's: not the loaded one's number either.)
+        const auto more = s.game("create_entity", {{"shape", "cube"}, {"name", "More"}, {"position", {3, 1, 1}}});
+        GIANT_CHECK(more.ok && more.value["id"].get<u64>() > key_id);
+        GIANT_CHECK(s.run("play", {{"on", false}}).ok);
+        s.frames(2);
+        GIANT_CHECK(s.level() == before && s.run("save_world").ok);
+    }
+}
+
+GIANT_TEST("game logic: a slot saved over keeps nothing of what it held, and a game saved outside play has no values") {
+    Stage s;
+    GIANT_CHECK(s.run("play", {{"on", true}}).ok);
+    s.frames(3);
+    GIANT_CHECK(s.game("set_entity", {{"id", 3}, {"visible", false}}).ok && s.game("set_game_values", {{"values", {{"a", 1}}}}).ok);
+    GIANT_CHECK(s.run("save_game", {{"slot", "one"}}).ok);
+    s.settle();
+    GIANT_CHECK(s.game("new_game").ok);
+    s.frames(4);
+    GIANT_CHECK(s.run("save_game", {{"slot", "one"}}).ok);
+    s.settle();
+    GIANT_CHECK(s.run("load_game", {{"slot", "one"}}).ok);
+    s.settle();
+    GIANT_CHECK(s.play.playing() && s.at(3).visible && s.state.logic.values.empty());
+    GIANT_CHECK(s.game("set_game_values", {{"values", {{"a", 1}}}}).ok && s.run("play", {{"on", false}}).ok);
+    s.frames(2);
+    GIANT_CHECK(s.run("save_game", {{"slot", "one"}}).ok);
+    s.settle();
+    GIANT_CHECK(s.run("load_game", {{"slot", "one"}}).ok);
+    s.settle();
+    GIANT_CHECK(!s.play.playing() && s.state.logic.values.empty());
+}
+
+GIANT_TEST("game logic: a scene opened while playing ends the game first, and its undo brings the level back, not what the game made of it") {
+    Stage s;
+    std::string before = s.level();
+    for (const bool mine : {false, true}) {
+        GIANT_CHECK(s.run("play", {{"on", true}}).ok);
+        s.frames(3);
+        GIANT_CHECK(s.game("set_entity", {{"id", 3}, {"visible", false}}).ok && s.game("bind_key", {{"key", "g"}, {"command", "emit_event"}, {"args", {{"name", "door"}}}}).ok);
+        GIANT_CHECK((mine ? s.run("new_scene") : s.game("new_scene")).ok && !s.play.playing());
+        s.frames(3);
+        if (!mine) { // (a script's has no undo: opened again)
+            GIANT_CHECK(s.run("open_world", {{"folder", path_to_utf8(s.folder)}, {"discard_unsaved", true}}).ok);
+            for (int i = 0; i < 500 && !s.streaming.all_loaded(); ++i) {
+                s.frame();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1)); // (its cells are read on the workers)
+            }
+            s.frames(3);
+            GIANT_CHECK(s.state.scene.size() == 5 && s.at(3).visible && s.state.scene.key_binds.empty());
+            before = s.level(); // (its things in the order their cells came)
+            continue;
+        }
+        // Played, changed, and the step that opened it undone: the play ends first here too.
+        world::Entity floor;
+        floor.shape = world::Shape::plane;
+        floor.transform.scale = {40.0f, 1.0f, 40.0f};
+        s.state.scene.add(floor);
+        GIANT_CHECK(s.run("play", {{"on", true}}).ok);
+        s.frames(3);
+        GIANT_CHECK(s.game("create_entity", {{"shape", "cube"}}).ok);
+        GIANT_CHECK(s.run("undo").ok && !s.play.playing() && s.level() == before);
+        s.frames(3);
+        GIANT_CHECK(s.run("redo").ok && s.state.scene.size() == 1);
+        GIANT_CHECK(s.run("undo").ok && s.level() == before);
+    }
+}
+
+// A person edits while a game plays and changes the same things: after play the level is the one the same edits
+// alone would have made, and undone they leave the level as it was. (A twin has the edits alone.)
+GIANT_TEST("game logic: a person's edits while a game plays are what they would have been without it, and can all be undone") {
+    const auto asked = environment_path("GIANT_LOGIC_ROUNDS");
+    const int rounds = asked.empty() ? 8 : std::stoi(asked.string());
+    for (int round = 0; round < rounds; ++round) {
+        Stage s, twin;
+        std::mt19937 rng(static_cast<u32>(round) + 1000);
+        const auto pick = [&rng](int n) { return static_cast<int>(rng() % static_cast<u32>(n)); };
+        const Json zone = Json::parse(R"({"position": [0, 1, 0], "on_enter": [{"command": "emit_event", "args": {"name": "door"}}]})");
+        for (Stage* one : {&s, &twin}) {
+            Json z = zone;
+            z["name"] = "door";
+            GIANT_CHECK(one->run("set_trigger", z).ok && one->run("save_world").ok);
+        }
+        const std::string before = s.level();
+        GIANT_CHECK(before == twin.level());
+        GIANT_CHECK(s.run("play", {{"on", true}}).ok);
+        s.frame();
+        int made = 0, steps = 0;
+        u64 group = 0;
+        std::string last;
+        // (The level's own alone, and what a person can do to both.)
+        const auto person = [&](const char* name, const Json& args, bool drag) {
+            if (!drag || last != name) ++group;
+            last = name;
+            const ai::CommandResult r = s.commands.execute(name, args, {drag ? group : 0, true});
+            if (r.ok) {
+                const ai::CommandResult alone = twin.commands.execute(name, args, {drag ? group : 0, true});
+                if (!alone.ok) std::printf("  round %d: %s %s alone: %s\n", round, name, args.dump().c_str(), alone.error.c_str());
+                GIANT_CHECK(alone.ok);
+                ++steps;
+            }
+        };
+        for (int step = 0; step < 60; ++step) {
+            std::vector<u64> own;
+            for (const world::Entity& e : s.state.scene.entities())
+                if (e.id != 1 && e.id < world::k_made_entity_base) own.push_back(e.id);
+            const u64 id = own.empty() ? 0 : own[static_cast<usize>(pick(static_cast<int>(own.size())))];
+            const float unique = 0.001f * static_cast<float>(step + 1);
+            switch (pick(18)) {
+            case 0: if (id != 0) GIANT_CHECK(s.game("set_entity", {{"id", id}, {"position", {pick(30) - 15, 1 + pick(5), pick(30) - 15}}}).ok); break;
+            case 1: if (id != 0) GIANT_CHECK(s.game("set_entity", {{"id", id}, {"name", "game's"}, {"visible", false}}).ok); break;
+            case 2: if (id != 0 && pick(3) == 0) GIANT_CHECK(s.game("delete_entities", {{"ids", {id}}}).ok); break;
+            case 3: GIANT_CHECK(s.game("create_entity", {{"shape", "sphere"}, {"position", {pick(9), 3, 3}}, {"body", "none"}}).ok); break;
+            case 4: (void)s.game("set_trigger", {{"name", "door"}, {"enabled", pick(2) == 0}}); break;
+            case 5: GIANT_CHECK(s.game("set_trigger", {{"name", "game's"}, {"position", {pick(9), 1, 0}}, {"on_enter", zone["on_enter"]}}).ok); break;
+            case 6: GIANT_CHECK(s.game("set_terrain_material", {{"base_color", {unique, 0.5, 0.5}}}).ok); break;
+            case 7: GIANT_CHECK(s.game("bind_key", {{"key", "g"}, {"command", "emit_event"}, {"args", {{"name", "door"}}}}).ok); break;
+            case 8: if (id != 0) person("set_entity", {{"id", id}, {"name", "mine " + std::to_string(step)}}, pick(2) == 0); break;
+            case 9: if (id != 0) person("set_entity", {{"id", id}, {"scale", {1.0f + unique, 1, 1}}}, true); break;
+            case 10: if (id != 0) person("set_entity", {{"id", id}, {"roughness", unique}}, true); break;
+            case 11: person("create_entity", {{"shape", "cube"}, {"position", {pick(9), 1, 9}}}, false); break;
+            case 12: if (id != 0) person("delete_entities", {{"ids", {id}}}, false); break;
+            case 13: person("set_trigger", {{"name", pick(2) == 0 ? "door" : "mine"}, {"position", {unique, 1, 0}}, {"on_enter", zone["on_enter"]}}, pick(2) == 0); break;
+            case 14: person("set_terrain_material", {{"roughness", unique}}, pick(2) == 0); break;
+            case 15: person("bind_key", {{"key", pick(2) == 0 ? "h" : "j"}, {"command", "emit_event"}, {"args", {{"name", "door"}}}, {"label", std::to_string(step)}}, false); break;
+            case 16: if (steps > 0) person(pick(3) != 0 ? "undo" : "redo", Json::object(), false); break;
+            default: s.frame(); break;
+            }
+            ++made;
+        }
+        GIANT_CHECK(s.run("play", {{"on", false}}).ok);
+        s.frames(2);
+        const bool same = s.level() == twin.level();
+        if (!same) {
+            std::printf("  round %d: not as without the game\n", round);
+            tell_apart(s.level(), twin.level());
+        }
+        GIANT_CHECK(same);
+        // Back step by step, and forward again: the same as without the game at each.
+        for (const char* way : {"redo", "undo", "redo", "undo"}) {
+            for (int i = 0; i < 100; ++i) {
+                const bool went = s.run(way).ok;
+                GIANT_CHECK(went == twin.run(way).ok);
+                if (!went) break;
+                if (s.level() == twin.level()) continue;
+                std::printf("  round %d: %s %d is not as without the game\n", round, way, i);
+                tell_apart(s.level(), twin.level());
+                GIANT_CHECK(false);
+                return;
+            }
+        }
+    }
+}
+
+GIANT_TEST("game logic: a world's scripts go with it, as does the question about them; those loaded by hand stay") {
+    Stage s;
+    const std::string dir = "giant_logic_scripts_" + path_to_utf8(s.folder.filename());
+    const std::string file = dir + "/Game.dll", other = dir + "/Other.dll";
+    std::filesystem::create_directories(dir);
+    GIANT_CHECK(write_text_file(file, "not an assembly") && write_text_file(other, "nor this"));
+    s.state.dotnet_available = true;
+    s.state.scripts_consent = ScriptsConsent::ask;
+    // (Given in full, or as Windows writes it: kept from the working folder.)
+    GIANT_CHECK(s.run("set_game_rules", {{"scripts", path_to_utf8(std::filesystem::absolute(file))}}).value["scripts"] == file);
+    GIANT_CHECK(s.run("set_game_rules", {{"scripts", dir + "\\Game.dll"}}).value["scripts"] == file && s.run("save_world").ok);
+    const Json open = {{"folder", path_to_utf8(s.folder)}, {"discard_unsaved", true}};
+    const auto opened = [&] {
+        GIANT_CHECK(s.run("open_world", open).ok);
+        s.frames(2);
+    };
+    opened();
+    GIANT_CHECK(s.state.scripts_request == script_file_key(path_from_utf8(file)) && s.state.scripts_by_world);
+    // Another scene: the question is withdrawn.
+    GIANT_CHECK(s.run("new_scene").ok);
+    s.frames(2);
+    GIANT_CHECK(!s.state.scripts_request && !s.state.scripts_by_world);
+    // Allowed and loaded: gone with the world too.
+    opened();
+    (void)answer_scripts_request(s.state, true);
+    const auto load = [&] { // (as the main loop does)
+        if (s.state.scripts_unload_requested) s.state.scripts_loaded.clear();
+        s.state.scripts_unload_requested = false;
+        if (!s.state.scripts_to_load.empty()) s.state.scripts_loaded = std::move(s.state.scripts_to_load);
+        s.state.scripts_to_load.clear();
+    };
+    load();
+    GIANT_CHECK(!s.state.scripts_loaded.empty() && worlds_own_scripts(s.state));
+    GIANT_CHECK(s.run("new_scene").ok);
+    s.frames(2);
+    load();
+    GIANT_CHECK(s.state.scripts_loaded.empty());
+    // By hand: they stay, and the world's are not loaded over them.
+    GIANT_CHECK(s.run("load_scripts", {{"path", other}}).ok);
+    (void)answer_scripts_request(s.state, true);
+    load();
+    opened();
+    load();
+    GIANT_CHECK(s.state.scripts_loaded == script_file_key(path_from_utf8(other)) && !worlds_own_scripts(s.state) && !s.state.scripts_request);
+    // Where commands may load scripts unasked, a world's still run only when one says so.
+    GIANT_CHECK(s.run("unload_scripts").ok);
+    load();
+    s.state.scripts_consent = ScriptsConsent::by_command;
+    opened();
+    GIANT_CHECK(s.state.scripts_to_load.empty() && !s.state.scripts_request);
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
 }
 
 GIANT_TEST("game logic: the game's rules are kept with the world, in force at once, and undone") {

@@ -473,6 +473,12 @@ public:
                     }
                 } else if (m_host->load_scripts(file)) {
                     m_state.scripts_loaded = path;
+                    // (Loaded into a game begun already: told of its beginning, as those there before it were.)
+                    const std::vector<editor::GameLogic::Event>& waiting = m_state.logic.waiting;
+                    if (m_state.play != nullptr && m_state.play->playing() &&
+                        std::none_of(waiting.begin(), waiting.end(), [](const auto& e) { return e.name == "game.started" || e.name == "game.loaded"; })) {
+                        m_state.logic.happened("game.started");
+                    }
                 } else {
                     // (A file that could not load: the scripts loaded before run on and stay listed.)
                     kept = m_host->kept_scripts();

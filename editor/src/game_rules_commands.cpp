@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <string>
 #include <utility>
 
@@ -32,7 +33,7 @@ Json rules_json(const EditorState& state) {
     const GameRules& g = state.scene.game_rules;
     Json sounds = Json::array();
     for (const GameRules::Sound& s : g.sounds)
-        sounds.push_back({{"name", s.name}, {"path", s.path}, {"loaded", state.audio != nullptr && state.audio->find(s.name).has_value()}});
+        sounds.push_back({{"name", s.name}, {"path", s.path}, {"loaded", state.audio != nullptr && state.audio->loaded_from(s.name, s.path)}});
     return {{"name", g.name},
             {"version", g.version},
             {"scripts", g.scripts},
@@ -52,16 +53,52 @@ std::string value_problem(const std::string& name, const Json& v) {
     return {};
 }
 
+usize bytes_of(const std::string& name, const Json& v) {
+    return name.size() + (v.is_string() ? v.get_ref<const std::string&>().size() : sizeof(double));
+}
+
 Json event_json(const GameLogic::Event& e) { return {{"number", e.number}, {"name", e.name}, {"value", e.value}}; }
 
 } // namespace
 
 std::string game_values_problem(const Json& values) {
     if (!values.is_object() || values.size() > GameLogic::k_most_values) return "not an object of at most 4096 values";
+    usize bytes = 0;
     for (const auto& [name, v] : values.items()) {
         if (std::string bad = value_problem(name, v); !bad.empty()) return bad;
+        bytes += bytes_of(name, v);
     }
-    return {};
+    return bytes > GameLogic::k_most_bytes + GameLogic::k_most_values * GameLogic::k_long_value_bytes ? "too many bytes of values" : std::string();
+}
+
+namespace {
+
+// `path` as the rules name one: from the working folder, with '/'.
+std::string from_working(std::string path) {
+    std::replace(path.begin(), path.end(), '\\', '/');
+    if (path.starts_with("//")) return path; // (another machine's: refused, never looked at)
+    const std::filesystem::path p = path_from_utf8(path);
+    if (!p.is_absolute()) return path;
+    std::error_code error;
+    for (const std::filesystem::path& here : {std::filesystem::current_path(error), std::filesystem::canonical(".", error)}) {
+        const std::filesystem::path within = p.lexically_normal().lexically_relative(here);
+        if (!within.empty() && *within.begin() != "..") {
+            const std::u8string text = within.generic_u8string();
+            return {text.begin(), text.end()};
+        }
+    }
+    return path;
+}
+
+} // namespace
+
+bool worlds_own_scripts(EditorState& state) {
+    EditorState::ScriptsCompared& c = state.scripts_compared;
+    if (c.loaded != state.scripts_loaded || c.named != state.scene.game_rules.scripts) {
+        c = {state.scripts_loaded, state.scene.game_rules.scripts, false};
+        c.same = from_working(c.loaded) == c.named;
+    }
+    return c.same;
 }
 
 void follow_game_rules(EditorState& state) {
@@ -77,19 +114,32 @@ void follow_game_rules(EditorState& state) {
         if (state.audio != nullptr) {
             for (const GameRules::Sound& sound : to.sounds) {
                 if (std::find(state.game_followed.sounds.begin(), state.game_followed.sounds.end(), sound) != state.game_followed.sounds.end()) continue;
-                if (const std::string error = state.audio->load(sound.name, sound.path); !error.empty())
+                if (const std::string error = state.audio->load_in_place(sound.name, sound.path); !error.empty())
                     log_warning("audio", "the world's sound " + sound.name + ": " + error);
             }
         }
         state.game_followed = to;
     }
     // Its scripts: once an opening of the world, when none are loaded (a game's own are named by its game.json).
+    // They go with the world: those of the one before, and the question whether they may run, are not this one's.
     const u64 session = state.world != nullptr && state.world->active(state.scene_generation) ? state.world->session() : 0;
-    if (session == 0 || session == state.game_scripts_asked) return;
+    if (session == state.game_scripts_asked) return;
     state.game_scripts_asked = session;
-    if (to.scripts.empty() || state.game_mode || !state.scripts_loaded.empty() || !state.scripts_to_load.empty() || state.scripts_request) return;
-    if (const CommandResult asked = request_scripts(state, to.scripts, false); !asked.ok)
-        log_warning("script", "the world's scripts were not loaded: " + asked.error);
+    if (state.scripts_by_world) {
+        state.scripts_by_world = false;
+        state.scripts_request.reset();
+        state.scripts_to_load.clear();
+        state.scripts_unload_requested = true;
+    }
+    const bool none = (state.scripts_loaded.empty() || state.scripts_unload_requested) && state.scripts_to_load.empty() && !state.scripts_request;
+    if (session == 0 || to.scripts.empty() || state.game_mode || !none) return;
+    if (state.scripts_consent == ScriptsConsent::by_command) {
+        // (Allowed to whoever gives the commands, not to whoever made the world.)
+        log_info("script", "the world names its scripts: " + to.scripts + " (load_scripts loads them)");
+        return;
+    }
+    if (const CommandResult asked = request_scripts(state, to.scripts, false); asked.ok) state.scripts_by_world = true;
+    else log_warning("script", "the world's scripts were not loaded: " + asked.error);
 }
 
 void register_game_rules_commands(ai::CommandRegistry& registry, EditorState& state) {
@@ -97,11 +147,11 @@ void register_game_rules_commands(ai::CommandRegistry& registry, EditorState& st
     add(registry,
         {"set_game_rules",
          "The game this world is, kept with it: `name` and `version` it is exported under (package_game), its C# `scripts` (the .dll's path "
-         "from the working folder; loaded, once the person allows it, whenever the world is opened in the editor, and packed with the game), "
+         "from the working folder; loaded, once the person allows it, while the world is open in the editor, and packed with the game), "
          "`include` (files and folders its scripts load by name, packed with the game), `sounds` (each `name` and `path` of a WAV file, loaded as "
          "load_sound would whenever the world opens, and packed), and how the player moves: `climb` (walls walked into; default true), "
          "`walk_speed` (4) and `run_speed` (8) in metres a second, and `jump_height` (1.3 m). Only what is given changes; null puts a default back. "
-         "In force at once. Undoable. Returns get_game_rules.",
+         "Every path is one in the working folder (an absolute one in it is taken as that). In force at once. Undoable. Returns get_game_rules.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties",
@@ -141,6 +191,9 @@ void register_game_rules_commands(ai::CommandRegistry& registry, EditorState& st
                  if (!it->is_null())
                      for (const Json& s : *it) after.sounds.push_back({s["name"].get<std::string>(), s["path"].get<std::string>()});
              }
+             after.scripts = from_working(std::move(after.scripts));
+             for (std::string& path : after.include) path = from_working(std::move(path));
+             for (GameRules::Sound& s : after.sounds) s.path = from_working(std::move(s.path));
              if (const auto problem = world::game_rules_problem(after)) return CommandResult::failure(*problem);
              const auto put = [&state](const GameRules& to) {
                  state.scene.game_rules = to;
@@ -161,7 +214,7 @@ void register_game_rules_commands(ai::CommandRegistry& registry, EditorState& st
     add(registry,
         {"set_game_values",
          "Sets what the game remembers: `values` an object of name (1 to 128 bytes) to a number, a text (at most 65536 bytes) or true/false; "
-         "null forgets it. Kept in every game save and put back by its load; a new game begins with none. At most 4096. Not undoable. "
+         "null forgets it. Kept in every game save and put back by its load; a new game begins with none. At most 4096, and 16 MB in all. Not undoable. "
          "Returns how many there are (`count`).",
          Json{{"type", "object"},
               {"additionalProperties", false},
@@ -169,17 +222,35 @@ void register_game_rules_commands(ai::CommandRegistry& registry, EditorState& st
               {"properties", {{"values", {{"type", "object"}}}, {"clear", {{"type", "boolean"}, {"description", "Forget them all first."}}}}}},
          false,
          [&state](const Json& args, CommandContext&) {
-             Json after = args.value("clear", false) ? Json::object() : state.logic.values;
-             for (const auto& [name, v] : args["values"].items()) {
+             const Json& given = args["values"];
+             Json& values = state.logic.values;
+             const bool clear = args.value("clear", false);
+             // (Checked first, then set in place: a script sets a few of many each frame.)
+             usize count = clear ? 0 : values.size(), bytes = 0;
+             bool long_text = false;
+             for (const auto& [name, v] : given.items()) {
+                 const bool there = !clear && values.contains(name);
                  if (v.is_null()) {
-                     after.erase(name);
+                     if (there) --count;
                      continue;
                  }
                  if (std::string bad = value_problem(name, v); !bad.empty()) return CommandResult::failure(bad);
-                 after[name] = v;
+                 if (!there) ++count;
+                 const usize b = bytes_of(name, v);
+                 long_text = long_text || b > GameLogic::k_long_value_bytes;
+                 bytes += b;
              }
-             if (after.size() > GameLogic::k_most_values) return CommandResult::failure("at most 4096 values");
-             state.logic.values = std::move(after);
+             // (All of them are added up only for a long text: 4096 short ones are never many bytes.)
+             if (long_text && !clear)
+                 for (auto it = values.begin(); it != values.end(); ++it)
+                     if (!given.contains(it.key())) bytes += bytes_of(it.key(), *it);
+             if (count > GameLogic::k_most_values) return CommandResult::failure("at most 4096 values");
+             if (bytes > GameLogic::k_most_bytes) return CommandResult::failure("at most 16 MB of names and texts in all");
+             if (clear) values = Json::object();
+             for (const auto& [name, v] : given.items()) {
+                 if (v.is_null()) values.erase(name);
+                 else values[name] = v;
+             }
              return CommandResult::success({{"count", state.logic.values.size()}});
          }});
     add(registry,

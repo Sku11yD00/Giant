@@ -3082,7 +3082,10 @@ GIANT_TEST("world: only the game's own changes are taken back, and a door moved 
     GIANT_CHECK(scene.find(door)->transform.position.y == 0.0 && scene.find(lamp)->name == "street lamp" && scene.find(bench) != nullptr);
     // Thousands made and taken away by the game leave nothing; another scene put here forgets what was kept.
     scene.keep_entities(true);
+    const EntityId next = scene.next_id();
     for (int i = 0; i < 10'000; ++i) scene.remove(scene.add(named("shot")));
+    GIANT_CHECK(scene.entities_kept() == 0 && scene.next_id() == next);
+    GIANT_CHECK(scene.add(named("box")) >= k_made_entity_base && scene.next_number() > next);
     for (int i = 0; i < 10'000; ++i) scene.add(named("crate"));
     scene.take_back_entities();
     GIANT_CHECK(scene.size() == 3);
@@ -3110,6 +3113,12 @@ GIANT_TEST("scene: the game a world is (its rules) is kept in its text; the usua
     GIANT_CHECK(refused([](GameRules& r) { r.jump_height = std::numeric_limits<double>::quiet_NaN(); }));
     GIANT_CHECK(refused([](GameRules& r) { r.sounds.push_back({"alarm", "other.wav"}); }) && refused([](GameRules& r) { r.sounds.push_back({"", "other.wav"}); }));
     GIANT_CHECK(refused([](GameRules& r) { r.include.assign(k_max_game_includes + 1, "a"); }) && refused([](GameRules& r) { r.scripts.assign(k_max_game_path + 1, 'a'); }));
+    // Nothing outside the working folder is named, here or on another machine.
+    for (const char* path : {"/etc/x", "//server/share/x", "\\\\server\\x", "C:/x", "C:x", "..", "../x", "a/../../x", "a/..", "a\\b"}) {
+        GIANT_CHECK(refused([path](GameRules& r) { r.scripts = path; }) && refused([path](GameRules& r) { r.include = {path}; }));
+        GIANT_CHECK(refused([path](GameRules& r) { r.sounds = {{"a", path}}; }));
+    }
+    GIANT_CHECK(!refused([](GameRules& r) { r.scripts = "a..b/c...dll"; }));
     // Every cut and every changed letter of the text is read whole or refused, never half taken.
     u32 read = 0;
     for (usize i = text.find("\"game\""); i < text.size(); i += 3) {

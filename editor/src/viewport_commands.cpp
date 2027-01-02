@@ -385,7 +385,9 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
                          if (Entity* e = state.scene.modify(id)) e->transform = t;
                      }
                  };
-                 context.record(entity_change(state, [put, was] { put(*was); }, [put, now] { put(*now); }));
+                 ai::Change step = entity_change(state, [put, was] { put(*was); }, [put, now] { put(*now); });
+                 step.run_again = true;
+                 context.record(std::move(step));
              }
              return CommandResult::success({{"entities", std::move(out)}});
          }});

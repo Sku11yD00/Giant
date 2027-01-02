@@ -1347,7 +1347,7 @@ std::string new_entity(const Json& args, EditorState& state, Entity& out) {
         } else if (out.shape == world::Shape::kit) {
             base = out.kit;
         }
-        out.name = base + " " + std::to_string(state.scene.next_id());
+        out.name = base + " " + std::to_string(state.scene.next_number());
     }
     return {};
 }
@@ -1661,6 +1661,8 @@ void swap_scene(EditorState& state, world::Scene next, CommandContext& context,
         u64 generation = 0;
         std::shared_ptr<const WorldStreaming::Memo> memo;
     };
+    // (A game played in the scene that goes ends with it: kept, it is the level, not what the game made of it.)
+    if (state.play != nullptr && state.play->playing()) state.play->stop(state.camera);
     WorldStreaming* world = state.world;
     // Only the scene it put there is kept: one a script put there since
     // (outside the history) is not this side's.
@@ -1697,7 +1699,8 @@ void swap_scene(EditorState& state, world::Scene next, CommandContext& context,
                     [leave, enter, before, after] {
                         leave(*before);
                         enter(*after);
-                    }});
+                    },
+                    nullptr, false, false, true});
 }
 
 // One spelling per file, as entities made in the editor have.
@@ -3148,7 +3151,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              auto removed = std::make_shared<std::vector<world::Scene::Removed>>();
              auto placed = std::make_shared<Entity>();
              if (args.value("replace_entities", false)) {
-                 placed->name = name + " " + std::to_string(state.scene.next_id());
+                 placed->name = name + " " + std::to_string(state.scene.next_number());
                  placed->shape = world::Shape::kit;
                  placed->kit = name;
                  placed->transform.position = origin;
@@ -3365,7 +3368,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                      world::match_cuts(*to);
                  };
                  put(after);
-                 context.record(scene_change(state, [put, before] { put(before); }, [put, after] { put(after); }));
+                 context.record(again_change(state, [put, before] { put(before); }, [put, after] { put(after); }));
              }
              return CommandResult::success({{"name", name}, {"breakable", kit->breakable},
                                             {"strength", kit->strength > 0.0f ? kit->strength : world::k_default_kit_strength},
@@ -3504,7 +3507,7 @@ std::string land(EditorState& state, Placing& p) {
     }
     std::vector<const MeshLibrary::Mesh*> meshes;
     for (const std::string& path : p.paths) meshes.push_back(state.meshes->find(path));
-    Json fields{{"name", file_stem(p.file) + " " + std::to_string(state.scene.next_id())}};
+    Json fields{{"name", file_stem(p.file) + " " + std::to_string(state.scene.next_number())}};
     if (p.args.contains("position")) fields["position"] = p.args["position"];
     std::shared_ptr<KitChange> made;
     if (MeshLibrary::is_assembly_file(p.file)) {
@@ -3767,6 +3770,12 @@ ai::Change entity_change(EditorState& state, std::function<void()> undo, std::fu
 ai::Change whole_change(EditorState& state, const char* whole, std::function<void()> undo, std::function<void()> redo) {
     ai::Change change = scene_change(state, std::move(undo), std::move(redo));
     change.whole = whole;
+    change.run_again = true;
+    return change;
+}
+
+ai::Change again_change(EditorState& state, std::function<void()> undo, std::function<void()> redo) {
+    ai::Change change = scene_change(state, std::move(undo), std::move(redo));
     change.run_again = true;
     return change;
 }

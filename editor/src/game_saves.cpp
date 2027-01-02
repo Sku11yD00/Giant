@@ -376,22 +376,23 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
     }
     // What the game remembers, and what it changed in the level (its logic's commands; else the scripts would
     // have to do all of it again after a load).
-    if (playing && !state.logic.values.empty()) sections["values"] = Json{{"values", state.logic.values}}.dump(1) + "\n";
-    if (playing) {
+    // (Always written, with nothing in them too: a slot saved over would keep its old ones.)
+    sections["values"] = Json{{"values", playing ? state.logic.values : Json::object()}}.dump(1) + "\n";
+    {
         std::vector<world::Entity> changed;
         Json taken = Json::array(), made = Json::array();
-        for (const world::EntityId id : state.scene.ids_by_game()) {
+        for (const world::EntityId id : playing ? state.scene.ids_by_game() : std::vector<world::EntityId>{}) {
             if (m_changed_waiting.count(id) != 0) continue;
             if (const world::Entity* e = state.scene.find(id)) changed.push_back(*e);
             else taken.push_back(id);
             if (state.scene.made_by_game(id)) made.push_back(id);
         }
         for (const auto& [id, c] : m_changed_waiting) { // (a load's, still waiting for their cells)
+            if (!playing) break;
             if (c.as) changed.push_back(*c.as);
             else taken.push_back(id);
         }
-        if (!changed.empty() || !taken.empty())
-            sections["level"] = Json{{"changed", world::save_entities(changed)}, {"taken", std::move(taken)}, {"made", std::move(made)}}.dump(1) + "\n";
+        sections["level"] = Json{{"changed", world::save_entities(changed)}, {"taken", std::move(taken)}, {"made", std::move(made)}}.dump(1) + "\n";
     }
     // The player as it is (put down: else a load puts it under the camera again, as play starting does).
     if (playing && state.play->placing() && state.play->pending_start()) {
@@ -1233,7 +1234,8 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                 }
                 for (const Json& id : made) {
                     const auto it = id.is_number_unsigned() ? p->sections.changed.find(id.get<u64>()) : p->sections.changed.end();
-                    if (it == p->sections.changed.end() || !it->second.as) return fail(file + ": a bad level");
+                    // (A number of the level's own would have save_world take the level's thing for the game's.)
+                    if (it == p->sections.changed.end() || !it->second.as || it->first < world::k_made_entity_base) return fail(file + ": a bad level");
                     it->second.made = true;
                 }
             } else if (name == "sounds") {
@@ -1608,6 +1610,7 @@ void GameSaves::finish_load(EditorState& state) {
     if (s.time && state.clock != nullptr) state.clock->set_time(s.time->first, s.time->second); // until the scene's clock changes
     // (Glass that shatters by itself is cut as it was when the game saved began: before its bodies are made.)
     if ((s.playing || s.simulating) && state.physics != nullptr) (void)shatter_glass_by_default(state);
+    if (!s.playing) state.logic.values = Json::object(); // (a game saved outside play has none)
     if (s.playing && state.play != nullptr && state.physics != nullptr) {
         state.logic.loading = true;
         const bool begun = state.play->start(state.scene, state.camera, state.scene_generation, s.player ? &*s.player : nullptr);
@@ -1616,7 +1619,7 @@ void GameSaves::finish_load(EditorState& state) {
             state.logic.values = std::move(s.values);
             m_changed_waiting = std::move(s.changed);
             m_changed_play = state.play->plays();
-            m_changed_seen = 0;
+            m_changed_seen = ~u64{0};
             place_changed(state); // (first: where bodies, walkers and ragdolls were is from where these stand)
             state.logic.happened("game.loaded", m_status.slot);
         } else {

@@ -45,7 +45,7 @@ void put(EditorState& state, CommandContext& context, const std::string& code, s
         ++state.scene.languages_revision;
     };
     apply(to, at);
-    context.record(scene_change(
+    context.record(again_change(
         state, [apply, before = std::move(before), before_at] { apply(before, before_at); },
         [apply, to = std::move(to), at] { apply(to, at); }));
 }

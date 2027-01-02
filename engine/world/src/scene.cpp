@@ -897,14 +897,16 @@ EntityId Scene::add(Entity entity, std::optional<usize> at) {
         return id;
     }
     if (entity.id == 0) {
-        if (m_next_id > k_max_entity_id) {
+        EntityId& next = m_keeping && m_keeping_games ? m_next_made : m_next_id;
+        while (next <= k_max_entity_id && next >= k_made_entity_base && m_index.contains(next)) ++next;
+        if (next > k_max_entity_id) {
             return 0; // every id has been used; callers report it
         }
-        entity.id = m_next_id;
+        entity.id = next;
     }
     GIANT_ASSERT(entity.id <= k_max_entity_id, "a scene's own entity ids are at most 2^52 - 1");
     GIANT_ASSERT(!m_index.contains(entity.id), "entity id already in use");
-    m_next_id = std::max(m_next_id, entity.id + 1);
+    used(entity.id);
     keep(entity.id);
     const usize last = authored();
     const usize index = std::min(at.value_or(last), last);
@@ -949,7 +951,7 @@ std::optional<Scene::Removed> Scene::remove(EntityId id) {
 std::vector<Scene::Removed> Scene::remove_many(std::span<const EntityId> ids) {
     std::unordered_map<EntityId, bool> doomed;
     for (const EntityId id : ids) {
-        if (m_index.contains(id)) {
+        if (m_index.contains(id) && !doomed.contains(id)) {
             keep(id);
             keep_taken(id);
             doomed[id] = true;
@@ -999,7 +1001,7 @@ void Scene::restore_many(std::vector<Removed> removed) {
         while (merged.size() < r.index && next < m_entities.size()) {
             merged.push_back(std::move(m_entities[next++]));
         }
-        if (r.entity.person == 0) m_next_id = std::max(m_next_id, r.entity.id + 1);
+        if (r.entity.person == 0) used(r.entity.id);
         keep(r.entity.id);
         changed(r.entity.id);
         merged.push_back(std::move(r.entity));
@@ -1061,11 +1063,33 @@ void Scene::keep(EntityId id) {
 
 void Scene::keep_taken(EntityId id) {
     if (!m_keeping || id == 0 || id > k_max_entity_id) return;
-    m_kept[id].taken = true;
+    const auto at = m_kept.find(id);
+    if (at == m_kept.end()) return; // (keep comes first)
+    if (!at->second.before) {
+        // Made since and gone again: as if it had never been (a game's shots, hour after hour).
+        if (at->second.by_game) --m_kept_by_game;
+        m_kept.erase(at);
+        return;
+    }
+    at->second.taken = true;
     if (!m_kept_order.empty()) return;
     m_kept_order.reserve(m_entities.size());
     for (const Entity& e : m_entities) m_kept_order.push_back(e.id);
 }
+
+namespace {
+// A path in the working folder and nowhere else: a world made by another is opened, and looks at no other
+// place of the machine (or, by "//server/...", of another).
+bool in_working_folder(std::string_view path) {
+    if (path.find_first_of(":\\") != std::string_view::npos || path.starts_with('/')) return false;
+    for (usize at = 0; at <= path.size();) {
+        const usize end = std::min(path.find('/', at), path.size());
+        if (path.substr(at, end - at) == "..") return false;
+        at = end + 1;
+    }
+    return true;
+}
+} // namespace
 
 std::optional<std::string> game_rules_problem(const GameRules& g) {
     const auto long_or_bad = [](const std::string& text, usize most) {
@@ -1074,14 +1098,19 @@ std::optional<std::string> game_rules_problem(const GameRules& g) {
     if (long_or_bad(g.name, 64)) return "the game's name is at most 64 bytes, on one line";
     if (long_or_bad(g.version, 32)) return "the game's version is at most 32 bytes, on one line";
     if (long_or_bad(g.scripts, k_max_game_path)) return "the scripts' path is at most 1024 bytes, on one line";
+    constexpr const char* k_outside = "a game's files are named from the working folder, and lie in it (no drive, no leading /, no ..): ";
+    if (!in_working_folder(g.scripts)) return k_outside + g.scripts;
     if (g.include.size() > k_max_game_includes) return "at most 256 paths are included";
     for (const std::string& path : g.include)
         if (path.empty() || long_or_bad(path, k_max_game_path)) return "an included path is 1 to 1024 bytes, on one line";
+    for (const std::string& path : g.include)
+        if (!in_working_folder(path)) return k_outside + path;
     if (g.sounds.size() > k_max_game_sounds) return "at most 256 sounds";
     for (usize i = 0; i < g.sounds.size(); ++i) {
         const GameRules::Sound& sound = g.sounds[i];
         if (sound.name.empty() || long_or_bad(sound.name, 64)) return "a sound's name is 1 to 64 bytes, on one line";
         if (sound.path.empty() || long_or_bad(sound.path, k_max_game_path)) return "a sound's path is 1 to 1024 bytes, on one line";
+        if (!in_working_folder(sound.path)) return k_outside + sound.path;
         for (usize k = 0; k < i; ++k)
             if (g.sounds[k].name == sound.name) return "two sounds are called " + sound.name;
     }
@@ -1100,8 +1129,8 @@ std::vector<EntityId> Scene::ids_by_game() const {
     std::vector<EntityId> out;
     out.reserve(m_kept_by_game);
     for (const auto& [id, k] : m_kept) {
-        // (One it made and took away again never was.)
-        if (k.by_game && (k.before || m_index.contains(id))) out.push_back(id);
+        // (One it changed that streamed out since was put back as it was first: cells changed stay in.)
+        if (k.by_game && (k.taken || m_index.contains(id))) out.push_back(id);
     }
     std::sort(out.begin(), out.end());
     return out;
@@ -1114,10 +1143,16 @@ void Scene::forget_entities() {
     m_kept_order.clear();
 }
 
-void Scene::take_back_entities() {
-    std::unordered_map<EntityId, Kept> kept = std::move(m_kept);
-    const std::vector<EntityId> order = std::move(m_kept_order);
+void Scene::take_back_entities() { put_back(take_journal()); }
+
+Scene::Journal Scene::take_journal() {
+    Journal out{std::move(m_kept), std::move(m_kept_order)};
     forget_entities();
+    return out;
+}
+
+void Scene::put_back(Journal journal) {
+    auto& [kept, order] = journal;
     // What the game added goes, what it changed is as it was, and what it took away comes back.
     std::vector<EntityId> added;
     std::vector<Removed> back;

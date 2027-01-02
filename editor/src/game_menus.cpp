@@ -657,7 +657,7 @@ std::string settings_text(const GameMenus::Settings& s) {
     // By hand: a key a line in this order, numbers as a person would write them (1.1, not the float's 1.100000023841858).
     const auto number = [](float v) { return Json(std::round(static_cast<double>(v) * 1000.0) / 1000.0).dump(); };
     const auto flag = [](bool v) { return std::string(v ? "true" : "false"); };
-    return "{\n  \"ui_scale\": " + number(s.ui_scale) + ",\n  \"fov\": " + number(s.fov_degrees) + ",\n  \"volume\": " + number(s.volume) + ",\n  \"look_sensitivity\": " +
+    return "{\n  \"ui_scale\": " + number(s.ui_scale) + ",\n  \"fov\": " + number(s.fov_degrees) + (s.volume == 1.0f ? std::string() : ",\n  \"volume\": " + number(s.volume)) + ",\n  \"look_sensitivity\": " +
            number(s.look_sensitivity) + ",\n  \"fullscreen\": " + flag(s.fullscreen) + ",\n  \"vsync\": " + flag(s.vsync) + ",\n  \"vibration\": " + flag(s.vibration) +
            (s.stick_sensitivity == 1.0f ? std::string() : ",\n  \"stick_sensitivity\": " + number(s.stick_sensitivity)) +
            (s.invert_stick_y ? std::string(",\n  \"invert_stick_y\": true") : std::string()) +
@@ -1241,6 +1241,7 @@ std::string GameMenus::ask_new_game() {
     if (m_state.play == nullptr) return "there is no play here";
     if (m_loading || m_arriving.on) return "a game is being begun or loaded";
     m_new_asked = true;
+    m_new_from = {m_state.scene_generation, m_state.play->playing() ? m_state.play->plays() : 0};
     return {};
 }
 
@@ -1248,12 +1249,14 @@ void GameMenus::new_game() {
     PlayState* play = m_state.play;
     if (play != nullptr && play->playing()) {
         play->stop(m_state.camera);
+        m_was_playing = false; // (or the loading screen would be taken for a menu left from the play that ended)
         // What follows the simulation (use points used, zones entered, people sent) forgets the game that ended
         // in a frame in which none runs: the next one begins after it. (A game's loading screen is such a frame.)
         if (!m_state.game_mode) {
             m_new_view = std::make_unique<EditorCamera>(m_state.camera);
             view_from_start();
             m_new_asked = true;
+            m_new_from = {m_state.scene_generation, 0};
             return;
         }
     }
@@ -1684,8 +1687,14 @@ bool GameMenus::update(const std::vector<platform::InputEvent>& events, float pi
     GameUi* ui = m_state.game_ui;
     if (m_new_asked && !(m_state.saves != nullptr && m_state.saves->busy())) { // (one being saved is written first)
         m_new_asked = false;
-        if (m_menu != Menu::none) close();
-        new_game();
+        // (Not one asked for in a game that was stopped since, nor in a scene that is gone.)
+        const std::pair<u64, u64> now{m_state.scene_generation, play != nullptr && play->playing() ? play->plays() : 0};
+        if (now == m_new_from) {
+            if (m_menu != Menu::none) close();
+            new_game();
+        } else {
+            m_new_view.reset();
+        }
     }
     const bool playing = play != nullptr && play->playing();
     take_read();

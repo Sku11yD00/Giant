@@ -360,7 +360,9 @@ void RopeState::set_movers(const world::Scene& scene, std::span<const Poses* con
                     if (p.piece >= kit->pieces.size()) continue;
                     const world::Shape shape = kit->pieces[p.piece].shape;
                     if (shape != world::Shape::cube && shape != world::Shape::sphere) continue; // (a plane come loose is no slab)
-                    give((u64{1} << 63) | (static_cast<u64>(id) << 20) | (p.piece & 0xfffffu), shape, p.at.scale, p.at.position, p.at.rotation);
+                    // (A game's own things, numbered from 2^51, in the top bit of the 43.)
+                    const u64 whose = (id & ((u64{1} << 42) - 1)) | (id >= world::k_made_entity_base ? u64{1} << 42 : 0);
+                    give((u64{1} << 63) | (whose << 20) | (p.piece & 0xfffffu), shape, p.at.scale, p.at.position, p.at.rotation);
                 }
             }
         }

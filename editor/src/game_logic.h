@@ -22,7 +22,9 @@ struct GameLogic {
         u64 number = 0; // counts up
     };
     static constexpr usize k_most_waiting = 1024, k_kept = 64;
-    static constexpr usize k_most_values = 4096, k_most_value_bytes = 65536, k_most_name_bytes = 128;
+    static constexpr usize k_most_values = 4096, k_most_value_bytes = 65536, k_most_name_bytes = 128,
+                           k_long_value_bytes = 4096,
+                           k_most_bytes = 16u * 1024 * 1024; // names and texts together (a save's section holds more)
 
     ai::Json values = ai::Json::object();
     std::vector<Event> waiting; // not told to the scripts yet (ScriptRunner takes them)

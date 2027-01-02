@@ -2038,7 +2038,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              }
              m.roughness = args.value("roughness", m.roughness);
              const world::TerrainMaterial after = m;
-             context.record(scene_change(state, [&state, before] { state.scene.terrain.material = before; },
+             context.record(whole_change(state, "terrain material", [&state, before] { state.scene.terrain.material = before; },
                                          [&state, after] { state.scene.terrain.material = after; }));
              return CommandResult::success(material_json(after));
          }});
@@ -2135,7 +2135,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              const world::TerrainMaterial before = m;
              m.layers = std::move(layers);
              const world::TerrainMaterial after = m;
-             context.record(scene_change(state, [&state, before] { state.scene.terrain.material = before; },
+             context.record(whole_change(state, "terrain material", [&state, before] { state.scene.terrain.material = before; },
                                          [&state, after] { state.scene.terrain.material = after; }));
              return CommandResult::success(material_json(after));
          }});
@@ -2247,7 +2247,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  m.layers[at] = std::move(l);
              }
              const world::TerrainMaterial after = m;
-             context.record(scene_change(state, [&state, before] { state.scene.terrain.material = before; },
+             context.record(whole_change(state, "terrain material", [&state, before] { state.scene.terrain.material = before; },
                                          [&state, after] { state.scene.terrain.material = after; }));
              Json out = material_json(after);
              out["scan"] = {{"layer", at},

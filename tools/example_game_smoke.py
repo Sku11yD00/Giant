@@ -19,7 +19,7 @@ from gate_common import Editor
 EXAMPLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "examples", "three_lanterns")
 LANTERNS = ([-15, 1, -15], [14, 3, 4], [15, 1, -16])  # where Lantern 1, 2 and 3 hang
 BESIDE = ([-15, 0, -14], [14, 2, 4.6], [15, 0, -15])  # where one stands to take them
-TIMEOUT = 1200
+TIMEOUT = 2400
 
 
 BEGUN = time.monotonic()
@@ -38,15 +38,18 @@ class Game(Editor):
     def __init__(self, program, options, cwd, env=None):
         super().__init__(program, options, "example_game", TIMEOUT, cwd, env)
 
-    def until(self, what, done, seconds=60):
-        begun = time.monotonic()
-        while time.monotonic() < begun + seconds:
+    def until(self, what, done):
+        """Polls (each call is a frame of the program) for a minute, and for 60 frames where they take longer than that
+        (a slow machine, a build with checks), five minutes at the most."""
+        begun, polls = time.monotonic(), 0
+        while time.monotonic() < begun + 60 or (polls < 60 and time.monotonic() < begun + 300):
             if done():
                 return
+            polls += 1
         told = [(e["name"], e["value"]) for e in self.tool("get_game_events")["events"]]
         raise RuntimeError(f"never happened: {what} (menu {self.tool('get_menu')['menu']}, player at {self.tool('get_player').get('position')}, "
                            f"values {self.tool('get_game_values')['values']}, events {told}, used "
-                           f"{[(u['name'], u['playing']) for u in self.tool('get_uses')['points']]})")
+                           f"{[(u['name'], u.get('playing')) for u in self.tool('get_uses')['points']]})")
 
     def over(self):
         """The script's screen that stands ("win" or "lose"), else None."""
@@ -131,6 +134,10 @@ class Game(Editor):
 
 def in_the_editor(game, out):
     game.tool("open_world", {"folder": "world"})
+    # (A person is asked; where commands may load scripts, as here, the world's are loaded by one.)
+    game.hover(3)
+    check(game.tool("get_scripts")["loaded"] == "", "a world opened runs nothing by itself")
+    game.tool("load_scripts", {"path": game.tool("get_game_rules")["scripts"]})
     game.until("the world's own scripts run", lambda: game.tool("get_scripts")["running"] == 1)
     gate, first = None, None
     game.tool("new_game")

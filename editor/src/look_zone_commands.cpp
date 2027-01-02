@@ -110,8 +110,8 @@ Json zones_report(const EditorState& state, const Json& args = Json::object()) {
 void put_zones(EditorState& state, CommandContext& context, std::vector<world::LookZone> to) {
     std::vector<world::LookZone> before = state.scene.look_zones;
     state.scene.look_zones = to;
-    context.record(scene_change(
-        state, [&state, before = std::move(before)] { state.scene.look_zones = before; },
+    context.record(whole_change(
+        state, "look zones", [&state, before = std::move(before)] { state.scene.look_zones = before; },
         [&state, to = std::move(to)] { state.scene.look_zones = to; }));
 }
 

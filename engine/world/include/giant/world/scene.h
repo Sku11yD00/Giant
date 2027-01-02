@@ -44,6 +44,9 @@ using PersonId = u32; // a person's id (Person, below); 0: none
 constexpr EntityId k_max_any_entity_id = (u64{1} << 53) - 1;
 constexpr EntityId k_person_entity_base = u64{1} << 52;
 constexpr EntityId k_max_entity_id = k_person_entity_base - 1;
+// Those a game makes while it is played (Scene::keep_entities) have ids from here: never one the level has or
+// will have, in cells that are not in as well, so a saved game's things are never taken for the level's own.
+constexpr EntityId k_made_entity_base = EntityId{1} << 51;
 constexpr EntityId person_entity_id(PersonId person) { return k_person_entity_base + person; }
 // The ids from here on are guests' (Scene::put_guest): past every person's.
 constexpr EntityId k_guest_entity_base = k_person_entity_base + (u64{1} << 51);
@@ -1988,10 +1991,22 @@ public:
     }
     void take_back_entities();
     void forget_entities();
+    // What is kept, to put back another time (and again): the entities as they were before they were touched.
+    struct Kept {
+        std::optional<Entity> before; // none: it was not there
+        bool by_game = false;
+        bool taken = false;           // it was taken away (else one not here streamed out, as authored)
+    };
+    struct Journal {
+        std::unordered_map<EntityId, Kept> kept;
+        std::vector<EntityId> order; // the list's before the first was taken away
+    };
+    Journal take_journal(); // (and keeps no more)
+    void put_back(Journal journal);
     usize entities_kept() const { return m_kept.size(); }
     usize entities_by_game() const { return m_kept_by_game; } // of those, the ones the game itself touched
     bool made_by_game(EntityId id) const; // it was not there before
-    std::vector<EntityId> ids_by_game() const; // them, by id (taken away since: not in the scene)
+    std::vector<EntityId> ids_by_game() const; // them, by id (not in the scene: it took them away)
 
     // Hands over what changed since the last call (kits, lighting and the
     // meshes entities name are not tracked: compare those). A scene
@@ -2152,17 +2167,20 @@ public:
 
     // The id the next new entity gets.
     EntityId next_id() const { return m_next_id; }
+    // A number for the next one's name ("Cube 12"): its id, or while a game makes things one that goes on from there.
+    u64 next_number() const { return m_keeping && m_keeping_games ? m_next_id + (m_next_made - k_made_entity_base) : m_next_id; }
     // New ids start at `next` or later (ids of deleted entities stay unused).
     void reserve_ids_below(EntityId next) { m_next_id = next > m_next_id ? next : m_next_id; }
 
 private:
     void reindex(usize from);
     void changed(EntityId id);
-    struct Kept {
-        std::optional<Entity> before; // none: it was not there
-        bool by_game = false;
-        bool taken = false;           // the game took it away (else one not here streamed out, as authored)
-    };
+    void used(EntityId id) { // (the next new one's is another)
+        // (A game's own put back by an undo is one handed out already; a file's own may have any number.)
+        const bool made = id >= k_made_entity_base && (id < m_next_made || (m_keeping && m_keeping_games));
+        EntityId& next = made ? m_next_made : m_next_id;
+        next = std::max(next, id + 1);
+    }
     void keep(EntityId id); // before it is changed, added or removed
     void keep_taken(EntityId id);
     void set_layer(Damage& layer, std::unordered_multimap<EntityId, CellCoord>& index, CellCoord cell,
@@ -2182,6 +2200,7 @@ private:
     std::unordered_map<EntityId, usize> m_index; // id -> place in m_entities
     std::unordered_map<EntityId, Entity> m_guests;
     EntityId m_next_id = 1;
+    EntityId m_next_made = k_made_entity_base;
     Damage m_damage;
     std::unordered_multimap<EntityId, CellCoord> m_kept_kits; // the cells whose damage holds each kit's records
     Damage m_game;

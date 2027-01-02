@@ -378,6 +378,7 @@ private:
     std::string m_notice_says, m_notice_why; // (as a string's key and its {why}: lead)
     void new_game();
     bool m_new_asked = false; // (ask_new_game)
+    std::pair<u64, u64> m_new_from; // the scene and the play (0: none) it was asked for in
     std::unique_ptr<EditorCamera> m_new_view; // the editor's view, while a new game waits for the one played to be gone
     std::string m_newest;   // the slot Continue loads (the newest of this world that can be read); empty: none
     std::unique_ptr<EditorCamera> m_start; // a game: the view it opened with (a new game starts there, in a world that names no player start)

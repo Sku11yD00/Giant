@@ -12,6 +12,7 @@
 
 #include <deque>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -51,6 +52,8 @@ struct Change {
     // The command may be run again with the same arguments in place of its redo: only what it was told to
     // change is changed (set_entity), on the thing as it is then.
     bool run_again = false;
+    // Its undo and redo put another scene there: a game being played ends first (PlayKeeper::end).
+    bool ends_play = false;
 };
 
 class CommandContext {
@@ -167,6 +170,11 @@ public:
     struct PlayKeeper {
         std::function<void(By by)> watch;
         std::function<void()> take_back;
+        // Does again a person's step (entities_only, its command not run again) on the level as it is once the
+        // game's changes are gone: the step with an undo that puts that level back. Nothing: it had nothing
+        // left to change. Empty: its own redo and undo are used.
+        std::function<std::optional<Change>(const Change& step)> again;
+        std::function<void()> end; // stops the play (Change::ends_play): take_back_play is called by it
     };
     void keep_play(PlayKeeper keeper);
     void take_back_play();
@@ -181,8 +189,11 @@ private:
         std::vector<Change> changes;
         u64 merge_group = 0;
         u64 step = 0;
+        // The arguments of each run that joined it while a game was played (a drag), all but the last.
+        std::vector<Json> earlier_args{};
     };
 
+    void end_play_for(const Entry& entry); // before its undo or redo
     void drop_history();
     // What happened while a game is played, in order: a change of its logic, or a person's step done
     // (with the redo list it ended), undone or redone.
@@ -192,7 +203,7 @@ private:
         std::deque<Entry> ended_redo{};
     };
     void happened(Happened::What what, std::deque<Entry> ended_redo = {});
-    void do_again(Entry& entry); // as the play is wound back: its command run again, else its changes redone
+    void do_again(Entry& entry, const PlayKeeper& keeper); // as the play is wound back: its command run again, else its changes redone
 
     std::vector<CommandDesc> m_commands;
     std::deque<Entry> m_undo; // newest at the back
@@ -203,6 +214,7 @@ private:
     bool m_keeping = false;   // a game is played (keep_play)
     PlayKeeper m_keeper;
     std::vector<Happened> m_happened;
+    std::vector<std::string_view> m_whole; // what the game's changes kept put back whole (Change::whole)
     usize m_game_changes = 0;
 };
 

@@ -10,6 +10,9 @@
 
 #include "play_state.h"
 
+#include <memory>
+#include <optional>
+
 namespace giant::editor {
 
 void leave_level_as_it_was(ai::CommandRegistry& registry, EditorState& state) {
@@ -26,7 +29,22 @@ void leave_level_as_it_was(ai::CommandRegistry& registry, EditorState& state) {
                                 const PhysicsState::GroundAsSaved as_authored(state.physics, state.scene);
                                 state.scene.take_back_entities();
                                 if (state.scene.find(state.selected) == nullptr) state.selected = 0;
-                            }});
+                            },
+                            [&state](const ai::Change& step) -> std::optional<ai::Change> {
+                                state.scene.forget_entities();
+                                state.scene.keep_entities(true, false);
+                                step.redo();
+                                auto was = std::make_shared<const world::Scene::Journal>(state.scene.take_journal());
+                                if (was->kept.empty()) return std::nullopt;
+                                return entity_change(
+                                    state,
+                                    [&state, was] {
+                                        state.scene.put_back(*was);
+                                        if (state.scene.find(state.selected) == nullptr) state.selected = 0;
+                                    },
+                                    step.redo);
+                            },
+                            [&state] { state.play->stop(state.camera); }});
     };
     state.play->ended = [&registry, &state] {
         state.logic.happened("game.stopped");

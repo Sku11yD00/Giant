@@ -593,8 +593,8 @@ void EditorPanels::draw_scripts_request() {
     const std::string key = "scripts\n" + file;
     const int pressed = question_window(
         "Load these scripts?", key, question_ready(key, k_scripts_ask_seconds),
-        [&file] {
-            ImGui::TextWrapped("A command asked the editor to load and run the scripts in");
+        [&file, by_world = m_state.scripts_by_world] {
+            ImGui::TextWrapped("%s", by_world ? "The world you opened names these scripts as its game's, to be loaded and run:" : "A command asked the editor to load and run the scripts in");
             ImGui::TextWrapped("%s", file.c_str());
             ImGui::Spacing();
             ImGui::TextWrapped("%s Load it only if it is yours, or you trust who made it. Once you allow it, this file can be "
@@ -4210,7 +4210,7 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
             run("set_render_settings", {{"water", water}});
         }
         ImGui::SeparatorText("C# scripts");
-        if (!m_state.scripts_loaded.empty() && m_state.scripts_loaded != m_state.scene.game_rules.scripts) {
+        if (!m_state.scripts_loaded.empty() && !worlds_own_scripts(m_state)) {
             if (ImGui::Button("Keep with this world")) run("set_game_rules", {{"scripts", m_state.scripts_loaded}});
             item_help("Keep with this world", "They load whenever this world is opened, and go along when it is exported as a game.");
         }

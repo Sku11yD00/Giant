@@ -129,7 +129,7 @@ public override void OnEvent(in GameEvent e)
 
 | Name | When | `Value` |
 |---|---|---|
-| `game.started` | play began (a new game, or Play in the editor) | |
+| `game.started` | play began (a new game, or Play in the editor); also once to all when scripts are loaded into a game begun already | |
 | `game.loaded` | a saved game is back, instead of `game.started` | its slot |
 | `game.saved` | a save was written | its slot |
 | `game.stopped` | play ended | |
@@ -160,7 +160,9 @@ game stands still, and the pointer, the keys and a gamepad are its.
 
 What the game is called, its scripts, its sounds and how its player moves
 are the world's (`set_game_rules`; the Game panel, "This game" and "How the
-player moves"). `examples/three_lanterns` is a whole small game made so.
+player moves"), every path one in the working folder. Opening a world asks
+you whether its scripts may run; they go again when the world is closed
+(those you loaded yourself stay). `examples/three_lanterns` is a whole small game made so.
 
 ## What people do
 

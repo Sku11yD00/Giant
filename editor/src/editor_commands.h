@@ -827,6 +827,11 @@ struct EditorState {
     GameLogic logic;                 // the game's values and what happened in it (game_logic.h)
     world::GameRules game_followed;  // what follow_game_rules last put in force
     u64 game_scripts_asked = 0;      // the world session whose scripts were loaded or asked about
+    bool scripts_by_world = false;   // the scripts loaded, loading or asked about are so by the world's rules, not by a command
+    struct ScriptsCompared {         // (worlds_own_scripts)
+        std::string loaded, named;
+        bool same = true;
+    } scripts_compared;
     std::string game_problem;        // why a game's rules do not run, said on its main menu (empty: they do)
     // Whether the clock moves on this frame: in play, and while simulating when that was asked for.
     bool clock_runs(bool playing, bool simulating) const { return playing || (simulate_clock && simulating); }
@@ -856,6 +861,8 @@ ai::Change scene_change(EditorState& state, std::function<void()> undo,
 // again with its arguments (ai::Change::run_again).
 ai::Change entity_change(EditorState& state, std::function<void()> undo, std::function<void()> redo);
 ai::Change whole_change(EditorState& state, const char* whole, std::function<void()> undo, std::function<void()> redo);
+// And for one that only may be run again, its undo being of a part (one link, one language).
+ai::Change again_change(EditorState& state, std::function<void()> undo, std::function<void()> redo);
 // Playing leaves the level as it was: what scripts, keys, zones and use points changed in the scene while it
 // was played is taken back as play stops, and a person's own edits meanwhile stay (play_rollback.cpp). Called
 // once; follows PlayState::begun and ended.
@@ -877,6 +884,8 @@ void follow_run_settings(EditorState& state);
 // The same for its game's rules (world::GameRules): how the player moves, the sounds loaded with it, and its
 // scripts, which are loaded as load_scripts would (asked about in the editor's window first).
 void follow_game_rules(EditorState& state);
+// Whether the scripts loaded are the file the world's rules name (or neither). Cheap each frame.
+bool worlds_own_scripts(EditorState& state);
 void register_game_rules_commands(ai::CommandRegistry& registry, EditorState& state);
 // load_scripts, for a path: what it answers.
 ai::CommandResult request_scripts(EditorState& state, const std::string& path, bool fresh);

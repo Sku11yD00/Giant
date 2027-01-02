@@ -174,8 +174,8 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
         };
         std::vector<world::UiFont> before = state.scene.ui_fonts;
         apply(to);
-        context.record(scene_change(
-            state, [apply, before = std::move(before)] { apply(before); }, [apply, to = std::move(to)] { apply(to); }));
+        context.record(whole_change(
+            state, "fonts", [apply, before = std::move(before)] { apply(before); }, [apply, to = std::move(to)] { apply(to); }));
     };
     const auto fonts_json = [&state] {
         Json list = Json::array();

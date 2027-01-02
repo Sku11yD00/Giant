@@ -494,6 +494,7 @@ PackageResult package_game(const PackageRequest& request) {
     std::vector<std::string> unread;
     follow_gltf(request.working, named, outside, unread); // (a .gltf asked for names its files too)
     unread.insert(unread.end(), used.unread.begin(), used.unread.end());
+    if (!request.world_scripts.empty()) outside.erase(request.world_scripts);
     if (!outside.empty()) {
         std::string list;
         usize listed = 0;
@@ -538,9 +539,12 @@ PackageResult package_game(const PackageRequest& request) {
         // .NET itself, so that the game runs on a machine that never heard of it.
         for (const fs::path& file : request.dotnet_files)
             if (!add(request.dotnet / file, "dotnet/" + slashed(file))) return fail(why);
+        const auto has = [&request](const char* words) { return std::find(request.dotnet_files.begin(), request.dotnet_files.end(), fs::path(words)) != request.dotnet_files.end(); };
+        const bool licensed = has("LICENSE.txt") && has("ThirdPartyNotices.txt");
         if (!request.dotnet_files.empty()) {
             result.notes.push_back("the .NET runtime is in dotnet/ (" + std::to_string(request.dotnet_files.size()) +
-                                   " files, with its licence): nothing is to be installed where the game runs");
+                                   (licensed ? " files, with its licence)" : " files; its LICENSE.txt and ThirdPartyNotices.txt were not beside it: add them before you hand the game out)") +
+                                   ": nothing is to be installed where the game runs");
         } else {
             result.notes.emplace_back(request.dotnet.empty() ? "the .NET runtime was left out: the game needs .NET 10 installed where it runs"
                                                              : "no .NET 10 runtime was found to take along: the game needs it installed where it runs");

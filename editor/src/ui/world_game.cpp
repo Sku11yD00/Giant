@@ -69,19 +69,25 @@ void this_game(EditorState& state, Texts& held, DetailsEdit& edit) {
     item_help("Version", "Which version of the game this is, written into its game.json.");
     if (const auto to = held.scripts.draw("Scripts", "a built .dll", now.scripts, 1024)) edit.run("set_game_rules", {{"scripts", *to}});
     item_help("Scripts", "The game's C# scripts, built: its .dll in the working folder. They load when this world is opened and go along when it is exported.");
-    if (!state.scripts_loaded.empty() && state.scripts_loaded != now.scripts) {
+    if (!state.scripts_loaded.empty() && !worlds_own_scripts(state)) {
         if (ImGui::SmallButton("Use those loaded now")) edit.run("set_game_rules", {{"scripts", state.scripts_loaded}});
         item_help("Use those loaded now", state.scripts_loaded);
     }
-    const auto list = [&edit](const char* key, auto&& rows, usize gone) {
+    // The list again without the row `gone` (none: past the end), and with `more`.
+    const auto set_sounds = [&edit, &now](usize gone, Json more) {
         Json left = Json::array();
-        for (usize i = 0; i < rows.size(); ++i)
-            if (i != gone) left.push_back(rows[i]);
-        edit.run("set_game_rules", {{key, std::move(left)}});
+        for (usize i = 0; i < now.sounds.size(); ++i)
+            if (i != gone) left.push_back({{"name", now.sounds[i].name}, {"path", now.sounds[i].path}});
+        if (!more.is_null()) left.push_back(std::move(more));
+        edit.run("set_game_rules", {{"sounds", std::move(left)}});
     };
-    std::vector<Json> sounds, files;
-    for (const world::GameRules::Sound& s : now.sounds) sounds.push_back({{"name", s.name}, {"path", s.path}});
-    for (const std::string& f : now.include) files.push_back(f);
+    const auto set_files = [&edit, &now](usize gone, Json more) {
+        Json left = Json::array();
+        for (usize i = 0; i < now.include.size(); ++i)
+            if (i != gone) left.push_back(now.include[i]);
+        if (!more.is_null()) left.push_back(std::move(more));
+        edit.run("set_game_rules", {{"include", std::move(left)}});
+    };
 
     ImGui::SeparatorText("Its sounds");
     std::optional<usize> gone;
@@ -90,11 +96,11 @@ void this_game(EditorState& state, Texts& held, DetailsEdit& edit) {
         if (ImGui::SmallButton("x")) gone = i;
         item_help("Take away", "The world no longer loads it. One loaded now stays until the editor is closed.");
         ImGui::SameLine();
-        const bool in = state.audio == nullptr || state.audio->find(now.sounds[i].name).has_value();
+        const bool in = state.audio == nullptr || state.audio->loaded_from(now.sounds[i].name, now.sounds[i].path);
         ImGui::TextWrapped("%s: %s%s", now.sounds[i].name.c_str(), now.sounds[i].path.c_str(), in ? "" : " (could not be loaded: see the log)");
         ImGui::PopID();
     }
-    if (gone) list("sounds", sounds, *gone);
+    if (gone) set_sounds(*gone, nullptr);
     if (now.sounds.empty()) hint("None: only the engine's own (thud, tone, wind and the like).");
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
     ImGui::InputTextWithHint("##sound name", "name", held.sound_name.data(), held.sound_name.size());
@@ -106,8 +112,7 @@ void this_game(EditorState& state, Texts& held, DetailsEdit& edit) {
     ImGui::SameLine();
     ImGui::BeginDisabled(held.sound_name[0] == '\0' || held.sound_path[0] == '\0');
     if (ImGui::SmallButton("Add sound")) {
-        sounds.push_back({{"name", held.sound_name.data()}, {"path", held.sound_path.data()}});
-        list("sounds", sounds, sounds.size());
+        set_sounds(now.sounds.size(), {{"name", held.sound_name.data()}, {"path", held.sound_path.data()}});
         held.sound_name[0] = held.sound_path[0] = '\0';
     }
     ImGui::EndDisabled();
@@ -123,7 +128,7 @@ void this_game(EditorState& state, Texts& held, DetailsEdit& edit) {
         ImGui::TextWrapped("%s", now.include[i].c_str());
         ImGui::PopID();
     }
-    if (gone) list("include", files, *gone);
+    if (gone) set_files(*gone, nullptr);
     if (now.include.empty()) hint("None: what the world itself names is always taken along.");
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.3f);
     ImGui::InputTextWithHint("##include", "assets/screens", held.include.data(), held.include.size());
@@ -131,8 +136,7 @@ void this_game(EditorState& state, Texts& held, DetailsEdit& edit) {
     ImGui::SameLine();
     ImGui::BeginDisabled(held.include[0] == '\0');
     if (ImGui::SmallButton("Add file")) {
-        files.emplace_back(held.include.data());
-        list("include", files, files.size());
+        set_files(now.include.size(), held.include.data());
         held.include[0] = '\0';
     }
     ImGui::EndDisabled();
@@ -229,12 +233,14 @@ bool ExportWindow::make() {
     if (now.name != name || (now.version != version && !(now.version.empty() && version == "1"))) {
         if (!run("set_game_rules", {{"name", name}, {"version", version}})) return false;
     }
-    if (m_work.unsaved() && !run("save_world", Json::object())) return false;
+    if (!run("save_world", Json::object())) return false; // (whether it looks saved or not: the package is made from the files)
     Json made;
     Json args = {{"folder", m_folder.data()}, {"name", name}};
     if (!version.empty()) args["version"] = version;
     if (!run("package_game", args, &made)) return false;
     m_made = made.value("folder", std::string(m_folder.data()));
+    m_made_as = m_folder.data();
+    m_made_shown = !path_from_utf8(m_made_as).is_absolute();
     char what[96];
     std::snprintf(what, sizeof what, "%u files, %.0f MB. Start it with ", made.value("files", 0u), static_cast<double>(made.value("bytes", u64{0})) / 1e6);
     m_what = what + made.value("program", std::string()) + ".";
@@ -301,9 +307,9 @@ void ExportWindow::draw() {
         }
         ImGui::EndDisabled();
         item_help("Export", "Saves the world and writes the game into the folder. It takes some seconds.");
-        if (!m_made.empty() && !std::filesystem::path(path_from_utf8(m_folder.data())).is_absolute()) {
+        if (!m_made.empty() && m_made_shown) {
             ImGui::SameLine();
-            if (ImGui::Button("Show in Explorer")) (void)run("reveal_asset", {{"path", m_folder.data()}});
+            if (ImGui::Button("Show in Explorer")) (void)run("reveal_asset", {{"path", m_made_as}});
             item_help("Show in Explorer", "Opens the folder the game was written into.");
         }
     }

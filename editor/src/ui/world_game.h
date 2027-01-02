@@ -46,7 +46,8 @@ private:
     std::array<char, 1025> m_folder{};
     bool m_ask = false, m_showing = false, m_own_folder = false; // (the folder was typed: the name no longer changes it)
     int m_go = 0; // frames until it is made ("Exporting..." is drawn first)
-    std::string m_error, m_made, m_what;
+    std::string m_error, m_made, m_made_as, m_what; // (m_made: in full; m_made_as: as it was asked for)
+    bool m_made_shown = false;                      // Show in Explorer finds it (it is under the working folder)
     std::vector<std::string> m_notes;
 };
 

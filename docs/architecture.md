@@ -14869,7 +14869,14 @@ and load, settings), which also route the real mouse and keys to screens.
   of thrown away (`ai::CommandRegistry::keep_play`). A person's own edits while
   it is played are theirs: at the end everything is wound back in the order it
   happened and the person's steps alone are played forward again, so they
-  stay, on the level as it was, and can still be undone. Saving the world is
+  stay, on the level as it was, and can still be undone. Played forward means
+  the command is run again with what it was told (`Change::run_again`; each run
+  of a drag), since its recorded redo would put the whole thing or list back as
+  the game had it; one that names entities the game made or took is redone on
+  those left, and its undo is kept afresh from what it then changes. What a
+  game makes has ids from 2^51 (`k_made_entity_base`), so it never takes the
+  number of something authored, in a cell that is not in or made later. A scene
+  opened while playing ends the play first. Saving the world is
   refused while the game has changed it. A game save holds what is changed as
   whole entities, by id (section `level`: changed, taken, made), and the
   game's values (section `values`, `set_game_values`, `editor/src/game_logic.h`);
@@ -14883,8 +14890,11 @@ and load, settings), which also route the real mouse and keys to screens.
   `game`): the exported game's name and version, its scripts, sounds and the
   files they load, and how its player moves. `follow_game_rules` puts them in
   force each time they change, and asks for the scripts once an opening of the
-  world (the person is asked first, as for any script a command names). In an
-  exported game `game.json` names the scripts.
+  world (the person is asked first, as for any script a command names; where
+  commands may load scripts unasked, only a command loads them). They are
+  unloaded, or the question withdrawn, when the world goes. Its paths lie in the
+  working folder (`game_rules_problem`): a world made by a stranger names no
+  other place, here or on a server. In an exported game `game.json` names the scripts.
 - **.NET in the export.** `package_game` takes the runtime along (`dotnet/`:
   host, hostfxr and the newest Microsoft.NETCore.App 10, with its licence and
   notices: MIT, about 75 MB), and a program with a `dotnet/` beside it starts

@@ -180,6 +180,9 @@ public:
     // older entries and temp files an editor stopping mid-write left (an
     // entry is some 15 kB a second of sound).
     std::string load(const std::string& name, const std::string& path, bool auto_lips = true);
+    // The same, in place of the file loaded by the name before (a world's sounds: another world has its own
+    // "door"). Not in place of one made here.
+    std::string load_in_place(const std::string& name, const std::string& path);
     static constexpr double k_auto_lips_seconds = 120.0;
     // Whether a sound has lip sync: none, being baked (or read from the cache), or ready.
     enum class Lips : u8 { none, baking, ready };
@@ -198,6 +201,10 @@ public:
     void set_lipsync(const std::string& name, std::shared_ptr<const audio::LipSync> sync);
     // Where `name` was loaded from (empty: made here, or not a sound).
     std::string path_of(const std::string& name) const;
+    bool loaded_from(const std::string& name, const std::string& path) const {
+        const auto at = m_paths.find(name);
+        return at != m_paths.end() && at->second == path;
+    }
     static constexpr usize k_max_sounds = 256;
 
     // Each frame: the listener at the camera; with no speakers, `seconds` of
@@ -477,6 +484,8 @@ private:
     audio::Mixer m_mixer;
     std::unique_ptr<platform::AudioOutput> m_output; // after the mixer: closed first
     std::map<std::string, audio::SoundId> m_names;
+    std::map<std::string, audio::SoundId> m_put_aside; // by path: read before, their names another file's since (load_in_place)
+    static constexpr usize k_most_put_aside = 256;
     std::map<std::string, std::string> m_paths;
     std::map<audio::SoundId, std::shared_ptr<const audio::LipSync>> m_lipsync;
     DVec3 m_listener{};

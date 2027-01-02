@@ -117,7 +117,7 @@ void rename_zone(EditorState& state, CommandContext& context, const std::string&
         if (state.weather != nullptr) state.weather->rename_zone(was, *one);
     };
     call(from, to);
-    context.record(scene_change(state, [call, from, to] { call(to, from); }, [call, from, to] { call(from, to); }));
+    context.record(again_change(state, [call, from, to] { call(to, from); }, [call, from, to] { call(from, to); }));
 }
 
 auto find_named(std::vector<world::WeatherZone>& list, const std::string& name) {
