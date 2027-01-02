@@ -90,8 +90,8 @@ Json zones_report(const EditorState& state, const std::string& only = {}) {
 void put_zones(EditorState& state, CommandContext& context, std::vector<world::WeatherZone> to) {
     std::vector<world::WeatherZone> before = state.scene.weather_zones;
     state.scene.weather_zones = to;
-    context.record(scene_change(
-        state, [&state, before = std::move(before)] { state.scene.weather_zones = before; },
+    context.record(whole_change(
+        state, "weather zones", [&state, before = std::move(before)] { state.scene.weather_zones = before; },
         [&state, to = std::move(to)] { state.scene.weather_zones = to; }));
 }
 
@@ -328,8 +328,8 @@ void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& 
              if (state.weather != nullptr) state.weather->transition_zones_on(args.value("over_seconds", 0.0));
              if (everywhere != before) {
                  state.scene.weather_everywhere = everywhere;
-                 context.record(scene_change(
-                     state, [&state, before] { state.scene.weather_everywhere = before; },
+                 context.record(whole_change(
+                     state, "weather everywhere", [&state, before] { state.scene.weather_everywhere = before; },
                      [&state, everywhere] { state.scene.weather_everywhere = everywhere; }));
              }
              return CommandResult::success(zones_report(state));

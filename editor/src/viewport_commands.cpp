@@ -285,7 +285,7 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
              state.placed_pick.reset();
              auto created_ids = std::make_shared<std::vector<EntityId>>();
              for (const Entity& c : *created) created_ids->push_back(c.id);
-             context.record(scene_change(
+             context.record(entity_change(
                  state,
                  [&state, created_ids, selected_before] {
                      state.scene.remove_many(*created_ids);
@@ -385,7 +385,7 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
                          if (Entity* e = state.scene.modify(id)) e->transform = t;
                      }
                  };
-                 context.record(scene_change(state, [put, was] { put(*was); }, [put, now] { put(*now); }));
+                 context.record(entity_change(state, [put, was] { put(*was); }, [put, now] { put(*now); }));
              }
              return CommandResult::success({{"entities", std::move(out)}});
          }});

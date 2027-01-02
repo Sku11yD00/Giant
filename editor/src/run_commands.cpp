@@ -100,7 +100,7 @@ void register_run_commands(ai::CommandRegistry& registry, EditorState& state) {
                       for (const Field& f : k_fields) {
                           if (double* is = args.contains(f.name) ? in_force(state, f.of) : nullptr) *is = after.*f.of;
                       }
-                      if (!(after == before)) context.record(scene_change(state, [put, before] { put(before); }, [put, after] { put(after); }));
+                      if (!(after == before)) context.record(whole_change(state, "run settings", [put, before] { put(before); }, [put, after] { put(after); }));
                       return CommandResult::success(report(state));
                   }});
     add(registry, {"get_run_settings",

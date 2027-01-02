@@ -63,8 +63,8 @@ Json weather_json(const Weather& w) {
 }
 
 void record(EditorState& state, CommandContext& context, std::optional<Weather> before, std::optional<Weather> after) {
-    context.record(scene_change(
-        state, [&state, before] { state.scene.weather = before; }, [&state, after] { state.scene.weather = after; }));
+    context.record(whole_change(
+        state, "weather", [&state, before] { state.scene.weather = before; }, [&state, after] { state.scene.weather = after; }));
 }
 
 } // namespace
@@ -289,8 +289,8 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
              const float amount = args["amount"].get<float>(), before = state.scene.weather_on_lens;
              if (amount != before) {
                  state.scene.weather_on_lens = amount;
-                 context.record(scene_change(
-                     state, [&state, before] { state.scene.weather_on_lens = before; },
+                 context.record(whole_change(
+                     state, "weather on the lens", [&state, before] { state.scene.weather_on_lens = before; },
                      [&state, amount] { state.scene.weather_on_lens = amount; }));
              }
              return CommandResult::success({{"amount", amount}});
@@ -309,8 +309,8 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
              const float amount = args["amount"].get<float>(), before = state.scene.icicles;
              if (amount != before) {
                  state.scene.icicles = amount;
-                 context.record(scene_change(
-                     state, [&state, before] { state.scene.icicles = before; }, [&state, amount] { state.scene.icicles = amount; }));
+                 context.record(whole_change(
+                     state, "icicles", [&state, before] { state.scene.icicles = before; }, [&state, amount] { state.scene.icicles = amount; }));
              }
              return CommandResult::success({{"amount", amount}});
          }});

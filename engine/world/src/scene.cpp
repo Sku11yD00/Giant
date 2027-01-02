@@ -790,6 +790,7 @@ Scene& Scene::operator=(const Scene& other) {
 Scene& Scene::operator=(Scene&& other) noexcept {
     if (this != &other) {
         m_guests.clear(); // (what stood in the scene there was is none of this one's)
+        forget_entities();
         lighting = other.lighting;
         kits = std::move(other.kits);
         prefabs = std::move(other.prefabs);
@@ -903,6 +904,7 @@ EntityId Scene::add(Entity entity, std::optional<usize> at) {
     GIANT_ASSERT(entity.id <= k_max_entity_id, "a scene's own entity ids are at most 2^52 - 1");
     GIANT_ASSERT(!m_index.contains(entity.id), "entity id already in use");
     m_next_id = std::max(m_next_id, entity.id + 1);
+    keep(entity.id);
     const usize last = authored();
     const usize index = std::min(at.value_or(last), last);
     if (index == last && last < m_entities.size()) {
@@ -932,6 +934,8 @@ std::optional<Scene::Removed> Scene::remove(EntityId id) {
         return std::nullopt;
     }
     const usize index = it->second;
+    keep(id);
+    keep_taken(id);
     Removed removed{std::move(m_entities[index]), index};
     m_entities.erase(m_entities.begin() + static_cast<std::ptrdiff_t>(index));
     ++m_list_edits;
@@ -945,6 +949,8 @@ std::vector<Scene::Removed> Scene::remove_many(std::span<const EntityId> ids) {
     std::unordered_map<EntityId, bool> doomed;
     for (const EntityId id : ids) {
         if (m_index.contains(id)) {
+            keep(id);
+            keep_taken(id);
             doomed[id] = true;
         }
     }
@@ -993,6 +999,7 @@ void Scene::restore_many(std::vector<Removed> removed) {
             merged.push_back(std::move(m_entities[next++]));
         }
         if (r.entity.person == 0) m_next_id = std::max(m_next_id, r.entity.id + 1);
+        keep(r.entity.id);
         changed(r.entity.id);
         merged.push_back(std::move(r.entity));
     }
@@ -1034,11 +1041,83 @@ Entity* Scene::modify(EntityId id) {
     if (it == m_index.end()) {
         return nullptr;
     }
+    keep(id);
     changed(id);
     return &m_entities[it->second];
 }
 
+void Scene::keep(EntityId id) {
+    if (!m_keeping || id == 0 || id > k_max_entity_id) return;
+    const auto [at, first] = m_kept.try_emplace(id);
+    at->second.taken = false; // (one put back since is here)
+    if (m_keeping_games && !at->second.by_game) {
+        at->second.by_game = true;
+        ++m_kept_by_game;
+    }
+    if (!first) return;
+    if (const auto it = m_index.find(id); it != m_index.end()) at->second.before = m_entities[it->second];
+}
+
+void Scene::keep_taken(EntityId id) {
+    if (!m_keeping || id == 0 || id > k_max_entity_id) return;
+    m_kept[id].taken = true;
+    if (!m_kept_order.empty()) return;
+    m_kept_order.reserve(m_entities.size());
+    for (const Entity& e : m_entities) m_kept_order.push_back(e.id);
+}
+
+void Scene::forget_entities() {
+    m_keeping = false;
+    m_kept_by_game = 0;
+    m_kept.clear();
+    m_kept_order.clear();
+}
+
+void Scene::take_back_entities() {
+    std::unordered_map<EntityId, Kept> kept = std::move(m_kept);
+    const std::vector<EntityId> order = std::move(m_kept_order);
+    forget_entities();
+    // What the game added goes, what it changed is as it was, and what it took away comes back.
+    std::vector<EntityId> added;
+    std::vector<Removed> back;
+    for (auto& [id, k] : kept) {
+        const auto it = m_index.find(id);
+        if (!k.before) {
+            if (it != m_index.end()) added.push_back(id);
+        } else if (it != m_index.end()) {
+            changed(id);
+            m_entities[it->second] = std::move(*k.before);
+        } else if (k.taken) {
+            back.push_back({std::move(*k.before), authored()});
+        }
+    }
+    (void)remove_many(added);
+    restore_many(std::move(back));
+    if (order.empty()) return;
+    // The list in the order it was; one not in it then (streamed in or made by a person since) stays
+    // behind the one it follows.
+    std::unordered_map<EntityId, usize> rank;
+    rank.reserve(order.size());
+    for (usize i = 0; i < order.size(); ++i) rank[order[i]] = i + 1;
+    std::vector<std::pair<usize, usize>> order_now; // (rank, where it is now)
+    order_now.reserve(m_entities.size());
+    usize last = 0;
+    for (usize i = 0, n = authored(); i < n; ++i) {
+        if (const auto r = rank.find(m_entities[i].id); r != rank.end()) last = r->second;
+        order_now.emplace_back(last, i);
+    }
+    std::sort(order_now.begin(), order_now.end());
+    std::vector<Entity> sorted;
+    sorted.reserve(m_entities.size());
+    for (const auto& [_, i] : order_now) sorted.push_back(std::move(m_entities[i]));
+    for (usize i = order_now.size(); i < m_entities.size(); ++i) sorted.push_back(std::move(m_entities[i])); // (people's, last)
+    m_entities = std::move(sorted);
+    ++m_list_edits;
+    reindex(0);
+}
+
 void Scene::clear() {
+    forget_entities();
     m_entities.clear();
     m_guests.clear();
     ++m_list_edits;

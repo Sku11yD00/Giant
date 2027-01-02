@@ -137,7 +137,11 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_scatter(commands, state, m_scatter_graph), m_unreal(commands, state), m_timeline(commands, state), m_people_editors(commands, state), m_destruction(commands, state), m_assets(commands, state), m_quick(commands, state),
       m_leaks(commands), m_profiler(commands, state), m_weather(commands, state), m_building(commands, state), m_commands_panel(commands, state),
       m_file_menu(commands, state,
-                  {[this] { return work_unsaved(); }, [this] { return m_commands.execute("save_world", ai::Json::object(), {0, true}).ok; },
+                  {[this] { return work_unsaved(); }, [this] {
+                       // (A game being played that has changed the level ends first: what is saved is the level.)
+                       if (unsavable_while_played(m_state)) (void)m_commands.execute("stop_play", ai::Json::object(), {0, false});
+                       return m_commands.execute("save_world", ai::Json::object(), {0, true}).ok;
+                   },
                    [this] { return in_world(); }, [this] { m_save_as = true; }}) {
     // Every panel, in one list (editor_layout.h): a new one is one more line here (or an add_panel from
     // its own file), and it is in the Window menu, the layouts and list_panels/show_panel by itself.

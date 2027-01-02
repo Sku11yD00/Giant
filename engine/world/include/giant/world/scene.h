@@ -1954,6 +1954,20 @@ public:
     usize authored() const;
     void clear(); // entities only; lighting, kits, terrain and scatter are kept
 
+    // What a game does to the entities while it is played, taken back after. keep_entities(true): each
+    // entity added, changed or removed from now on is kept as it was before the first time (false: what
+    // follows is not; what is kept stays; `by_game`: counted in entities_by_game). take_back_entities puts all of them as they were, in
+    // their places, and forgets them; forget_entities only forgets. Cost: one copy for each entity
+    // touched, however often. Not those standing for people or guests; a copied or assigned scene keeps none.
+    void keep_entities(bool on, bool by_game = true) {
+        m_keeping = on;
+        m_keeping_games = by_game;
+    }
+    void take_back_entities();
+    void forget_entities();
+    usize entities_kept() const { return m_kept.size(); }
+    usize entities_by_game() const { return m_kept_by_game; } // of those, the ones the game itself touched
+
     // Hands over what changed since the last call (kits, lighting and the
     // meshes entities name are not tracked: compare those). A scene
     // made, copied or assigned starts as "all changed".
@@ -2118,6 +2132,13 @@ public:
 private:
     void reindex(usize from);
     void changed(EntityId id);
+    struct Kept {
+        std::optional<Entity> before; // none: it was not there
+        bool by_game = false;
+        bool taken = false;           // the game took it away (else one not here streamed out, as authored)
+    };
+    void keep(EntityId id); // before it is changed, added or removed
+    void keep_taken(EntityId id);
     void set_layer(Damage& layer, std::unordered_multimap<EntityId, CellCoord>& index, CellCoord cell,
                    CellDamage damage, bool hold_empty);
 
@@ -2142,6 +2163,11 @@ private:
     u64 m_damage_edits = 0;
     u64 m_list_edits = 0;
     SceneChanges m_changes{{}, true};
+    bool m_keeping_games = false;
+    usize m_kept_by_game = 0;
+    bool m_keeping = false; // (not copied nor moved with the scene)
+    std::unordered_map<EntityId, Kept> m_kept;
+    std::vector<EntityId> m_kept_order; // the list's order before the first was taken away
     Identity m_identity;
 };
 

@@ -325,8 +325,8 @@ bool built_in_effect(std::string_view name) {
 void record(EditorState& state, CommandContext& context, Looks looks_before, Effects effects_before) {
     Looks looks_after = state.scene.particle_looks;
     Effects effects_after = state.scene.effects;
-    context.record(scene_change(
-        state,
+    context.record(whole_change(
+        state, "effects",
         [&state, l = std::move(looks_before), f = std::move(effects_before)] {
             state.scene.particle_looks = l;
             state.scene.effects = f;

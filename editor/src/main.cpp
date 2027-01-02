@@ -1039,6 +1039,7 @@ int run(const Options& options) {
     state.probe_voxels = [&renderer](const DVec3& p) { return renderer->probe_voxels(p); };
     ai::CommandRegistry commands;
     editor::register_editor_commands(commands, state);
+    editor::leave_level_as_it_was(commands, state);
     log_info("editor", "commands ready");
 
     std::unique_ptr<platform::LineReader> mcp_reader;

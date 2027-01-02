@@ -260,6 +260,10 @@ public:
     // The longest a player is held waiting for them (some never come).
     static constexpr double k_most_placing_seconds = 5.0;
 
+    // Called as play begins (from start(), before the player is made) and as it ends (at the end of
+    // stop()): what follows a play from its first moment to its last (leave_level_as_it_was).
+    std::function<void()> begun, ended;
+
 private:
     void apply_input();
     // On what is under `eye` (within a kilometre), else hanging from it.

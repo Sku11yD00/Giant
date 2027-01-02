@@ -519,7 +519,7 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
              set(after);
              // (The same again only starts it over: nothing to undo.)
              if (before != after) {
-                 context.record(scene_change(state, [set, before] { set(before); }, [set, after] { set(after); }));
+                 context.record(entity_change(state, [set, before] { set(before); }, [set, after] { set(after); }));
              }
              if (state.animation != nullptr && state.meshes != nullptr) {
                  state.animation->follow_now(state.scene, *state.meshes, state.scene.untaken_changes());

@@ -251,7 +251,7 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
                               args["b"].get<float>()};
              state.scene.lighting.sky_color = after;
              context.record(
-                 scene_change(state, [&state, before] { state.scene.lighting.sky_color = before; },
+                 whole_change(state, "sky colour", [&state, before] { state.scene.lighting.sky_color = before; },
                               [&state, after] { state.scene.lighting.sky_color = after; }));
              return CommandResult::success(color_to_json(after));
          }});

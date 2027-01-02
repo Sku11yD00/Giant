@@ -185,8 +185,10 @@ CommandResult CommandRegistry::execute(std::string_view name, const Json& args_i
     context.m_merging = merge_group != 0 && options.record_history && !m_undo.empty() && m_redo.empty() &&
                         m_undo.back().merge_group == merge_group && m_undo.back().what.command == command_name;
     CommandResult result;
+    const bool play_logic = m_keeping && !options.record_history && !read_only;
     {
         const RunningFlag running(m_running);
+        if (m_keeping && !read_only && m_keeper.watch) m_keeper.watch(play_logic ? By::game : By::person);
         try {
             result = command->run(args, context);
         } catch (const std::exception& e) {
@@ -195,6 +197,7 @@ CommandResult CommandRegistry::execute(std::string_view name, const Json& args_i
         } catch (...) {
             result = CommandResult::failure("internal error in '" + command_name + "'");
         }
+        if (m_keeping && m_keeper.watch) m_keeper.watch(By::nobody);
     }
 
     const auto roll_back = [&] {
@@ -219,6 +222,19 @@ CommandResult CommandRegistry::execute(std::string_view name, const Json& args_i
         m_undo.back().what.args = args; // joined the step without a change of its own
         return result;
     }
+    if (play_logic && m_keeping) { // (still: the command may have ended the play)
+        for (Change& change : context.changes()) {
+            if (change.entities_only && m_keeper.take_back) continue;
+            if (change.whole != nullptr &&
+                std::any_of(m_happened.begin(), m_happened.end(), [&change](const Happened& h) {
+                    return h.change.whole != nullptr && std::string_view(h.change.whole) == change.whole;
+                })) {
+                continue;
+            }
+            ++m_game_changes;
+            m_happened.push_back({Happened::What::game, std::move(change), {}});
+        }
+    }
     if (!context.changes().empty() && options.record_history) {
         if (merge_group != 0 && !m_undo.empty() && m_redo.empty() &&
             m_undo.back().merge_group == merge_group && m_undo.back().what.command == command_name) {
@@ -232,7 +248,9 @@ CommandResult CommandRegistry::execute(std::string_view name, const Json& args_i
             return result;
         }
         m_undo.push_back({{command_name, args}, std::move(context.changes()), merge_group, ++m_steps});
-        if (m_undo.size() > k_max_history) {
+        if (m_keeping) {
+            happened(Happened::What::done, std::move(m_redo)); // (none falls off the end before the play is over)
+        } else if (m_undo.size() > k_max_history) {
             m_undo.pop_front();
         }
         m_redo.clear();
@@ -244,10 +262,14 @@ bool CommandRegistry::undo() {
     if (m_undo.empty()) {
         return false;
     }
-    if (!undo_all(m_undo.back().changes)) {
+    if (m_keeping && m_keeper.watch) m_keeper.watch(By::person);
+    const bool done = undo_all(m_undo.back().changes);
+    if (m_keeping && m_keeper.watch) m_keeper.watch(By::nobody);
+    if (!done) {
         drop_history();
         return false;
     }
+    if (m_keeping) happened(Happened::What::undone);
     m_redo.push_back(std::move(m_undo.back()));
     m_undo.pop_back();
     ++m_changes;
@@ -258,14 +280,119 @@ bool CommandRegistry::redo() {
     if (m_redo.empty()) {
         return false;
     }
-    if (!redo_all(m_redo.back().changes)) {
+    if (m_keeping && m_keeper.watch) m_keeper.watch(By::person);
+    const bool done = redo_all(m_redo.back().changes);
+    if (m_keeping && m_keeper.watch) m_keeper.watch(By::nobody);
+    if (!done) {
         drop_history();
         return false;
     }
+    if (m_keeping) happened(Happened::What::redone);
     m_undo.push_back(std::move(m_redo.back()));
     m_redo.pop_back();
     ++m_changes;
     return true;
+}
+
+void CommandRegistry::keep_play(PlayKeeper keeper) {
+    forget_play();
+    m_keeping = true;
+    m_keeper = std::move(keeper);
+}
+
+void CommandRegistry::forget_play() {
+    m_keeping = false;
+    m_keeper = {};
+    m_happened.clear();
+    m_game_changes = 0;
+    while (m_undo.size() > k_max_history) m_undo.pop_front();
+}
+
+void CommandRegistry::happened(Happened::What what, std::deque<Entry> ended_redo) {
+    m_happened.push_back({what, {}, std::move(ended_redo)});
+}
+
+void CommandRegistry::do_again(Entry& entry) {
+    const CommandDesc* command = find(entry.what.command);
+    if (command == nullptr || entry.changes.empty() ||
+        !std::all_of(entry.changes.begin(), entry.changes.end(), [](const Change& c) { return c.run_again; })) {
+        if (!redo_all(entry.changes)) entry.changes.clear();
+        return;
+    }
+    // (Run, not redone: its redo and its undo would put the thing as the game had it that moment.)
+    CommandContext context;
+    CommandResult result;
+    try {
+        result = command->run(entry.what.args, context);
+    } catch (const std::exception& e) {
+        result = CommandResult::failure(e.what());
+    }
+    if (!result.ok) {
+        // What it changed was the game's own, and is gone with it: the step has nothing left to do.
+        (void)undo_all(context.changes());
+        entry.changes.clear();
+        return;
+    }
+    entry.changes = std::move(context.changes());
+}
+
+void CommandRegistry::take_back_play() {
+    if (!m_keeping) return;
+    m_keeping = false;
+    const PlayKeeper keeper = std::move(m_keeper);
+    std::vector<Happened> all = std::move(m_happened);
+    // Back to the level as the play began, the history with it: everything newest first, the other way round.
+    std::vector<Entry> done; // the person's steps, newest first
+    bool ok = true;
+    for (usize i = all.size(); i-- > 0 && ok;) {
+        Happened& h = all[i];
+        switch (h.what) {
+        case Happened::What::game: {
+            std::vector<Change> one;
+            one.push_back(std::move(h.change));
+            ok = undo_all(one);
+            break;
+        }
+        case Happened::What::done:
+            ok = !m_undo.empty() && undo_all(m_undo.back().changes);
+            if (!ok) break;
+            done.push_back(std::move(m_undo.back()));
+            m_undo.pop_back();
+            m_redo = std::move(h.ended_redo);
+            break;
+        case Happened::What::undone:
+            ok = !m_redo.empty() && redo_all(m_redo.back().changes);
+            if (!ok) break;
+            m_undo.push_back(std::move(m_redo.back()));
+            m_redo.pop_back();
+            break;
+        case Happened::What::redone:
+            ok = !m_undo.empty() && undo_all(m_undo.back().changes);
+            if (!ok) break;
+            m_redo.push_back(std::move(m_undo.back()));
+            m_undo.pop_back();
+            break;
+        }
+    }
+    if (keeper.take_back) keeper.take_back();
+    // And the person's own again, in order.
+    for (const Happened& h : all) {
+        if (!ok || h.what == Happened::What::game) continue;
+        if (h.what == Happened::What::done) {
+            do_again(done.back());
+            m_undo.push_back(std::move(done.back()));
+            done.pop_back();
+            m_redo.clear();
+        } else {
+            ok = h.what == Happened::What::undone ? undo() : redo();
+        }
+    }
+    const auto nothing_left = [](const Entry& e) { return e.changes.empty(); };
+    std::erase_if(m_undo, nothing_left);
+    std::erase_if(m_redo, nothing_left);
+    ++m_changes;
+    forget_play();
+    if (!ok) drop_history();
 }
 
 void CommandRegistry::drop_history() {

@@ -83,7 +83,7 @@ void register_clock_commands(ai::CommandRegistry& registry, EditorState& state) 
                  if (state.clock != nullptr) state.clock->show(to);
              };
              put(c);
-             context.record(scene_change(state, [put, before] { put(before); }, [put, c] { put(c); }));
+             context.record(whole_change(state, "clock", [put, before] { put(before); }, [put, c] { put(c); }));
              return CommandResult::success({{"clock", clock_json(c)}});
          }});
     add(registry,

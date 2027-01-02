@@ -218,7 +218,7 @@ void register_checkpoint_commands(ai::CommandRegistry& registry, EditorState& st
              if (to == before) return CommandResult::success(fall_limit_report(state)); // (nothing to undo)
              const auto put = [&state](const std::optional<world::FallLimit>& limit) { state.scene.fall_limit = limit; };
              put(to);
-             context.record(scene_change(state, [put, before] { put(before); }, [put, to] { put(to); }));
+             context.record(whole_change(state, "fall limit", [put, before] { put(before); }, [put, to] { put(to); }));
              return CommandResult::success(fall_limit_report(state));
          }});
 

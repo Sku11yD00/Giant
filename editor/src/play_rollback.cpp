@@ -1,0 +1,47 @@
+// Playing leaves the level as it was. A game's logic (C# scripts, keys, trigger zones, use points, cutscene
+// events) changes the scene through the commands a person uses, outside the undo history: a gate opened, a
+// lantern taken. All of it is taken back as play stops, so that the level saved afterwards is the one that was
+// made, and so that a game's next new game begins on it. What a person edited while it was played stays, on
+// the level as it was, and can be undone as ever.
+//
+// Entities are kept by the scene (world::Scene::keep_entities: one copy for each touched, however often); all
+// else by the changes the commands record (ai::CommandRegistry::keep_play).
+#include "editor_commands.h"
+
+#include "play_state.h"
+
+namespace giant::editor {
+
+void leave_level_as_it_was(ai::CommandRegistry& registry, EditorState& state) {
+    if (state.play == nullptr) return;
+    state.play_changes = [&registry, &state] { return state.scene.entities_by_game() + registry.play_changes(); };
+    state.play->begun = [&registry, &state] {
+        state.scene.forget_entities();
+        state.play_scene_generation = state.scene_generation;
+        using By = ai::CommandRegistry::By;
+        registry.keep_play({[&state](By by) { state.scene.keep_entities(by != By::nobody, by == By::game); },
+                            [&state] {
+                                const PhysicsState::GroundAsSaved as_authored(state.physics, state.scene);
+                                state.scene.take_back_entities();
+                                if (state.scene.find(state.selected) == nullptr) state.selected = 0;
+                            }});
+    };
+    state.play->ended = [&registry, &state] {
+        // (Ended by another scene: the changes were to the one that is gone.)
+        if (state.scene_generation != state.play_scene_generation) {
+            registry.forget_play();
+            state.scene.forget_entities();
+            return;
+        }
+        registry.take_back_play();
+    };
+}
+
+std::optional<std::string> unsavable_while_played(const EditorState& state) {
+    const usize changed = state.play_changes ? state.play_changes() : 0;
+    if (changed == 0) return std::nullopt;
+    return "the game being played has changed " + std::to_string(changed) + (changed == 1 ? " thing" : " things") +
+           " in the level, which would be saved too: stop playing first (the level is then as it was, with what you edited)";
+}
+
+} // namespace giant::editor

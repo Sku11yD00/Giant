@@ -42,6 +42,15 @@ struct [[nodiscard]] CommandResult {
 struct Change {
     std::function<void()> undo;
     std::function<void()> redo;
+    // For what game logic does while a game is played (CommandRegistry::keep_play), when it is taken back:
+    // its undo puts back the whole of what this names ("weather"), however often changes of the same name
+    // came after it, so the first is enough to keep (a script sets the sky each frame). Null: each is kept.
+    const char* whole = nullptr;
+    // It changes entities through world::Scene only, which keeps them as they were itself.
+    bool entities_only = false;
+    // The command may be run again with the same arguments in place of its redo: only what it was told to
+    // change is changed (set_entity), on the thing as it is then.
+    bool run_again = false;
 };
 
 class CommandContext {
@@ -148,6 +157,24 @@ public:
 
     static constexpr usize k_max_history = 256;
 
+    // Playing leaves the level as it was. From keep_play on, what commands change outside the history (C#
+    // scripts, keys, trigger zones: game logic) is kept, and so is the order of it and the steps a person
+    // does, undoes and redoes meanwhile. take_back_play winds all of it back to the level as the play began
+    // and then does the person's own again on that: an edit made while playing stays, and can be undone.
+    // `entities`, when given, keep themselves (Change::entities_only): told before each command and after it
+    // who changes them, and asked to put them all back once the changes here are undone.
+    enum class By : u8 { nobody, person, game };
+    struct PlayKeeper {
+        std::function<void(By by)> watch;
+        std::function<void()> take_back;
+    };
+    void keep_play(PlayKeeper keeper);
+    void take_back_play();
+    // The play's changes stay (another scene came meanwhile: they were of the one before).
+    void forget_play();
+    bool keeping_play() const { return m_keeping; }
+    usize play_changes() const { return m_game_changes; } // the game's, kept now (the entities' aside)
+
 private:
     struct Entry {
         HistoryEntry what;
@@ -157,6 +184,15 @@ private:
     };
 
     void drop_history();
+    // What happened while a game is played, in order: a change of its logic, or a person's step done
+    // (with the redo list it ended), undone or redone.
+    struct Happened {
+        enum class What : u8 { game, done, undone, redone } what = What::game;
+        Change change{};
+        std::deque<Entry> ended_redo{};
+    };
+    void happened(Happened::What what, std::deque<Entry> ended_redo = {});
+    void do_again(Entry& entry); // as the play is wound back: its command run again, else its changes redone
 
     std::vector<CommandDesc> m_commands;
     std::deque<Entry> m_undo; // newest at the back
@@ -164,6 +200,10 @@ private:
     u64 m_steps = 0; // undo steps ever made
     std::deque<Entry> m_redo; // next to redo at the back
     bool m_running = false;   // a command is executing (no nesting)
+    bool m_keeping = false;   // a game is played (keep_play)
+    PlayKeeper m_keeper;
+    std::vector<Happened> m_happened;
+    usize m_game_changes = 0;
 };
 
 // True for names MCP clients accept: [A-Za-z][A-Za-z0-9_]{0,63}.

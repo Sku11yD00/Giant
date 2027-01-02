@@ -3020,3 +3020,75 @@ GIANT_TEST("world: a guest is there for what looks for it, and for nothing that 
     });
     GIANT_CHECK(told == std::vector<EntityId>{post.id});
 }
+
+// A play's entities taken back: whatever a game added, changed, took away or put back, in any order, every
+// entity is as it was and in its place, with one copy kept for each however often it was touched.
+GIANT_TEST("world: what a game did to the entities is taken back, all in their places") {
+    u32 seed = 7;
+    const auto draw = [&seed](usize n) {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<usize>(seed >> 8) % n;
+    };
+    bool same = true, few = true;
+    for (int round = 0; round < 400; ++round) {
+        Scene scene;
+        for (usize i = 0, n = 1 + draw(40); i < n; ++i) scene.add(named("made"));
+        if (draw(2) == 0) scene.remove(1 + draw(scene.size()));
+        const std::string before = save_scene(scene);
+        const usize there = scene.size();
+        scene.keep_entities(true);
+        std::vector<Scene::Removed> out;
+        usize made = 0;
+        for (usize i = 0, n = draw(60); i < n; ++i) {
+            const EntityId some = scene.size() == 0 ? 0 : scene.entities()[draw(scene.size())].id;
+            switch (draw(6)) {
+            case 0: scene.add(named("game's")); ++made; break;
+            case 1:
+            case 2: if (Entity* e = scene.modify(some)) e->transform.position.x += 1.0; break;
+            case 3: if (auto r = scene.remove(some)) out.push_back(std::move(*r)); break;
+            case 4: {
+                std::vector<EntityId> ids;
+                for (usize k = 0; k < 5 && scene.size() != 0; ++k) ids.push_back(scene.entities()[draw(scene.size())].id);
+                (void)scene.remove_many(ids);
+                break;
+            }
+            default:
+                if (!out.empty()) {
+                    scene.add(out.back().entity, out.back().index);
+                    out.pop_back();
+                }
+            }
+        }
+        few = few && scene.entities_kept() <= there + made;
+        scene.take_back_entities();
+        // (Ids are never handed out again: only the next one may differ.)
+        const auto entities_of = [](const std::string& text) { return text.substr(text.find("\"entities\"")); };
+        same = same && entities_of(save_scene(scene)) == entities_of(before) && scene.entities_kept() == 0;
+        for (usize i = 0; i < scene.size(); ++i) same = same && scene.find(scene.entities()[i].id) == &scene.entities()[i];
+    }
+    GIANT_CHECK(same && few);
+}
+
+GIANT_TEST("world: only the game's own changes are taken back, and a door moved all day keeps one copy") {
+    Scene scene;
+    const EntityId door = scene.add(named("door")), lamp = scene.add(named("lamp"));
+    scene.keep_entities(true);
+    for (int i = 0; i < 100'000; ++i) scene.modify(door)->transform.position.y += 0.1;
+    GIANT_CHECK(scene.entities_kept() == 1);
+    scene.keep_entities(false); // a person's
+    scene.modify(lamp)->name = "street lamp";
+    const EntityId bench = scene.add(named("bench"));
+    scene.take_back_entities();
+    GIANT_CHECK(scene.find(door)->transform.position.y == 0.0 && scene.find(lamp)->name == "street lamp" && scene.find(bench) != nullptr);
+    // Thousands made and taken away by the game leave nothing; another scene put here forgets what was kept.
+    scene.keep_entities(true);
+    for (int i = 0; i < 10'000; ++i) scene.remove(scene.add(named("shot")));
+    for (int i = 0; i < 10'000; ++i) scene.add(named("crate"));
+    scene.take_back_entities();
+    GIANT_CHECK(scene.size() == 3);
+    scene.keep_entities(true);
+    scene.remove(door);
+    scene = Scene();
+    scene.take_back_entities();
+    GIANT_CHECK(scene.size() == 0);
+}

@@ -618,6 +618,8 @@ struct EditorState {
     // Walking the scene as the player (play mode, on the physics); set by
     // main (and tests). Null: play is not available.
     PlayState* play = nullptr;
+    std::function<usize()> play_changes; // how many of the scene's things the game played now has changed (null: none)
+    u64 play_scene_generation = 0; // the scene the play began in (leave_level_as_it_was)
     // Skinned entities playing their clips; set by main (and tests). Null:
     // animation is not available.
     AnimationState* animation = nullptr;
@@ -844,6 +846,17 @@ struct EditorState {
 // is still the one they were recorded against (see scene_generation).
 ai::Change scene_change(EditorState& state, std::function<void()> undo,
                         std::function<void()> redo);
+// The same for one that changes entities through the scene only (ai::Change::entities_only), and for one
+// whose undo puts back the whole of what `whole` names (ai::Change::whole), by a command that may be run
+// again with its arguments (ai::Change::run_again).
+ai::Change entity_change(EditorState& state, std::function<void()> undo, std::function<void()> redo);
+ai::Change whole_change(EditorState& state, const char* whole, std::function<void()> undo, std::function<void()> redo);
+// Playing leaves the level as it was: what scripts, keys, zones and use points changed in the scene while it
+// was played is taken back as play stops, and a person's own edits meanwhile stay (play_rollback.cpp). Called
+// once; follows PlayState::begun and ended.
+void leave_level_as_it_was(ai::CommandRegistry& registry, EditorState& state);
+// Why the level may not be saved now (a game being played has changed it: that would be saved too), or nothing.
+std::optional<std::string> unsavable_while_played(const EditorState& state);
 
 // Registers every editor command. Asserts on a bad registration (a bug).
 void register_editor_commands(ai::CommandRegistry& registry, EditorState& state);
