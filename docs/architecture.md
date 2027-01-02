@@ -16669,7 +16669,7 @@ voxels, in the world), so the image is as sharp moving as standing still.
 
 - Every filled voxel has a light word in the light pool, a buffer beside
   the brick pool in the same pool indices (two u32 slots per voxel, and at the
-  buffer's end a byte for each, below: 5 KiB a
+  buffer's end a word a brick and a byte for each slot, below: 5 KiB a
   brick, 160 MiB for 32768 bricks and twice that for 65536, made on the first
   frame with GI; the second slot only a thin voxel's, its back face's light): the
   bounce and sky light reaching it (RGB, 9-bit mantissas over a
@@ -16713,9 +16713,14 @@ voxels, in the world), so the image is as sharp moving as standing still.
   the darker more. Twice the brick does so by itself, then twice with the next
   bricks' faces, which count as what *their* brick alone made of them the
   last round (`own_light`: how much brighter or darker than the face's light word, a byte a
-  face, at the end of the light pool's buffer) and
-  for no more than one and a half times what the brick's own
-  range over there (where it has four faces or more to go by). So light is evened out across bricks and yet goes one
+  face, at the end of the light pool's buffer). Where this face's own light changed since (a sign that blinks), what a next brick
+  holds may be the light of a moment before: of that, of as many times over, and of all between, it takes what is nearest
+  its own, so no grid of it stands on a wall of blinking signs. Each brick keeps the day it was
+  last lit by (`day_word`: the light outside, its brightness, the sky's and the sun's way; a word a brick
+  before those bytes). Faces of a brick lit by another day than this one count for no more than one and a half times what the
+  brick's own range over there, and are first brought along by as much as this face's own light changed with the
+  day; so after noon turned to midnight no grid of old light stands along the bricks' edges, however long the next
+  brick waits. (One lit in the very frame the light jumps keeps no day: the sky's table is the last frame's.) (All held so, a wall lit from one side had a straight edge where two bricks meet.) So light is evened out across bricks and yet goes one
   brick over and no farther, and the old is gone with the second round (an old
   tint fades over a few: the byte holds no colour). (Given the next bricks' light as shown,
   which holds this brick's of the round before, the old went to and fro: noon turned to midnight

@@ -6377,7 +6377,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         const float fallen = fallen_of(frame);
         // (Leaves another colour at once, a date set by hand: the light they give back too.)
         const bool recolored = std::fabs(turned - m_gi_turned_before) + std::fabs(withered - m_gi_withered_before) + std::fabs(fallen - m_gi_fallen_before) > 0.1f;
-        if (m_gi_light_known && (recolored || light_jumped(m_gi_light_before, frame.lighting))) m_light_plan->jumped(frame.view.position);
+        m_gi_day_begins = m_gi_light_known && light_jumped(m_gi_light_before, frame.lighting);
+        if (m_gi_day_begins || (m_gi_light_known && recolored)) m_light_plan->jumped(frame.view.position);
         m_gi_light_before = frame.lighting;
         m_gi_turned_before = turned;
         m_gi_withered_before = withered;
@@ -10773,9 +10774,10 @@ void Renderer::copy_streaming_stats() {
 bool Renderer::ensure_voxel_light() {
     if (!m_voxel_light.valid() && !m_voxel_light_failed) {
         rhi::BufferDesc desc;
-        // Two slots a voxel (voxel_gi.slang's light_slot): a thin voxel's light for each face. A word each, and at
-        // the end a byte each: how bright the face was by its brick alone (voxel_light.slang's own_light).
-        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * 2 * (4 + 1);
+        // Two slots a voxel (voxel_gi.slang's light_slot): a thin voxel's light for each face. A word each, then a
+        // word a brick: the day it was last lit by (voxel_light.slang's brick_day_at), and at the end a byte a face:
+        // how bright it was by its brick alone (own_light).
+        desc.size = u64{m_voxels->capacity()} * (voxel::k_brick_voxels * 2 * (4 + 1) + 4);
         desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
         desc.name = "voxel light";
         m_voxel_light = m_device.create_buffer(desc);
@@ -10992,6 +10994,7 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
         m_light_plan->lost(); // out of memory: nothing lit, the clears again next time
     } else if (!clears.empty() || !jobs.empty()) {
         gpu::LightPush push{};
+        push.day_begins = m_gi_day_begins ? 1u : 0u;
         push.frame = data.frame.descriptor;
         push.frame_offset = data.frame.offset;
         push.pool = m_device.read_descriptor(m_voxels->pool());

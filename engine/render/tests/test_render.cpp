@@ -4224,9 +4224,9 @@ GIANT_TEST("render: d3d12 light that falls at once leaves no bright grid of old 
 
     // Open ground from 6 m above, several bricks across, under a bare sky that falls to a fortieth from one frame
     // to the next. A brick's faces by its edge are averaged with what the next brick alone made of its
-    // light the round before (voxel_light.slang, surface_average), twice over and held to 1.5 times their own: at a
-    // corner, where that is 45 of the tent's 81, at most 1.6 times the new light. One round on it is new there
-    // too, and all of the old is gone; given the next brick's light as shown, it went to and fro for rounds.
+    // light the round before (voxel_light.slang, surface_average), twice over; where that was
+    // under another sky, brought down as far as this brick's own light fell: here the new light at once, but for rounding. One round on it is new there
+    // too; given the next brick's light as shown, it went to and fro for rounds.
     const DVec3 origin{30'000.0, 60.0, 50'000.0};
     std::vector<Instance> instances(1);
     instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
@@ -4291,8 +4291,42 @@ GIANT_TEST("render: d3d12 light that falls at once leaves no bright grid of old 
                     bright[middle], first.front(), first.back(), first[middle], second.front(), second.back(),
                     settled.front(), settled.back());
         GIANT_CHECK(settled[middle] > 0.02 && settled[middle] < 0.5 * bright[middle]); // (the light did fall)
-        GIANT_CHECK(first.back() < 2.0 * settled[middle]);
+        GIANT_CHECK(first.back() < 1.3 * settled.back());
         GIANT_CHECK(second.back() < 1.15 * settled.back()); // (no old light left)
+    }
+    // The same by what glows (a sign that blinks): a plate over the camera at a third of its light from one frame to the
+    // next, then at all of it again. The next bricks hold the light of a frame before; no grid of it may show.
+    sky(0.02f);
+    instances.push_back(instances[0]);
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = origin + DVec3{0.0, 8.0, 0.0};
+    instances[1].scale = {4.0f, 0.3f, 4.0f};
+    instances[1].material = 1;
+    materials.push_back(materials[0]);
+    const auto glow = [&](float e) { materials[1].emissive = {e, e, e}; };
+    frame.instances = instances;
+    frame.materials = materials;
+    glow(3.0f);
+    const std::vector<double> lit = draw(16);
+    glow(1.0f);
+    const std::vector<double> dimmed = draw(1);
+    const std::vector<double> dim = draw(16);
+    glow(3.0f);
+    const std::vector<double> back = draw(1);
+    const auto off = [](const std::vector<double>& a, const std::vector<double>& b) {
+        double most = a.size() == b.size() && !a.empty() ? 0.0 : 1e9;
+        for (usize i = a.size() / 50; i < a.size() && i < b.size(); ++i) {
+            most = std::max(most, std::fabs(a[i] - b[i]) / std::max(b[i], 1e-3));
+        }
+        return most;
+    };
+    if (lit.size() == k_w * k_h && dim.size() == lit.size()) {
+        const usize middle = lit.size() / 2;
+        std::printf("glow blinks: lit %.3f, dim %.3f; a frame after off by %.3f dimmed, %.3f lit again\n", lit[middle], dim[middle],
+                    off(dimmed, dim), off(back, lit));
+        GIANT_CHECK(dim[middle] > 0.005 && lit[middle] > 2.0 * dim[middle] && lit.back() < 0.98); // (it does light the ground)
+        GIANT_CHECK(off(dimmed, dim) < 0.2);
+        GIANT_CHECK(off(back, lit) < 0.2);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
