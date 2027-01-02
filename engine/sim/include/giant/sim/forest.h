@@ -495,6 +495,7 @@ private:
     // after_step no longer sees move are shown at rest, once.
     std::vector<BodyId> m_shown_moving;
     std::vector<BodyId> m_now_moving;
+    std::vector<BodyId> m_wet; // (hold_rolls: what has some of it in water, in order)
     std::vector<BodyId> m_doomed; // bodies no tree has now, to go within the syncs' budget
     usize m_stumps = 0;           // stumps' bodies in the world (Chop::stump)
     // Logs' bodies: the cell, and where in its logs (kept by show_logs; looked at again where it

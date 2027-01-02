@@ -1575,6 +1575,66 @@ GIANT_TEST("forest: on a hillside the heap a felled wood makes comes to rest, wh
     }
 }
 
+GIANT_TEST("forest: on bumpy ground nearly every felled tree lies still soon, not rocking on over a bump like a pole") {
+    JobSystem jobs(4);
+    PhysicsWorld physics(jobs);
+    const auto high = [](double x, double z) { return 0.9 * std::sin(0.31 * x) * std::cos(0.27 * z) + 0.35 * std::sin(0.9 * x + 0.5 * z); };
+    HeightShape bumps{129, 1.0f, {}};
+    for (u32 j = 0; j < 129; ++j) {
+        for (u32 i = 0; i < 129; ++i) bumps.heights.push_back(static_cast<float>(high(i, j)));
+    }
+    BodyDesc g;
+    g.parts.push_back({bumps});
+    physics.add(g);
+    Forest forest(physics);
+    std::vector<TreeSpot> wood;
+    for (u32 i = 0; i < 300; ++i) {
+        const double x = 30.0 + 3.5 * (i % 20);
+        const double z = 35.0 + 3.5 * (i / 20);
+        wood.push_back(tree(i, {x, high(x, z), z}));
+    }
+    forest.set_cell({0, 0}, 1, wood);
+    forest.flush({64.0, 0.0, 64.0});
+    forest.impact({64.0, 0.0, 62.0}, 80.0f, 1e7f);
+    for (int s = 0; s < 60 * 12; ++s) {
+        physics.step(1.0 / 60.0);
+        forest.after_step();
+        forest.sync({64.0, 0.0, 64.0});
+    }
+    GIANT_CHECK(forest.stats().fallen == 300 && forest.stats().laid == 0);
+    // (4, each going down slowly; 27 while nothing took their rocking off.)
+    GIANT_CHECK(physics.stats().active <= 13);
+    if (physics.stats().active > 13) std::printf("    of %u felled, %u still move after 12 s\n", forest.stats().fallen, physics.stats().active);
+}
+
+GIANT_TEST("forest: a felled tree afloat turns on as the water turns it, where one on the ground is held") {
+    for (const bool afloat : {false, true}) {
+        JobSystem jobs(2);
+        PhysicsWorld physics(jobs);
+        BodyDesc bed;
+        bed.parts.push_back({BoxShape{{100.0f, 0.5f, 100.0f}}});
+        bed.position = {0.0, afloat ? -6.5 : -0.5, 0.0};
+        physics.add(bed);
+        world::Water lake;
+        lake.name = "lake";
+        lake.level = 0.0f;
+        lake.kind = world::WaterKind::lake;
+        lake.outline = {{-90.0, -90.0}, {90.0, -90.0}, {90.0, 90.0}, {-90.0, 90.0}};
+        if (afloat) physics.set_water(std::span<const world::Water>(&lake, 1));
+        Forest forest(physics);
+        forest.set_cell({0, 0}, 1, {tree(0, {0.0, 0.0, 0.0})});
+        forest.flush({0.0, 0.0, 0.0});
+        GIANT_CHECK(forest.impact({-1.0, 1.0, 0.0}, 1.5f, 1e5f) == 1);
+        run(physics, forest, 60 * 15);
+        const BodyId body = forest.body_of({0, 0}, 0);
+        physics.set_velocity(body, {}, {0.0f, 0.05f, 0.0f});
+        run(physics, forest, 15);
+        const float turns = physics.state(body)->angular_velocity.y;
+        GIANT_CHECK(afloat ? turns > 0.01f : turns < 0.005f);
+        if (afloat ? turns <= 0.01f : turns >= 0.005f) std::printf("    afloat %d: turns at %.4f\n", afloat ? 1 : 0, static_cast<double>(turns));
+    }
+}
+
 GIANT_TEST("forest: a felled tree and its log that only tremble are shown lying still, and moving once they move") {
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);

@@ -25,6 +25,11 @@ constexpr double k_unseen = 0.005;
 constexpr u64 k_shown_still = 30;
 constexpr float k_lying = 0.7f;           // (its way up, along its trunk, under this: none is left it)
 constexpr float k_log_roll_drag = 1.0f;  // m/s a second: what bark on the ground takes off a rolling log (it stops on slopes under about 9 degrees)
+// And what the branches of a lying tree, pressed into the ground, take off its slow rocking: m/s a second at its
+// tip, where its weight gives one propped at an end about 15 as it goes down. So it comes to rest a little out of
+// balance, where a smooth pole rocks and creeps on for half a minute.
+constexpr float k_rock_drag = 3.5f;
+constexpr float k_rocking = 2.0f; // m/s at its tip: faster, it is falling or struck, and left alone
 constexpr float k_gravity = 9.81f;
 constexpr float k_break_swing = 0.5f;   // radians a second: a broken trunk's two parts, each its way
 constexpr u64 k_dust_wait = 180;       // fixed steps (3 s) between two puffs of one falling tree
@@ -1029,33 +1034,47 @@ Forest::Log* Forest::log_of(BodyId body, const LogAt& at) {
 
 void Forest::hold_rolls() {
     // (Every fixed step, not every frame: a log lay still on a slope at 144 frames a second and rolled off it at 20.)
-    // `taken`: how much of the spin goes.
-    const auto hold = [this](BodyId body, const auto& taken) {
-        const std::optional<BodyState> s = m_physics.state(body);
-        if (!s || !s->active) return;
-        const Vec3 along = rotate(s->rotation, Vec3{0.0f, 1.0f, 0.0f});
-        const float spin = dot(s->angular_velocity, along);
-        const float less = taken(along, std::abs(spin));
-        if (!(less > 0.0f)) return;
-        m_physics.set_velocity(body, s->linear_velocity, s->angular_velocity - along * std::copysign(less, spin));
-    };
+    // (What floats is held by nothing: the current swings it round.)
+    m_wet.clear();
+    if (!m_falling.empty()) {
+        for (const InWater& w : m_physics.in_water()) m_wet.push_back(w.body);
+        std::sort(m_wet.begin(), m_wet.end());
+    }
+    constexpr float step = static_cast<float>(PhysicsWorld::k_step_seconds);
     // A trunk is a thin capsule: about its own length it weighs next to nothing, and a glancing touch of its stump or a
     // neighbour set it spinning like a top (the owner, 2026-12-21). A tree's crown does not let it: wide, heavy and
     // dragging through the air. So that spin is taken off; tipping and tumbling are left alone. Lying, its branches
     // hold it whole: smooth trunks rolled on for minutes at a few centimetres a second, and kept their heap awake.
+    // And they grip the ground as it rocks slowly over a bump (k_rock_drag).
     for (const auto& [body, f] : m_falling) {
-        hold(body, [](const Vec3& along, float spin) {
-            return spin > (std::abs(along.y) < k_lying ? 0.0f : k_trunk_spin_left) ? spin * k_trunk_spin_drag : 0.0f;
-        });
+        const std::optional<BodyState> s = m_physics.state(body);
+        if (!s || !s->active) continue;
+        const Vec3 along = rotate(s->rotation, Vec3{0.0f, 1.0f, 0.0f});
+        const bool lying = std::abs(along.y) < k_lying;
+        const float spin = dot(s->angular_velocity, along);
+        Vec3 turning = s->angular_velocity;
+        if (std::abs(spin) > (lying ? 0.0f : k_trunk_spin_left)) turning = turning - along * (spin * k_trunk_spin_drag);
+        if (lying) {
+            const auto owner = m_by_body.find(body);
+            const float turn = length(turning);
+            if (owner != m_by_body.end() && turn > 0.0f && !std::binary_search(m_wet.begin(), m_wet.end(), body)) {
+                const float height = std::max(m_cells.at(owner->second.cell).trees[owner->second.index].spot.height, 1.0f);
+                if (turn * height < k_rocking) turning = turning * (std::max(0.0f, turn - k_rock_drag * step / height) / turn);
+            }
+        }
+        if (!(turning == s->angular_velocity)) m_physics.set_velocity(body, s->linear_velocity, turning);
     }
-    for (const auto& entry : m_by_log) {
-        hold(entry.first, [&](const Vec3&, float spin) {
-            const world::CellCoord cell = entry.second.cell;
-            const Log* const log = spin > 0.0f ? log_of(entry.first, entry.second) : nullptr;
-            if (log == nullptr) return 0.0f;
-            const float radius = std::max(m_cells.at(cell).trees[log->tree].spot.trunk_radius, 0.01f);
-            return std::min(spin, k_log_roll_drag * static_cast<float>(PhysicsWorld::k_step_seconds) / radius);
-        });
+    // A log's bark: what rolls is slowed evenly, to a stop.
+    for (const auto& [body, at] : m_by_log) {
+        const std::optional<BodyState> s = m_physics.state(body);
+        if (!s || !s->active) continue;
+        const Vec3 along = rotate(s->rotation, Vec3{0.0f, 1.0f, 0.0f});
+        const float spin = dot(s->angular_velocity, along);
+        const Log* const log = std::abs(spin) > 0.0f ? log_of(body, at) : nullptr;
+        if (log == nullptr) continue;
+        const float radius = std::max(m_cells.at(at.cell).trees[log->tree].spot.trunk_radius, 0.01f);
+        const float less = std::min(std::abs(spin), k_log_roll_drag * step / radius);
+        m_physics.set_velocity(body, s->linear_velocity, s->angular_velocity - along * std::copysign(less, spin));
     }
 }
 
