@@ -37,7 +37,7 @@ in a panel 300 points wide (`beside()`, `room_for_numbers()` in `ui/look.h`).
 | World | Scatter, Scatter graph | Plants and stones by rule |
 | World | Water | Live water; each lake, river and sea is a row in the Outliner with its own Details card |
 | World | Effects | Particle looks |
-| World | People | Everyone (one person's look, home, routine and behaviour), Looks, Routines (the day), Behaviours (what makes them change what they do); places are Outliner things |
+| World | People | Everyone (one person's look, home, routine, behaviour and group), Looks, Routines (the day), Behaviours (what makes them change what they do), Groups (gangs, guards, packs: members' looks, routines and behaviours by weight, feelings about other groups and the player, spawn rules, Spawn here); places are Outliner things |
 | World | Destruction | How much breaking makes and how long it stays; everything made breakable at once |
 | World | Game | The game's and the player's rules; autosave; how far the world loads; where a new game begins (Player start), the player's keys (Controls: click a key, press the new one), the languages of the game's text and their strings (Languages) |
 | Tools | Chat, Commands | Claude; history and a form for every command |

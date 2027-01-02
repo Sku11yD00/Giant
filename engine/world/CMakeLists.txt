@@ -59,6 +59,7 @@ giant_module_tests(world
     tests/test_wake_field.cpp
     tests/test_hydrology.cpp
     tests/test_people.cpp
+    tests/test_groups.cpp
     tests/test_routes.cpp
     tests/test_effects.cpp
     tests/test_prefab.cpp

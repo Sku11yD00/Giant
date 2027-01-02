@@ -1836,7 +1836,62 @@ struct Person {
     DVec3 position;      // where it starts (metres)
     float yaw = 0.0f;    // degrees
     u32 seed = 0;        // what tells it apart from others of its look (tint, pace)
+    std::string group;   // a Group's name ("" for none: it belongs to nobody)
     bool operator==(const Person&) const = default;
+};
+
+// --- Groups (gangs, factions, packs; people.h checks them) -------------------
+//
+// A group: people who belong together (a red gang, a town's guard, a wolf
+// pack), how it feels about every other group and the player, and what its
+// members are made of: the looks, routines and behaviours they may have,
+// each with a weight (a member has one, picked by its seed). Its spawns are
+// rules that make members at once (people.h group_spawn_people; the
+// `spawn_group` command): so many in a ring about a point, or at the
+// places with a tag (a base's beds, a checkpoint's posts), each member then
+// living there.
+constexpr usize k_max_groups = 256;
+constexpr usize k_max_group_shares = 32;   // looks, routines or behaviours a group (or a spawn) lists
+constexpr usize k_max_group_spawns = 64;
+constexpr u32 k_max_spawned = 4096;        // members one spawn makes at a time
+constexpr float k_most_relation = 100.0f;  // -100 (kill on sight) to 100 (as one)
+// One thing a member may have, and how likely: its weight over the list's sum.
+struct GroupShare {
+    std::string name;    // a look's, routine's or behaviour's name, each once in its list
+    float weight = 1.0f; // over 0, to 1000
+    bool operator==(const GroupShare&) const = default;
+};
+// How a group feels about another: -100 hates it (kill on sight), 0
+// doesn't care, 100 as if one of its own. A group not listed: 0.
+struct GroupRelation {
+    std::string group;   // another group's name, each once
+    float value = 0.0f;  // -100 to 100
+    bool operator==(const GroupRelation&) const = default;
+};
+struct GroupSpawn {
+    std::string name;    // unique in the group: a word as a place's tag is
+    u32 count = 10;      // members it makes (1 to k_max_spawned)
+    // Where: `tag` given, at the places with that tag (within `radius` of `centre`,
+    // or anywhere with radius 0), shared out in turn, each member's home the place it
+    // is at; else in a ring of `radius` about `centre` (metres, 0 to 100000).
+    DVec3 centre;
+    float radius = 10.0f;
+    std::string tag;
+    // What its members are made of (empty: the group's lists).
+    std::vector<GroupShare> routines;
+    std::vector<GroupShare> behaviours;
+    bool operator==(const GroupSpawn&) const = default;
+};
+struct Group {
+    std::string name;             // unique in the scene, 1 to k_max_name_bytes
+    Vec3 color{0.8f, 0.1f, 0.1f}; // what marks it in the editor and on maps (linear, 0 to 1)
+    float player = 0.0f;          // how it feels about the player (-100 to 100)
+    std::vector<GroupRelation> relations; // at most k_max_groups - 1, never itself
+    std::vector<GroupShare> looks;        // 1 to k_max_group_shares (a member needs a look)
+    std::vector<GroupShare> routines;     // at most k_max_group_shares (none: members have no routine)
+    std::vector<GroupShare> behaviours;   // at most k_max_group_shares (none: no behaviour)
+    std::vector<GroupSpawn> spawns;       // at most k_max_group_spawns
+    bool operator==(const Group&) const = default;
 };
 
 // --- Routes (living-world plan LW2; routes.h checks them) --------------------
@@ -2037,6 +2092,8 @@ public:
     std::vector<Routine> routines;
     // How people behave as things happen (people.h), by name, in order (not tracked: compare).
     std::vector<Behaviour> behaviours;
+    // The groups people belong to (people.h), by name, in order (not tracked: compare).
+    std::vector<Group> groups;
     // The roads and paths people travel by (routes.h; not tracked: compare).
     Routes routes;
     // Particle looks and effects (effects.h), by name, in order (not tracked: compare).
@@ -2222,6 +2279,8 @@ struct WorldIndex {
     std::vector<Routine> routines;
     // How people behave as things happen (people.h), by name, in order (not tracked: compare).
     std::vector<Behaviour> behaviours;
+    // The groups people belong to (people.h), by name, in order (not tracked: compare).
+    std::vector<Group> groups;
     // The roads and paths people travel by (routes.h; not tracked: compare).
     Routes routes;
     std::vector<ParticleLook> particle_looks;

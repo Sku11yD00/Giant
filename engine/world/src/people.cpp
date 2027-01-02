@@ -116,6 +116,7 @@ std::optional<std::string> check_person(const Person& person) {
     if (person.home.size() > k_max_name_bytes) return "home must name a place";
     if (person.routine.size() > k_max_name_bytes) return "routine must name a routine";
     if (person.behaviour.size() > k_max_name_bytes) return "behaviour must name a behaviour";
+    if (person.group.size() > k_max_name_bytes) return "group must name a group";
     if (!finite_place(person.position)) return "position must be finite and within 100,000 km";
     if (!yaw_ok(person.yaw)) return "yaw must be from -360 to 360 degrees";
     return std::nullopt;
@@ -396,6 +397,233 @@ float routine_entry_ends(const Routine& routine, usize entry) {
     if (count == 0) return 0.0f;
     GIANT_ASSERT(entry < count, "not one of the routine's entries");
     return routine.entries[(entry + 1) % count].from;
+}
+
+// --- Groups ------------------------------------------------------------------
+
+u32 person_seed(PersonId id) {
+    u32 x = id * 0x9e3779b9u;
+    x ^= x >> 16;
+    x *= 0x85ebca6bu;
+    x ^= x >> 13;
+    return x;
+}
+
+namespace {
+
+bool group_name_ok(const std::string& name) { return !name.empty() && name.size() <= k_max_name_bytes; }
+
+// What is wrong with a list of shares (names each once, weights over 0 to 1000), or nothing.
+std::optional<std::string> check_shares(const std::vector<GroupShare>& shares, const char* what) {
+    if (shares.size() > k_max_group_shares) return std::string(what) + ": at most " + std::to_string(k_max_group_shares);
+    for (usize i = 0; i < shares.size(); ++i) {
+        const GroupShare& s = shares[i];
+        if (!group_name_ok(s.name)) return std::string(what) + ": names must be 1 to " + std::to_string(k_max_name_bytes) + " bytes";
+        if (!std::isfinite(s.weight) || !(s.weight > 0.0f) || s.weight > 1000.0f) {
+            return std::string(what) + ": weights must be over 0, to 1000";
+        }
+        for (usize j = 0; j < i; ++j) {
+            if (shares[j].name == s.name) return std::string(what) + " names \"" + s.name + "\" twice";
+        }
+    }
+    return std::nullopt;
+}
+
+bool relation_ok(float value) { return std::isfinite(value) && value >= -k_most_relation && value <= k_most_relation; }
+
+// A well mixed number from two (the same two: the same number).
+u32 mix(u32 a, u32 b) {
+    u32 x = a ^ (b * 0x27d4eb2fu + 0x165667b1u);
+    x ^= x >> 15;
+    x *= 0x2c1b3c6du;
+    x ^= x >> 12;
+    x *= 0x297a2d39u;
+    x ^= x >> 15;
+    return x;
+}
+
+// 0 to under 1 from a number.
+double unit(u32 x) { return static_cast<double>(x >> 8) / static_cast<double>(1u << 24); }
+
+// What sorted names say of a name: there or not.
+bool among(const std::vector<std::string_view>& sorted, std::string_view name) {
+    return std::binary_search(sorted.begin(), sorted.end(), name);
+}
+
+template <typename T>
+std::vector<std::string_view> sorted_names(std::span<const T> list) {
+    std::vector<std::string_view> names;
+    names.reserve(list.size());
+    for (const T& t : list) names.push_back(t.name);
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+} // namespace
+
+std::optional<std::string> check_group(const Group& group) {
+    if (!group_name_ok(group.name)) return "name must be 1 to " + std::to_string(k_max_name_bytes) + " bytes";
+    for (const float c : {group.color.x, group.color.y, group.color.z}) {
+        if (!(c >= 0.0f && c <= 1.0f)) return "color must be 0 to 1 a channel";
+    }
+    if (!relation_ok(group.player)) return "player must be from -100 to 100";
+    if (group.relations.size() >= k_max_groups) return "at most " + std::to_string(k_max_groups - 1) + " relations";
+    for (usize i = 0; i < group.relations.size(); ++i) {
+        const GroupRelation& r = group.relations[i];
+        if (!group_name_ok(r.group)) return "relations must name groups";
+        if (r.group == group.name) return "relations: a group does not list itself (it is 100 to its own)";
+        if (!relation_ok(r.value)) return "relations: values must be from -100 to 100";
+        for (usize j = 0; j < i; ++j) {
+            if (group.relations[j].group == r.group) return "relations names \"" + r.group + "\" twice";
+        }
+    }
+    if (group.looks.empty()) return "looks must name at least one person look (a member needs one)";
+    if (auto bad = check_shares(group.looks, "looks")) return bad;
+    if (auto bad = check_shares(group.routines, "routines")) return bad;
+    if (auto bad = check_shares(group.behaviours, "behaviours")) return bad;
+    if (group.spawns.size() > k_max_group_spawns) return "at most " + std::to_string(k_max_group_spawns) + " spawns";
+    for (usize i = 0; i < group.spawns.size(); ++i) {
+        const GroupSpawn& s = group.spawns[i];
+        const std::string which = "spawns[" + std::to_string(i) + "]: ";
+        if (!place_tag_ok(s.name)) return which + "name must be 1 to " + std::to_string(k_max_tag_bytes) + " of a-z, 0-9 and _";
+        for (usize j = 0; j < i; ++j) {
+            if (group.spawns[j].name == s.name) return "spawns names \"" + s.name + "\" twice";
+        }
+        if (s.count < 1 || s.count > k_max_spawned) return which + "count must be from 1 to " + std::to_string(k_max_spawned);
+        if (!finite_place(s.centre)) return which + "centre must be finite and within 100,000 km";
+        if (!std::isfinite(s.radius) || s.radius < 0.0f || s.radius > 100000.0f) return which + "radius must be from 0 to 100000 metres";
+        if (!s.tag.empty() && !place_tag_ok(s.tag)) return which + "tag must be 1 to " + std::to_string(k_max_tag_bytes) + " of a-z, 0-9 and _";
+        if (auto bad = check_shares(s.routines, "routines")) return which + *bad;
+        if (auto bad = check_shares(s.behaviours, "behaviours")) return which + *bad;
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> check_groups(std::span<const Group> groups, std::span<const PersonLook> looks,
+                                        std::span<const Routine> routines, std::span<const Behaviour> behaviours,
+                                        std::span<const Person> people) {
+    if (groups.size() > k_max_groups) return "at most " + std::to_string(k_max_groups) + " groups";
+    const std::vector<std::string_view> names = sorted_names(groups);
+    if (const auto twice = std::adjacent_find(names.begin(), names.end()); twice != names.end()) {
+        return "two groups are named \"" + std::string(*twice) + "\"";
+    }
+    const std::vector<std::string_view> look_names = sorted_names(looks), routine_names = sorted_names(routines),
+                                        behaviour_names = sorted_names(behaviours);
+    const auto all_there = [](const std::vector<GroupShare>& shares, const std::vector<std::string_view>& there) -> const GroupShare* {
+        for (const GroupShare& s : shares) {
+            if (!among(there, s.name)) return &s;
+        }
+        return nullptr;
+    };
+    for (const Group& g : groups) {
+        const std::string which = "group \"" + g.name + "\": ";
+        for (const GroupRelation& r : g.relations) {
+            if (!among(names, r.group)) return which + "relations names a group \"" + r.group + "\" that is not there";
+        }
+        if (const GroupShare* s = all_there(g.looks, look_names)) return which + "no person look named \"" + s->name + "\"";
+        if (const GroupShare* s = all_there(g.routines, routine_names)) return which + "no routine named \"" + s->name + "\"";
+        if (const GroupShare* s = all_there(g.behaviours, behaviour_names)) return which + "no behaviour named \"" + s->name + "\"";
+        for (const GroupSpawn& spawn : g.spawns) {
+            if (const GroupShare* s = all_there(spawn.routines, routine_names)) return which + "spawn " + spawn.name + ": no routine named \"" + s->name + "\"";
+            if (const GroupShare* s = all_there(spawn.behaviours, behaviour_names)) return which + "spawn " + spawn.name + ": no behaviour named \"" + s->name + "\"";
+        }
+    }
+    for (const Person& p : people) {
+        if (!p.group.empty() && !among(names, p.group)) {
+            return "person " + std::to_string(p.id) + "'s group \"" + p.group + "\" is not there";
+        }
+    }
+    return std::nullopt;
+}
+
+const Group* find_group(std::span<const Group> groups, std::string_view name) {
+    const auto it = std::find_if(groups.begin(), groups.end(), [&](const Group& g) { return g.name == name; });
+    return it == groups.end() ? nullptr : &*it;
+}
+
+float group_relation(std::span<const Group> groups, std::string_view from, std::string_view to) {
+    if (from.empty() || to.empty()) return 0.0f;
+    if (from == to) return k_most_relation;
+    const Group* g = find_group(groups, from);
+    if (g == nullptr) return 0.0f;
+    for (const GroupRelation& r : g->relations) {
+        if (r.group == to) return r.value;
+    }
+    return 0.0f;
+}
+
+const GroupShare* pick_share(std::span<const GroupShare> shares, u32 roll) {
+    double total = 0.0;
+    for (const GroupShare& s : shares) total += s.weight;
+    if (shares.empty() || !(total > 0.0)) return nullptr;
+    double at = unit(roll) * total;
+    for (const GroupShare& s : shares) {
+        if (at < s.weight) return &s;
+        at -= s.weight;
+    }
+    return &shares.back(); // (rounding past the last)
+}
+
+std::string group_member_name(std::string_view group, u64 number) {
+    const std::string tail = " " + std::to_string(number);
+    return std::string(group.substr(0, k_max_name_bytes - tail.size())) + tail;
+}
+
+std::variant<std::vector<Person>, std::string> group_spawn_people(const Group& group, const GroupSpawn& spawn,
+                                                                  std::span<const Place> places, PersonId first_id,
+                                                                  u64 first_number, u32 seed, u32 count,
+                                                                  const std::function<std::optional<double>(double, double)>& ground) {
+    if (count < 1 || count > k_max_spawned) return "count must be from 1 to " + std::to_string(k_max_spawned);
+    if (group.looks.empty()) return std::string("the group has no looks");
+    if (u64{first_id} + count > k_mod_person_base) return std::string("this scene has run out of person ids");
+    // At places with the tag: those within the radius (any with radius 0), in the scene's order.
+    std::vector<const Place*> at;
+    if (!spawn.tag.empty()) {
+        const double r2 = static_cast<double>(spawn.radius) * spawn.radius;
+        for (const Place& p : places) {
+            if (std::find(p.tags.begin(), p.tags.end(), spawn.tag) == p.tags.end()) continue;
+            if (spawn.radius > 0.0f) {
+                const double dx = p.position.x - spawn.centre.x, dz = p.position.z - spawn.centre.z;
+                if (dx * dx + dz * dz > r2) continue;
+            }
+            at.push_back(&p);
+        }
+        if (at.empty()) return "no place with the tag \"" + spawn.tag + "\"" + (spawn.radius > 0.0f ? " within its radius" : "");
+    }
+    const std::vector<GroupShare>& routines = spawn.routines.empty() ? group.routines : spawn.routines;
+    const std::vector<GroupShare>& behaviours = spawn.behaviours.empty() ? group.behaviours : spawn.behaviours;
+    constexpr double k_tau = 6.283185307179586;
+    std::vector<Person> out;
+    out.reserve(count);
+    for (u32 i = 0; i < count; ++i) {
+        Person p;
+        p.id = first_id + i;
+        p.seed = person_seed(p.id);
+        p.name = group_member_name(group.name, first_number + i);
+        p.group = group.name;
+        p.look = pick_share(group.looks, mix(p.seed, 1))->name;
+        if (const GroupShare* r = pick_share(routines, mix(p.seed, 2))) p.routine = r->name;
+        if (const GroupShare* b = pick_share(behaviours, mix(p.seed, 3))) p.behaviour = b->name;
+        // Where: a spot in a disc, the same for the same seed and member.
+        const u32 a = mix(seed, 2 * i + 11), b = mix(seed, 2 * i + 12);
+        DVec3 middle = spawn.centre;
+        double radius = spawn.radius;
+        p.yaw = static_cast<float>(unit(mix(seed, 3 * i + 7)) * 360.0 - 180.0);
+        if (!at.empty()) {
+            const Place& place = *at[i % at.size()];
+            p.home = place.name;
+            middle = place.position;
+            radius = place.radius * 0.8;
+            p.yaw = place.yaw;
+        }
+        const double d = radius * std::sqrt(unit(a)), angle = unit(b) * k_tau;
+        p.position = {middle.x + d * std::cos(angle), middle.y, middle.z + d * std::sin(angle)};
+        if (ground) {
+            if (const std::optional<double> y = ground(p.position.x, p.position.z)) p.position.y = *y;
+        }
+        out.push_back(std::move(p));
+    }
+    return out;
 }
 
 } // namespace giant::world

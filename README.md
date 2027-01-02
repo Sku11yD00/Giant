@@ -494,6 +494,11 @@ Open-world systems:
   for the AI.
 - LW6 part 5: game saves keep the state of its behaviour each person
   is in, and how long it has been in it.
+- Groups (A-life piece 1): gangs, guards and packs as data: what their
+  members look like, do and how they act, each by weight, how each group
+  feels about the others and the player, and spawn rules that make up to
+  4,096 members at once in a ring or at a base's tagged places
+  (`set_group`, `set_group_relation`, `spawn_group`; People panel, Groups).
 - LW6b part 1: a chat with Claude inside the editor: say what you want
   in plain words and it does it with the editor's own commands, on the
   undo history like your own work (`chat_send`, `get_chat`). Needs

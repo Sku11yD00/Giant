@@ -264,6 +264,7 @@ std::optional<std::string> WorldStreaming::open(const std::filesystem::path& fol
     base.person_looks = index.person_looks;
     base.routines = index.routines;
     base.behaviours = index.behaviours;
+    base.groups = index.groups;
     base.people = index.people;
     base.next_person_id = index.next_person_id;
     base.routes = index.routes;
@@ -878,6 +879,7 @@ WorldStreaming::Saved WorldStreaming::create(const std::filesystem::path& folder
     m_index.person_looks = scene.person_looks;
     m_index.routines = scene.routines;
     m_index.behaviours = scene.behaviours;
+    m_index.groups = scene.groups;
     m_index.people = scene.people;
     m_index.next_person_id = scene.next_person_id;
     m_index.routes = scene.routes;
@@ -983,6 +985,9 @@ WorldStreaming::Saved WorldStreaming::write(const world::Scene& scene, std::vect
         std::optional<std::string> wrong = world::check_people(owned.places, owned.person_looks, owned.routines, owned.people, scene.next_person_id);
         if (!wrong) {
             wrong = world::check_behaviours(owned.behaviours, owned.people);
+        }
+        if (!wrong) {
+            wrong = world::check_groups(scene.groups, owned.person_looks, owned.routines, owned.behaviours, owned.people);
         }
         if (wrong) {
             return {"the world cannot be saved: without its mods it would not load (" + *wrong +
@@ -1279,6 +1284,7 @@ WorldStreaming::Saved WorldStreaming::write(const world::Scene& scene, std::vect
     m_index.person_looks = std::move(owned.person_looks);
     m_index.routines = std::move(owned.routines);
     m_index.behaviours = std::move(owned.behaviours);
+    m_index.groups = scene.groups;
     m_index.people = std::move(owned.people);
     m_index.next_person_id = scene.next_person_id;
     m_index.routes = scene.routes;
@@ -1512,7 +1518,7 @@ bool WorldStreaming::unsaved_settings(const world::Scene& scene) const {
            !(scene.scatter == m_index.scatter) || !(scene.scatter_graphs == m_index.scatter_graphs) || !(scene.recipe == m_index.recipe) || !(scene.weather == m_index.weather) ||
            !(scene.clock == m_index.clock) || !(scene.player_start == m_index.player_start) || !(scene.fall_limit == m_index.fall_limit) || !(scene.destruction == m_index.destruction) || !(scene.run == m_index.run) || !(scene.camera_rigs == m_index.camera_rigs) || !(scene.key_binds == m_index.key_binds) || !(scene.languages == m_index.languages) || !(scene.ui_fonts == m_index.ui_fonts) || !(scene.triggers == m_index.triggers) || !(scene.uses == m_index.uses) || !(scene.nav_links == m_index.nav_links) || !(scene.character_animations() == m_index.character_animations) || !(scene.water == m_index.water) || !same_people_things ||
            scene.next_person_id != m_index.next_person_id ||
-           !(scene.routes == m_index.routes) ||
+           !(scene.routes == m_index.routes) || !(scene.groups == m_index.groups) ||
            !(scene.particle_looks == m_index.particle_looks) || !(scene.effects == m_index.effects) ||
            !(scene.cutscenes == m_index.cutscenes) || !(scene.sound_emitters == m_index.sound_emitters) ||
            !(scene.reverb_zones == m_index.reverb_zones) || !(scene.look_zones == m_index.look_zones) ||

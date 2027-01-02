@@ -40,6 +40,9 @@ public:
     void draw_looks();
     void draw_routines();
     void draw_behaviours();
+    // Groups (a gang, a guard): what its members are made of, how it feels about others, its spawn rules.
+    void draw_groups();
+    static constexpr usize k_kinds_counted = 4; // looks, routines, behaviours, groups
     // One person's name, look, home, routine, behaviour and start, and Remove.
     void draw_person(const world::Person& person);
     // The button that puts one more person in front of the camera: its id when it did.
@@ -48,7 +51,7 @@ public:
     const std::string& problem() const { return m_error; }
 
 private:
-    enum class Kind : u8 { look, routine, behaviour };
+    enum class Kind : u8 { look, routine, behaviour, group };
     enum class Typed : u8 { no, word, any }; // what `choose` lets be typed that is not in its list
     using Source = std::function<void(std::string_view find, std::vector<std::string>& out)>;
 
@@ -94,6 +97,8 @@ private:
     bool draw_transition(world::Behaviour& behaviour, usize state, usize which, bool& gone, bool& sooner);
     bool draw_activities(world::PersonLook& look);
     bool draw_matched(world::PersonLook& look);
+    // A list of names with weights (a group's looks, routines or behaviours). True when changed.
+    bool draw_shares(const char* label, std::vector<world::GroupShare>& shares, bool needs_one, const Source& source);
     Source clips_of(const std::string& mesh) const;
     Source activities() const;
     Source places() const;
@@ -108,10 +113,12 @@ private:
     void begin_tab(int tab); // another scene, or another tab: what was said and half changed is let go
     int m_tab = -1;
 
-    Pick m_look, m_routine, m_behaviour;
+    Pick m_look, m_routine, m_behaviour, m_group;
     Draft<world::PersonLook> m_look_draft;
     Draft<world::Routine> m_routine_draft;
     Draft<world::Behaviour> m_behaviour_draft;
+    Draft<world::Group> m_group_draft;
+    int m_quick_count = 20; // members Spawn here makes
     Draft<world::Person> m_person_draft;
     std::string m_new_look; // what the next person added looks like ("": the first)
     int m_open_part = -1;   // the day's part to open next
@@ -120,7 +127,7 @@ private:
     char m_find[65] = {};
     std::vector<std::string> m_found;
 
-    std::unordered_map<std::string, usize> m_counts[3], m_counting[3];
+    std::unordered_map<std::string, usize> m_counts[k_kinds_counted], m_counting[k_kinds_counted];
     usize m_counted = 0; // people gone through this time
     int m_count_frame = -1000;
 };

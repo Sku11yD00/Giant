@@ -27,6 +27,9 @@ namespace giant::editor {
 
 using ai::Json;
 using world::Behaviour;
+using world::Group;
+using world::GroupShare;
+using world::GroupSpawn;
 using world::BehaviourCondition;
 using world::BehaviourState;
 using world::BehaviourTransition;
@@ -110,6 +113,28 @@ Json routine_args(const Routine& r) {
         alarmed.back()["over"] = a.over;
     }
     return {{"name", r.name}, {"entries", std::move(entries)}, {"alarmed", std::move(alarmed)}};
+}
+
+Json shares_args(const std::vector<GroupShare>& shares) {
+    Json out = Json::array();
+    for (const GroupShare& s : shares) out.push_back({{"name", s.name}, {"weight", s.weight}});
+    return out;
+}
+
+// Every field of a group, as set_group takes it.
+Json group_args(const Group& g) {
+    Json relations = Json::array();
+    for (const world::GroupRelation& r : g.relations) relations.push_back({{"group", r.group}, {"value", r.value}});
+    Json spawns = Json::array();
+    for (const GroupSpawn& sp : g.spawns) {
+        Json spawn{{"name", sp.name}, {"count", sp.count}, {"centre", Json::array({sp.centre.x, sp.centre.y, sp.centre.z})},
+                   {"radius", sp.radius}, {"routines", shares_args(sp.routines)}, {"behaviours", shares_args(sp.behaviours)}};
+        if (!sp.tag.empty()) spawn["tag"] = sp.tag;
+        spawns.push_back(std::move(spawn));
+    }
+    return {{"name", g.name}, {"color", Json::array({g.color.x, g.color.y, g.color.z})}, {"player", g.player},
+            {"relations", std::move(relations)}, {"looks", shares_args(g.looks)}, {"routines", shares_args(g.routines)},
+            {"behaviours", shares_args(g.behaviours)}, {"spawns", std::move(spawns)}};
 }
 
 bool takes_value(BehaviourWhen w) {
@@ -265,10 +290,11 @@ struct KindWords {
     const char* have; // "3 people have this ..."
     std::string Person::*field;
 };
-constexpr KindWords k_kinds[3] = {
+constexpr KindWords k_kinds[PeopleEditors::k_kinds_counted] = {
     {"set_person_look", "remove_person_look", "look", &Person::look},
     {"set_routine", "remove_routine", "routine", &Person::routine},
     {"set_behaviour", "remove_behaviour", "behaviour", &Person::behaviour},
+    {"set_group", "remove_group", "group", &Person::group},
 };
 
 } // namespace
@@ -346,6 +372,7 @@ void PeopleEditors::drop_drafts() {
     m_look_draft.from.reset();
     m_routine_draft.from.reset();
     m_behaviour_draft.from.reset();
+    m_group_draft.from.reset();
     m_person_draft.from.reset();
 }
 
@@ -365,14 +392,14 @@ void PeopleEditors::begin_tab(int tab) {
     m_tab = tab;
     if (m_scene == m_state.scene.identity()) return;
     m_scene = m_state.scene.identity();
-    m_look = m_routine = m_behaviour = {};
+    m_look = m_routine = m_behaviour = m_group = {};
     drop_drafts();
     m_new_look.clear();
     m_error.clear();
     m_open_part = -1;
     m_counted = 0;
     m_count_frame = -1000;
-    for (usize k = 0; k < 3; ++k) {
+    for (usize k = 0; k < k_kinds_counted; ++k) {
         m_counts[k].clear();
         m_counting[k].clear();
     }
@@ -384,12 +411,12 @@ void PeopleEditors::count_people() {
     const std::vector<Person>& people = m_state.scene.people;
     const usize end = std::min(people.size(), m_counted + k_counted_a_frame);
     for (; m_counted < end; ++m_counted) {
-        for (usize k = 0; k < 3; ++k) {
+        for (usize k = 0; k < k_kinds_counted; ++k) {
             if (const std::string& name = people[m_counted].*k_kinds[k].field; !name.empty()) ++m_counting[k][name];
         }
     }
     if (m_counted < people.size()) return;
-    for (usize k = 0; k < 3; ++k) {
+    for (usize k = 0; k < k_kinds_counted; ++k) {
         m_counts[k].swap(m_counting[k]);
         m_counting[k].clear();
     }
@@ -448,6 +475,7 @@ bool PeopleEditors::draw_head(Kind kind, const std::vector<T>& list, usize at, P
     const auto args_of = [](const T& t) -> Json {
         if constexpr (std::is_same_v<T, Routine>) return routine_args(t);
         else if constexpr (std::is_same_v<T, Behaviour>) return behaviour_args(t);
+        else if constexpr (std::is_same_v<T, Group>) return group_args(t);
         else return Json{{"name", t.name}};
     };
     // (Its own ids: a name being typed is never put on the one picked in its place.)
@@ -1256,7 +1284,7 @@ void PeopleEditors::draw_behaviours() {
     ImGui::PopID();
 }
 
-// --- People ---
+// --- Groups ---
 
 namespace {
 
@@ -1269,6 +1297,201 @@ void find_names(const std::vector<T>& list, std::string_view find, std::vector<s
 }
 
 } // namespace
+
+bool PeopleEditors::draw_shares(const char* label, std::vector<GroupShare>& shares, bool needs_one, const Source& source) {
+    bool done = false;
+    ImGui::PushID(label);
+    double total = 0.0;
+    for (const GroupShare& s : shares) total += s.weight;
+    std::optional<usize> gone;
+    for (usize i = 0; i < shares.size(); ++i) {
+        GroupShare& share = shares[i];
+        ImGui::PushID(static_cast<int>(i));
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
+        if (choose("##name", share.name, nullptr, Typed::no, source)) done = true;
+        beside(ImGui::GetFontSize() * 8.0f);
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+        ImGui::SliderFloat("##weight", &share.weight, 0.1f, 100.0f, "weight %.1f", ImGuiSliderFlags_Logarithmic);
+        done |= ImGui::IsItemDeactivatedAfterEdit();
+        item_help("Weight", "How likely, against the others here: 2 is twice as likely as 1.");
+        ImGui::SameLine();
+        hint("%.0f%%", total > 0.0 ? share.weight / total * 100.0 : 0.0);
+        ImGui::SameLine();
+        ImGui::BeginDisabled(needs_one && shares.size() == 1);
+        if (ImGui::SmallButton("Remove")) gone = i;
+        ImGui::EndDisabled();
+        ImGui::PopID();
+    }
+    if (gone) {
+        shares.erase(shares.begin() + static_cast<std::ptrdiff_t>(*gone));
+        done = true;
+    }
+    ImGui::BeginDisabled(shares.size() >= world::k_max_group_shares);
+    std::string added;
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
+    if (choose("Add##share", added, nullptr, Typed::no, source) && !added.empty() &&
+        std::none_of(shares.begin(), shares.end(), [&](const GroupShare& s) { return s.name == added; })) {
+        shares.push_back({added, 1.0f});
+        done = true;
+    }
+    ImGui::EndDisabled();
+    ImGui::PopID();
+    return done;
+}
+
+void PeopleEditors::draw_groups() {
+    begin_tab(4);
+    const world::Scene& scene = m_state.scene;
+    const std::vector<Group>& groups = scene.groups;
+    hint("Groups of people who belong together: a gang, a town's guard, a wolf pack. What its members look like, do "
+         "and how it feels about others; its spawn rules make many members at once.");
+    const auto taken = [&groups](const std::string& name) { return world::find_group(groups, name) != nullptr; };
+    ImGui::BeginDisabled(scene.person_looks.empty());
+    if (ImGui::Button("New group")) {
+        Group g;
+        g.name = free_name("Gang", taken);
+        g.looks = {{scene.person_looks.front().name, 1.0f}};
+        if (run("set_group", group_args(g))) m_group = {g.name, groups.size() - 1};
+    }
+    ImGui::EndDisabled();
+    item_help("New group", scene.person_looks.empty() ? "Make a look first, on the Looks tab: a member needs one." : "A new group whose members have the first look. Change any of it.");
+    show_error();
+    ImGui::PushID("groups");
+    const std::optional<usize> at = pick_one(Kind::group, groups, m_group);
+    if (!at) hint("There are none yet.");
+    if (!at || draw_head(Kind::group, groups, *at, m_group)) {
+        ImGui::PopID();
+        return;
+    }
+    m_group_draft.follow(groups[*at]);
+    Group& g = m_group_draft.now;
+    ImGui::PushID(g.name.c_str());
+    bool done = false;
+    float color[3] = {g.color.x, g.color.y, g.color.z};
+    if (ImGui::ColorEdit3("Colour", color)) g.color = {color[0], color[1], color[2]};
+    done |= ImGui::IsItemDeactivatedAfterEdit();
+    item_help("Colour", "What marks the group in the editor.");
+    ImGui::SliderFloat("Feels about the player", &g.player, -100.0f, 100.0f, "%.0f");
+    done |= ImGui::IsItemDeactivatedAfterEdit();
+    item_help("Feels about the player", "-100: kill on sight. 0: doesn't care. 100: as one of its own.");
+
+    ImGui::SeparatorText("Members look like");
+    done |= draw_shares("looks", g.looks, true, [&scene](std::string_view find, std::vector<std::string>& out) { find_names(scene.person_looks, find, out); });
+    ImGui::SeparatorText("Their day");
+    if (g.routines.empty()) hint("None: members stay where they are made.");
+    done |= draw_shares("routines", g.routines, false, [&scene](std::string_view find, std::vector<std::string>& out) { find_names(scene.routines, find, out); });
+    ImGui::SeparatorText("How they act");
+    if (g.behaviours.empty()) hint("None: their routine alone.");
+    done |= draw_shares("behaviours", g.behaviours, false, [&scene](std::string_view find, std::vector<std::string>& out) { find_names(scene.behaviours, find, out); });
+
+    ImGui::SeparatorText("Feelings about other groups");
+    if (groups.size() < 2) hint("Make another group to set how this one feels about it.");
+    for (const Group& other : groups) {
+        if (other.name == g.name) continue;
+        auto it = std::find_if(g.relations.begin(), g.relations.end(), [&](const world::GroupRelation& r) { return r.group == other.name; });
+        float value = it == g.relations.end() ? 0.0f : it->value;
+        ImGui::PushID(other.name.c_str());
+        ImGui::SliderFloat(other.name.c_str(), &value, -100.0f, 100.0f, "%.0f");
+        if (ImGui::IsItemDeactivatedAfterEdit()) {
+            if (it == g.relations.end()) g.relations.push_back({other.name, value});
+            else it->value = value;
+            std::erase_if(g.relations, [](const world::GroupRelation& r) { return r.value == 0.0f; });
+            done = true;
+        }
+        item_help(other.name, "How this group feels about that one: -100 kill on sight, 0 doesn't care, 100 as its own. "
+                              "The other's feeling back is set on its own page.");
+        ImGui::PopID();
+    }
+
+    ImGui::SeparatorText("Spawn rules");
+    std::optional<usize> gone_rule;
+    std::optional<std::string> spawn_now;
+    for (usize i = 0; i < g.spawns.size(); ++i) {
+        GroupSpawn& sp = g.spawns[i];
+        ImGui::PushID(static_cast<int>(i));
+        const std::string text = plain(sp.name) + ": " + std::to_string(sp.count) +
+                                 (sp.tag.empty() ? " within " + std::to_string(static_cast<int>(sp.radius)) + " m" : " at places tagged " + sp.tag);
+        if (ImGui::TreeNodeEx("##spawn", ImGuiTreeNodeFlags_SpanAvailWidth, "%s", text.c_str())) {
+            if (const std::optional<std::string> typed = text_box("Rule", sp.name, world::k_max_tag_bytes)) {
+                const std::string to = word_of(*typed);
+                if (to.empty() || std::any_of(g.spawns.begin(), g.spawns.end(), [&](const GroupSpawn& o) { return &o != &sp && o.name == to; })) {
+                    m_error = "A rule needs a name of its own, of letters and numbers.";
+                } else if (to != sp.name) {
+                    sp.name = to;
+                    done = true;
+                }
+            }
+            int count = static_cast<int>(sp.count);
+            ImGui::DragInt("How many", &count, 1.0f, 1, static_cast<int>(world::k_max_spawned));
+            sp.count = static_cast<u32>(std::clamp(count, 1, static_cast<int>(world::k_max_spawned)));
+            done |= ImGui::IsItemDeactivatedAfterEdit();
+            item_help("How many", "Members it makes each time (at most 4096).");
+            if (choose("At places tagged", sp.tag, "Anywhere in the ring", Typed::no, tags())) done = true;
+            item_help("At places tagged", "Members are made at these places in turn (a base's beds, a camp's posts), each living there. None: anywhere in the ring.");
+            double centre[3] = {sp.centre.x, sp.centre.y, sp.centre.z};
+            room_for_numbers("Middle");
+            if (ImGui::DragScalarN("Middle", ImGuiDataType_Double, centre, 3, 0.1f, nullptr, nullptr, "%.1f")) sp.centre = {centre[0], centre[1], centre[2]};
+            done |= ImGui::IsItemDeactivatedAfterEdit();
+            item_help("Middle", "The middle of where they are made, metres.");
+            if (ImGui::SmallButton("Here")) {
+                sp.centre = ahead_of_camera(m_state.camera, 10.0);
+                done = true;
+            }
+            item_help("Here", "The middle goes 10 m in front of the camera.");
+            ImGui::SliderFloat("Radius", &sp.radius, 0.0f, 1000.0f, "%.0f m", ImGuiSliderFlags_Logarithmic);
+            done |= ImGui::IsItemDeactivatedAfterEdit();
+            item_help("Radius", sp.tag.empty() ? "How far from the middle they may be made." : "Only places this near the middle (0: any).");
+            ImGui::TextUnformatted("Their day (none: the group's)");
+            done |= draw_shares("spawn routines", sp.routines, false, [&scene](std::string_view find, std::vector<std::string>& out) { find_names(scene.routines, find, out); });
+            ImGui::TextUnformatted("How they act (none: the group's)");
+            done |= draw_shares("spawn behaviours", sp.behaviours, false, [&scene](std::string_view find, std::vector<std::string>& out) { find_names(scene.behaviours, find, out); });
+            if (ImGui::Button("Spawn now")) spawn_now = sp.name;
+            item_help("Spawn now", "Makes the members now, as this rule says. One undo takes them all away again.");
+            beside(button_width("Remove rule"));
+            if (ImGui::SmallButton("Remove rule")) gone_rule = i;
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+    }
+    if (gone_rule) {
+        g.spawns.erase(g.spawns.begin() + static_cast<std::ptrdiff_t>(*gone_rule));
+        done = true;
+    }
+    ImGui::BeginDisabled(g.spawns.size() >= world::k_max_group_spawns);
+    if (ImGui::SmallButton("Add a spawn rule")) {
+        GroupSpawn sp;
+        sp.name = word_of(free_name("rule", [&](const std::string& n) {
+            return std::any_of(g.spawns.begin(), g.spawns.end(), [&](const GroupSpawn& o) { return o.name == word_of(n); });
+        }));
+        sp.centre = ahead_of_camera(m_state.camera, 10.0);
+        g.spawns.push_back(std::move(sp));
+        done = true;
+    }
+    ImGui::EndDisabled();
+    item_help("Add a spawn rule", "A rule that makes many members at once: so many in a ring, or at the places with a tag.");
+
+    ImGui::SeparatorText("Quick spawn");
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+    ImGui::DragInt("##quick count", &m_quick_count, 1.0f, 1, static_cast<int>(world::k_max_spawned));
+    m_quick_count = std::clamp(m_quick_count, 1, static_cast<int>(world::k_max_spawned));
+    ImGui::SameLine();
+    const bool quick = ImGui::Button("Spawn here");
+    item_help("Spawn here", "Makes this many members in a 10 m ring in front of the camera. One undo takes them away.");
+
+    if (done && g != groups[*at]) run("set_group", group_args(g));
+    const std::string name = g.name;
+    ImGui::PopID();
+    ImGui::PopID();
+    // (Last: the group's copy may be made again after either.)
+    if (spawn_now) {
+        run("spawn_group", {{"group", name}, {"spawn", *spawn_now}});
+    } else if (quick) {
+        const DVec3 c = ahead_of_camera(m_state.camera, 15.0);
+        run("spawn_group", {{"group", name}, {"count", m_quick_count}, {"centre", Json::array({c.x, c.y, c.z})}, {"radius", 10.0}});
+    }
+}
+
+// --- People ---
 
 std::optional<world::PersonId> PeopleEditors::draw_add_person() {
     begin_tab(0);
@@ -1322,6 +1545,8 @@ void PeopleEditors::draw_person(const Person& person) {
     item_help("Routine", "What it does through the day: one of those on the Routines tab. None: it stays where it is.");
     if (choose("Behaviour", p.behaviour, "None", Typed::no, [&scene](std::string_view find, std::vector<std::string>& out) { find_names(scene.behaviours, find, out); })) to["behaviour"] = p.behaviour;
     item_help("Behaviour", "What it does as things happen to it: one of those on the Behaviours tab. None: its routine alone.");
+    if (choose("Group", p.group, "None", Typed::no, [&scene](std::string_view find, std::vector<std::string>& out) { find_names(scene.groups, find, out); })) to["group"] = p.group;
+    item_help("Group", "Who it belongs with (a gang, a town's guard): one of those on the Groups tab. None: nobody.");
     double at[3] = {p.position.x, p.position.y, p.position.z};
     room_for_numbers("Starts at");
     if (ImGui::DragScalarN("Starts at", ImGuiDataType_Double, at, 3, 0.05f, nullptr, nullptr, "%.2f")) p.position = {at[0], at[1], at[2]};
