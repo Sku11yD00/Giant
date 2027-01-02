@@ -69,6 +69,12 @@ giant_module_tests(world
     tests/test_mod_worlds.cpp
 )
 
+# Optimized where every access is checked, as the sim module: the checks stay, and whatever reads the
+# ground a sample at a time (walking maps above all) takes a fraction of the time.
+if((GIANT_SANITIZE OR GIANT_SANITIZE_THREAD) AND NOT MSVC)
+  target_compile_options(giant_world PRIVATE -O2)
+endif()
+
 # The ground recipe's noise must give the same heights on every machine: no fused multiply-adds
 # (MSVC's /fp:precise does not fuse; the file turns it off there by pragma too).
 if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC" AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")

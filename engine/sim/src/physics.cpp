@@ -1179,13 +1179,23 @@ void touch(const JPH::Body& a, const JPH::Body& b, JPH::Mat44Arg at_a, JPH::Mat4
 }
 } // namespace
 
+// What a step works in. Each begins with Jolt's room for every contact there may be (480 bytes each and a few
+// numbers), whatever is touched: in a block too small for it that is 60 MB asked of the heap and given back every
+// step, its pages new each time. Pages not touched take no memory (Windows counts them as committed). The rest is for
+// bodies, pairs and islands.
+u32 temp_bytes(const PhysicsSettings& s) {
+    constexpr u64 k_contact_bytes = 512, k_rest = u64{16} << 20, k_most = u64{1} << 30; // (past it: the heap, as before)
+    const u64 bytes = k_rest + u64{s.max_contacts} * k_contact_bytes;
+    return static_cast<u32>(bytes <= k_most ? bytes : k_rest);
+}
+
 struct PhysicsWorld::Impl {
     explicit Impl(JobSystem& job_system, const PhysicsSettings& s)
         : settings(s), jobs(job_system),
 #if defined(JPH_DISABLE_TEMP_ALLOCATOR)
           temp(),
 #else
-          temp(16u << 20),
+          temp(temp_bytes(s)),
 #endif
           system() {
         system.Init(s.max_bodies, 0, s.max_body_pairs, s.max_contacts, broad_layers, object_vs_broad, pairs);
