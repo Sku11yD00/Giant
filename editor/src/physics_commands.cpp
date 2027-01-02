@@ -1033,7 +1033,11 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
              }
              w.snow = args.value("snow", w.snow);
              w.frost = args.value("frost", w.frost);
-             state.wet_characters->set(id, w);
+             if (args.contains("water") || args.value("dry", false)) {
+                 state.wet_characters->set(id, w);
+             } else {
+                 state.wet_characters->set_weather(id, w); // (what water touched stays where it ran)
+             }
              return CommandResult::success(wet_json(*state.physics, state.wet_characters));
          }});
 

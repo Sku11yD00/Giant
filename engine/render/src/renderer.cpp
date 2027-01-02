@@ -3165,8 +3165,11 @@ void Renderer::read_gpu_stats() {
     }
 }
 
+// (The clock begins later than the longest anything takes to dry, for what is loaded as wet since before it.)
+static constexpr double k_wet_before = 20'000.0;
+
 u32 Renderer::wet_tick(double ago) const {
-    return static_cast<u32>(static_cast<u64>(std::max(m_wet_clock - ago, 0.0) * gpu::k_wet_ticks)) & gpu::k_wet_tick_mask;
+    return static_cast<u32>(static_cast<u64>(std::max(m_wet_clock + k_wet_before - ago, 0.0) * gpu::k_wet_ticks)) & gpu::k_wet_tick_mask;
 }
 
 void Renderer::set_wet_clock(double seconds) {
@@ -3191,7 +3194,7 @@ bool Renderer::set_wetness(MeshId id, const Wetness& w) {
 bool Renderer::soak(MeshId id, const WaterOver& w) {
     const auto sound = [](float v) { return std::isfinite(v); };
     if (!skinned(id) || w.across < 1 || w.across > WaterOver::k_most_across || !sound(w.x0) || !sound(w.z0) || !(w.cell > 0.0f) ||
-        !sound(w.cell) || !(w.ago >= 0.0f) || !sound(w.ago) || !sound(w.rotation.x) || !sound(w.rotation.y) || !sound(w.rotation.z) ||
+        !sound(w.cell) || !(w.ago >= 0.0f) || !sound(w.ago) || !(w.size >= 0.0f) || !sound(w.size) || !sound(w.rotation.x) || !sound(w.rotation.y) || !sound(w.rotation.z) ||
         !sound(w.rotation.w) || !sound(w.scale.x) || !sound(w.scale.y) || !sound(w.scale.z) ||
         !std::all_of(w.heights.begin(), w.heights.begin() + w.across * w.across, sound)) {
         return false;
@@ -3214,6 +3217,10 @@ void Renderer::forget_wetness(MeshId id) {
 
 bool Renderer::soaked(MeshId id) const { return skinned(id) && m_meshes[id].skin->wet.valid(); }
 
+bool Renderer::own_wetness(MeshId id) const { return skinned(id) && m_meshes[id].skin->own_wet; }
+
+float Renderer::soak_size(MeshId id) const { return skinned(id) ? m_meshes[id].data->bounds.radius : 0.0f; }
+
 u32 Renderer::soak_vertices(MeshId id) const { return skinned(id) ? m_meshes[id].skin->vertices : 0u; }
 
 // Marks what of each mesh given water (soak) is under it (skin.slang's cs_wet), from its newest pose.
@@ -3223,6 +3230,11 @@ void Renderer::soak_skins(rhi::CommandList& cmd) {
     for (const MeshId id : m_skinned) {
         Mesh& mesh = m_meshes[id];
         Skin& skin = *mesh.skin;
+        if (!skin.water && skin.wet.valid() &&
+            m_wet_clock - skin.soaked_at > static_cast<double>(skin.wetness.dry_seconds * k_wet_longest)) {
+            m_device.destroy(skin.wet); // all dry (kept until the frames drawing with it are done)
+            skin.wet = {};
+        }
         if (!skin.water || skin.vertices == 0) continue;
         if (!skin.wet.valid()) {
             rhi::BufferDesc desc;
@@ -3272,7 +3284,8 @@ void Renderer::soak_skins(rhi::CommandList& cmd) {
         push.water_offset = memory.offset + water_at;
         push.across = w.across;
         const float scale = std::max({std::fabs(w.scale.x), std::fabs(w.scale.y), std::fabs(w.scale.z)});
-        push.band = std::max(k_wet_band * mesh.data->bounds.radius * scale, 1e-5f);
+        push.band = std::max(k_wet_band * (w.size > 0.0f ? w.size : mesh.data->bounds.radius * scale), 1e-5f);
+        skin.soaked_at = std::max(skin.soaked_at, m_wet_clock - static_cast<double>(w.ago));
         push.tick = wet_tick(static_cast<double>(w.ago));
         push.forget = static_cast<u32>(static_cast<double>(skin.wetness.dry_seconds * k_wet_longest) * gpu::k_wet_ticks);
         push.x0 = w.x0;
@@ -7714,6 +7727,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             w.rain_since = skin.wetness.rain_since;
             w.snow = skin.wetness.snow;
             w.frost = skin.wetness.frost;
+            w.source = m_device.read_descriptor(skin.source);
+            w.low = m.data->bounds.center.y - m.data->bounds.radius;
+            w.tall = 2.0f * m.data->bounds.radius;
             e.wet = static_cast<u32>(m_meshes.size() * sizeof(gpu::MeshEntry) + wet_bodies.size() * sizeof(gpu::WetBody));
             wet_bodies.push_back(w);
         }

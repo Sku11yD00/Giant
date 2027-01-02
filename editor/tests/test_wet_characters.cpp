@@ -12,9 +12,11 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <unordered_map>
 
 using namespace giant;
 using namespace giant::editor;
@@ -35,6 +37,9 @@ struct Crowd {
     std::string file;
     double level = -1000.0; // the water's, everywhere x < shore
     double shore = 1e9;
+    double bank = -1e9;
+    DVec3 asked_over{};
+    std::unordered_map<world::EntityId, DVec3> walked; // where one is drawn, not where the scene has it
     WetCharacters::Sky sky;
     bool roof = false;
     float dry = 90.0f;
@@ -81,9 +86,18 @@ struct Crowd {
             *animation, renderer.get(), seconds, dry,
             [&](double x, double, double) {
                 ++looks;
-                return x < shore && level > -999.0 ? std::optional<double>(level) : std::nullopt;
+                return x < shore && x > bank && level > -999.0 ? std::optional<double>(level) : std::nullopt;
             },
-            [&](const DVec3&) { return sky; }, [&](const DVec3&) { return roof; });
+            [&](const DVec3&) { return sky; },
+            [&](world::EntityId, const DVec3& over) {
+                asked_over = over;
+                return roof;
+            },
+            [&](const AnimationState::Animated& a) {
+                world::Transform t = WetCharacters::placed(a);
+                if (const auto w = walked.find(a.id); w != walked.end()) t.position = w->second;
+                return t;
+            });
     }
     void run_for(double seconds, double frame = 1.0 / 30.0) {
         for (double t = 0.0; t < seconds; t += frame) step(frame);
@@ -132,12 +146,17 @@ GIANT_TEST("wet characters: the line is of its own size, a person's or a giant's
     GIANT_CHECK(c.wet.find(giant) != nullptr);
     if (c.wet.find(giant) == nullptr) return;
     GIANT_CHECK(about(static_cast<double>(c.wet.find(giant)->line), 0.5, 1e-3));
-    // A river's edge runs under her: her dry side's heights say so, and she is still in it.
+    // A lake beside her, however high, does not touch her; a river 4 m wide under her foot does.
     c.wet.clear();
     c.shore = 950.0;
     c.step(0.1);
     c.run_for(0.5);
-    GIANT_CHECK(c.wet.find(giant)->in_water);
+    GIANT_CHECK(!c.wet.find(giant)->in_water && c.wet.find(giant)->line == 0.0f);
+    c.level = 3.0;
+    c.bank = 998.0;
+    c.shore = 1002.0;
+    c.run_for(0.5);
+    GIANT_CHECK(c.wet.find(giant)->in_water && about(static_cast<double>(c.wet.find(giant)->line), 0.03, 1e-3));
 }
 
 GIANT_TEST("wet characters: rain soaks in, stays on indoors and dries; snow settles and melts into it; frost") {
@@ -225,5 +244,50 @@ GIANT_TEST("wet characters: a crowd in a river: each in turn, none left waiting,
     for (const world::EntityId id : ids) wet += c.wet.find(id) != nullptr && c.wet.find(id)->line > 0.9f ? 1u : 0u;
     GIANT_CHECK(wet == c.animation->animated() && wet > 50);
     GIANT_CHECK(most <= WetCharacters::k_soaks_a_frame);
-    (void)longest;
+    std::printf("    300 in a river: %.2f ms the worst two updates, %u marked at most, %u lookups in the last\n", longest, most, c.wet.lookups());
+    // No one waits longer than the others: with everyone due every frame, each is marked again within a second.
+    for (const world::EntityId id : ids) GIANT_CHECK(c.wet.find(id)->since < 1.0f);
+    GIANT_CHECK(longest < 200.0); // (any machine, debug build)
+}
+
+GIANT_TEST("wet characters: one that walks is wet where it walks, not where the scene has it") {
+    Crowd c;
+    c.level = 1.0;
+    c.bank = 50.0; // water only past x 50
+    const world::EntityId id = c.add({0.0, 0.0, 0.0});
+    c.step(0.1);
+    c.run_for(0.5);
+    GIANT_CHECK(!c.wet.find(id)->in_water);
+    c.walked[id] = {60.0, 0.0, 0.0};
+    c.run_for(0.5);
+    GIANT_CHECK(c.wet.find(id)->in_water && about(static_cast<double>(c.wet.find(id)->line), 1.0, 1e-3));
+    // And its roof is looked for over it there, from its own height and no higher.
+    c.sky.rain = 1.0f;
+    c.run_for(1.0);
+    GIANT_CHECK(about(c.asked_over.x, 60.0, 1.5) && c.asked_over.y < 2.1);
+}
+
+GIANT_TEST("wet characters: wet stays through a copy made anew, and one out of sight dries") {
+    Crowd c(true);
+    if (c.renderer == nullptr) return;
+    const world::EntityId id = c.add({0.0, 0.0, 0.0});
+    c.level = 1.0;
+    c.step(0.1);
+    c.run_for(0.5);
+    c.level = -50.0;
+    c.run_for(5.0);
+    GIANT_CHECK(c.run("set_animation", {{"id", id}, {"clip", nullptr}}).ok || c.run("set_animation", {{"id", id}, {"remove", true}}).ok);
+    c.step(0.1);
+    c.step(0.1);
+    GIANT_CHECK(c.animation->find(id) == nullptr && !c.wet.has(id) && c.wet.find(id) != nullptr && c.wet.find(id)->line > 0.9f);
+    GIANT_CHECK(c.run("set_animation", {{"id", id}, {"clip", "bend"}}).ok);
+    bool laid = false;
+    for (int i = 0; i < 4; ++i) {
+        c.step(0.02);
+        laid = laid || c.wet.soaks() == 1; // (out of the water: only what it was)
+    }
+    GIANT_CHECK(c.wet.has(id) && laid && c.wet.find(id)->line > 0.9f && about(static_cast<double>(c.wet.find(id)->since), 5.2, 0.5));
+    GIANT_CHECK(c.run("remove_entity", {{"id", id}}).ok || c.run("delete_entity", {{"id", id}}).ok);
+    c.run_for(400.0, 1.0);
+    GIANT_CHECK(c.wet.find(id) == nullptr && c.wet.size() == 0);
 }

@@ -325,9 +325,12 @@ struct WetBody {
     float rain_since;
     float snow;
     float frost;
-    u32 pad;
+    u32 source; // read descriptor: SkinVertex each
+    float low;  // at bind (mesh units)
+    float tall;
+    u32 pad[2];
 };
-static_assert(sizeof(WetBody) == 32);
+static_assert(sizeof(WetBody) == 48);
 inline constexpr double k_wet_ticks = 16.0; // the wet clock's, a second
 inline constexpr u32 k_wet_tick_mask = 0xFF'FFFFu;
 inline constexpr float k_wet_none = -1e7f; // no water there (skin.slang's heights)

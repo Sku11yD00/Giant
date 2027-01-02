@@ -2533,7 +2533,20 @@ int run(const Options& options) {
                 const editor::WeatherState::FallingAt f = weather.falling_at(at.x, at.z);
                 return editor::WetCharacters::Sky{f.falling.rain, f.falling.snow, f.temperature, weather.ground_at(at.x, at.z).wetness};
             },
-            [&pw = physics.world()](const DVec3& over) { return editor::WeatherEffects::sheltered_in(pw, over); });
+            [&pw = physics.world()](world::EntityId id, const DVec3& over) {
+                // (Not its own body, nor anyone's: people are no roof.)
+                sim::PhysicsWorld::RayFilter roof;
+                roof.accept = [&pw, id](sim::BodyId body, u64 user) { return user != id && !pw.is_character_body(body); };
+                return pw.raycast({over.x, over.y + 0.05, over.z}, {0.0f, 1.0f, 0.0f}, 100.0, roof).has_value();
+            },
+            [&, maps = editor::DrawnPoseMaps{&growth.poses(), &cutscenes.poses(), &physics.poses(), &ragdolls.poses(), &walkers.poses(), &swing.poses()},
+             figure = play.playing() ? play.figure_pose() : std::nullopt](const editor::AnimationState::Animated& a) {
+                world::Transform at = editor::WetCharacters::placed(a);
+                if (const world::Transform* drawn = editor::drawn_pose(maps, a.id)) at = *drawn;
+                // (The player's own body, out of sight in first person, is far under the ground: where they stand.)
+                if (figure && figure->entity == a.id && !figure->shown) at.position = play.feet();
+                return at;
+            });
         hands.follow(hands_around, game_delta);
         rides.update(rides_around, game_delta); // who rides: the seat where this pose has her shoulder
         // A giant's limbs, bodies where this pose has them (climbed, stood on, pushing).

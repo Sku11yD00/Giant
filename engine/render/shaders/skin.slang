@@ -236,7 +236,7 @@ void cs_skin(uint3 group_id : SV_GroupID, uint tid : SV_GroupIndex) {
 // detail's own), so the wet stays where it is on the body however it moves
 // after. Bits 8 to 31 the wet clock's tick (common.slang's k_wet_ticks a
 // second), bits 0 to 7 the depth in bands of k_wet_band of its size, 1 to 255
-// for -1 to 1 (128: at the surface; just over it, under 0, so a triangle the
+// for -k_wet_reach to k_wet_reach (128: at the surface; over it, under 0, so a triangle the
 // waterline crosses has it where it ran and not along its edges). 0: dry.
 struct WetPush {
     uint source;
@@ -273,7 +273,10 @@ float surface_over(ByteAddressBuffer water, uint at, float2 xz) {
     const uint2 o = min(i + 1u, uint2(n - 1u, n - 1u));
     const float4 h = asfloat(uint4(water.Load(at + (i.y * n + i.x) * 4u), water.Load(at + (i.y * n + o.x) * 4u),
                                    water.Load(at + (o.y * n + i.x) * 4u), water.Load(at + (o.y * n + o.x) * 4u)));
-    if (all(h > k_wet_none)) {
+    const float most_h = max(max(h.x, h.y), max(h.z, h.w));
+    const float least_h = min(min(h.x, h.y), min(h.z, h.w));
+    // (One water, a river's slope at the steepest: not two with a drop between them.)
+    if (least_h > k_wet_none && most_h - least_h <= 0.5 * wet_push.cell) {
         return lerp(lerp(h.x, h.y, t.x), lerp(h.z, h.w, t.x), t.y);
     }
     // (A shore between them: the nearest's.)
@@ -301,16 +304,16 @@ void cs_wet(uint3 group_id : SV_GroupID, uint tid : SV_GroupIndex) {
     const float3 here = row_apply(asfloat(water.Load4(wet_push.water_offset)), asfloat(water.Load4(wet_push.water_offset + 16u)),
                                   asfloat(water.Load4(wet_push.water_offset + 32u)), p, 1.0);
     const float surface = surface_over(water, wet_push.water_offset + 48u, here.xz);
-    const float under = clamp((surface - here.y) / max(wet_push.band, 1e-6), -1.0, 1.0);
-    if (!(under > -1.0)) {
+    const float under = clamp((surface - here.y) / max(wet_push.band, 1e-6), -k_wet_reach, k_wet_reach);
+    if (!(under > -k_wet_reach)) {
         return;
     }
     RWByteAddressBuffer marks = write_buffer(wet_push.marks);
     const uint old = marks.Load(at * 4u);
     const bool kept = old != 0u && ((wet_push.tick - (old >> 8u)) & k_wet_tick_mask) < wet_push.forget;
-    const float was = kept ? wet_depth(old) : -1.0;
+    const float was = kept ? wet_depth(old) : -k_wet_reach;
     if (under <= 0.0 && under < was) {
         return; // (over the water, and it was wetter: it goes on drying)
     }
-    marks.Store(at * 4u, ((wet_push.tick & k_wet_tick_mask) << 8u) | uint(round(max(was, under) * 127.0) + 128.0));
+    marks.Store(at * 4u, ((wet_push.tick & k_wet_tick_mask) << 8u) | uint(round(max(was, under) * (127.0 / k_wet_reach)) + 128.0));
 }

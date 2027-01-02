@@ -1704,7 +1704,17 @@ GIANT_TEST("skin: wetness: refused when unsound, marks made only for what is in 
     GIANT_CHECK(renderer->soaks() == 1 && renderer->soaked(a) && !renderer->soaked(b));
     draw();
     GIANT_CHECK(renderer->soaks() == 0 && renderer->soaked(a));
+    GIANT_CHECK(renderer->own_wetness(a) && renderer->soak_size(a) > 0.5f && renderer->soak_size(k_no_mesh) == 0.0f);
     renderer->forget_wetness(a);
+    draw();
+    GIANT_CHECK(!renderer->soaked(a) && !renderer->own_wetness(a));
+    // Its marks go once all of it is dry (not before), for memory and the clock's turn.
+    GIANT_CHECK(renderer->soak(a, water));
+    draw();
+    renderer->set_wet_clock(300.0);
+    draw();
+    GIANT_CHECK(renderer->soaked(a));
+    renderer->set_wet_clock(400.0);
     draw();
     GIANT_CHECK(!renderer->soaked(a));
     GIANT_CHECK(renderer->soak(a, water));
@@ -1784,7 +1794,7 @@ GIANT_TEST("skin: d3d12 what water touched is wet to its line, which goes with t
     frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
     frame.instances = instances;
     frame.materials = materials;
-    double clock = 1.0;
+    double clock = 0.0;
     // The mean green of a row, metres up (the view spans 2.24 m).
     std::vector<u8> image;
     const auto at = [&](double metres) {
@@ -1823,11 +1833,20 @@ GIANT_TEST("skin: d3d12 what water touched is wet to its line, which goes with t
     GIANT_CHECK(renderer->soak(id, water));
     draw("raised 0.5 m");
     GIANT_CHECK(at(1.3) < dry - 12 && std::abs(at(1.8) - dry) <= 14);
+    const int soaked = at(1.0);
+    // Laid again as it was four minutes ago, this soon after the clock began (a loaded save): mostly dry.
+    renderer->forget_wetness(id);
+    GIANT_CHECK(renderer->set_wetness(id, wet));
+    water.heights[0] = 1.5f;
+    water.ago = 200.0f;
+    GIANT_CHECK(renderer->soak(id, water));
+    draw("wet since 200 s ago");
+    GIANT_CHECK(at(1.0) > soaked + 5 && at(1.0) < dry - 3);
     // Dry again, long after.
-    clock += 90.0 * 4.0;
-    draw("six minutes on");
+    clock += 200.0;
+    draw("200 s on");
     GIANT_CHECK(std::abs(at(1.3) - dry) <= 12);
-    // Rain all over, and snow on nothing that faces the side.
+    // Rain all over.
     wet.rain = 1.0f;
     GIANT_CHECK(renderer->set_wetness(id, wet));
     draw("rained on");

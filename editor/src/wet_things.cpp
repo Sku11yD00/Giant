@@ -214,6 +214,7 @@ void WetThings::decals(const sim::PhysicsWorld& physics, std::vector<render::Dec
             out.push_back(d);
             continue;
         }
+        if (own && own(physics.user(w.body))) continue; // (a ragdoll's bones)
         // On the body as drawn (between steps), so it does not slide over it.
         const std::optional<sim::DrawnPose> s = physics.drawn(w.body);
         const std::optional<sim::LocalBounds> b = physics.local_bounds(w.body);

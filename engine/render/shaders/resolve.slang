@@ -196,8 +196,9 @@ struct Hit {
     float3 paint; // hair cards: the colour painted on the vertices (1: none; vertex_paint)
     float detail_variance; // skin's detail bumps too fine to draw, as normal_variance's (skin_detail sets it)
     uint wet_at;     // a character's own wetness (common.slang's WetBody), bytes into the mesh table; 0: the weather's
-    float wet_under; // how far under it the water was here, in bands (-1: it never came near)
+    float wet_under; // how far under the water it was here, in bands (-k_wet_reach: it never came near)
     float wet_since; // and the seconds since
+    float wet_height; // where on the body at bind, its lowest 0 to its highest 1
 };
 
 Hit no_hit() {
@@ -207,8 +208,9 @@ Hit no_hit() {
     h.n = float3(0.0, 1.0, 0.0);
     h.paint = float3(1.0, 1.0, 1.0);
     h.wet_at = 0u;
-    h.wet_under = -1.0;
+    h.wet_under = -k_wet_reach;
     h.wet_since = 0.0;
+    h.wet_height = 0.5;
     h.uv = float2(0.0, 0.0);
     h.laid_soft = 0.0;
     h.laid_section = float4(0.0, 0.0, 0.0, 0.0);
@@ -298,10 +300,21 @@ float3 eye_sphere_normal(float3 p0, float3 p1, float3 p2, float3 n0, float3 n1, 
     return safe_normalize(lerp(n, safe_normalize(sphere + own, n), ease), n);
 }
 
+static const uint k_skin_source_bytes = 32u; // gpu::SkinVertex, its place first
+
 // What water left on a triangle's corners (skin.slang's cs_wet; `at`: into the skin source), at `w` on it.
 void wet_marks(inout Hit h, uint3 at, float3 w) {
     const WetBody body = load_wet_body(read_buffer(push.meshes), h.wet_at);
-    if (body.marks == k_no_texture) {
+    const bool touched = body.marks != k_no_texture;
+    if (!touched && !(body.rain > 0.0)) {
+        return;
+    }
+    // (As it stood at bind, so lying down does not wet a dried head again.)
+    ByteAddressBuffer source = read_buffer_nonuniform(body.source);
+    const float3 heights = asfloat(uint3(source.Load(at.x * k_skin_source_bytes + 4u), source.Load(at.y * k_skin_source_bytes + 4u),
+                                         source.Load(at.z * k_skin_source_bytes + 4u)));
+    h.wet_height = saturate((dot(heights, w) - body.low) / max(body.tall, 1e-6));
+    if (!touched) {
         return;
     }
     ByteAddressBuffer marks = read_buffer_nonuniform(body.marks);
@@ -310,7 +323,7 @@ void wet_marks(inout Hit h, uint3 at, float3 w) {
     float share = 0.0;
     [unroll] for (uint k = 0u; k < 3u; ++k) {
         const uint mark = marks.Load(at[k] * 4u);
-        under += w[k] * (mark != 0u ? wet_depth(mark) : -1.0);
+        under += w[k] * (mark != 0u ? wet_depth(mark) : -k_wet_reach);
         // (A corner no water reached has no time: the others'.)
         if (mark != 0u) {
             since += w[k] * float((body.tick - (mark >> 8u)) & k_wet_tick_mask);
@@ -1313,6 +1326,7 @@ struct Lobes {
     float3 strand2; // and for the second
     float2 card;    // hair: shine, second_shine
     float backlight;
+    bool along_u;   // hair: its strands run along u, not v
     bool film;      // clear water over the surface (an eye's tear line): what shines is the water's,
     float3 under;   // by its normal; the plain light is the surface's under it, by its own (unit)
 };
@@ -1332,6 +1346,7 @@ Lobes one_lobe() {
     k.mix = 0.0;
     k.f0 = 0.04;
     k.f90 = 1.0;
+    k.along_u = false;
     k.hair = false;
     k.strand = float3(1.0, 0.0, 0.0);
     k.strand2 = k.strand;
@@ -2366,6 +2381,7 @@ void hair_cards(Extras e, Hit s, float3 n, float depth, inout Lobes k, inout flo
     const uint4 maps = looks.Load4(at + 48);        // flow, root and ID maps' descriptors, recolor
     const float recolor = asfloat(maps.w);
     const bool along_u = c.x > 0.5;
+    k.along_u = along_u;
     const bool flip = c.y > 0.5;
     // The strands' direction: the tangent runs along +u, the bitangent
     // along +v (by the mesh's own normal: `n` may be the other side's),
@@ -2475,7 +2491,12 @@ static const float k_wet_low = 1.3;        // its feet's time against its middle
 // How wet what was wetted `since` seconds ago still is, drying over `life`.
 float still_wet(float since, float life, float patches) {
     const float left = saturate(1.0 - since / max(life, 1e-3));
-    return saturate(left * 1.6 + (patches - 0.5) * 0.8 * (1.0 - left) * step(1e-4, left));
+    return saturate(left * 1.6 + (patches - 0.5) * 0.8 * (1.0 - left) * smoothstep(0.0, 0.3, left));
+}
+// weather_noise, its mean where its cells are finer than the pixels (`footprint`: the pixel's, as `at`).
+float wet_noise(float2 at, float cell, uint seed, float footprint) {
+    const float gone = smoothstep(0.35, 1.0, footprint / cell);
+    return gone < 1.0 ? lerp(weather_noise(at, cell, seed), 0.5, gone) : 0.5;
 }
 
 // `film`: how much of it is under a film of water, for its highlights.
@@ -2490,14 +2511,15 @@ void wet_body(Hit s, float3 up_n, inout Lobes lobes, inout float3 base, inout fl
     }
     const bool cloth = !skin && !hair;
     // (In the body's own space, so it goes with it: its texture's.)
-    const float coarse = weather_noise(s.uv + 7.0, 1.0 / 32.0, 91u);
-    const float fine = weather_noise(s.uv + 3.0, 1.0 / 128.0, 92u);
+    const float2 steps = max(abs(s.uv_dx), abs(s.uv_dy));
+    const float footprint = max(steps.x, steps.y);
+    const float coarse = wet_noise(s.uv + 7.0, 1.0 / 32.0, 91u, footprint);
+    const float fine = wet_noise(s.uv + 3.0, 1.0 / 128.0, 92u, footprint);
     const float patches = coarse * 0.6 + fine * 0.4;
-    const float height = saturate(0.5 + 0.5 * (s.world.y - s.center.y) / max(s.radius, 1e-3));
-    const float life = body.dry * (hair ? k_wet_hair_time : cloth ? k_wet_cloth_time : 1.0) * lerp(k_wet_low, 2.0 - k_wet_low, height);
+    const float life = body.dry * (hair ? k_wet_hair_time : cloth ? k_wet_cloth_time : 1.0) * lerp(k_wet_low, 2.0 - k_wet_low, s.wet_height);
     // The water: to where it stood, an even line on skin, drawn up a little and uneven in cloth and hair.
     const float line = s.wet_under + (skin ? 0.06 : 0.3) * (patches - 0.5) + (skin ? 0.0 : k_wet_wick);
-    const float soaked = smoothstep(-0.08, skin ? 0.08 : 0.35, line) * step(-0.999, s.wet_under) * still_wet(s.wet_since, life, patches);
+    const float soaked = smoothstep(-0.08, skin ? 0.08 : 0.35, line) * step(-0.99 * k_wet_reach, s.wet_under) * still_wet(s.wet_since, life, patches);
     // The rain: what faces up first, all of it once soaked.
     const float rained = smoothstep(0.0, 0.35, body.rain * 1.5 - (0.5 - 0.5 * up_n.y) - 0.15 * patches) * step(1e-4, body.rain) *
                          still_wet(body.rain_since, life, patches);
@@ -2511,7 +2533,8 @@ void wet_body(Hit s, float3 up_n, inout Lobes lobes, inout float3 base, inout fl
             film = wet;
         } else if (hair) {
             // Hair clings together in strands a finger wide, dark between them, and shines.
-            const float clump = weather_noise(float2(s.uv.x * 96.0, s.uv.y * 4.0) + 5.0, 1.0, 93u);
+            const float clump = wet_noise((lobes.along_u ? s.uv.yx : s.uv) * float2(96.0, 4.0) + 5.0, 1.0, 93u,
+                                          96.0 * (lobes.along_u ? steps.y : steps.x));
             base *= lerp(1.0, 0.5 * lerp(0.6, 1.25, smoothstep(0.25, 0.7, clump)), wet);
             rough = lerp(rough, rough * 0.65, wet * (1.0 - frozen));
             lobes.card *= 1.0 + 0.7 * wet * (1.0 - frozen);
@@ -4659,7 +4682,14 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     // The weather on it: by how openly each face stands under the sky (a window's outside; not a
     // glass wall deep indoors), what falls now and what lies, and what the weather did to it.
     GlassWeather weather = no_glass_weather();
-    if (extras.sky_on != 0u) {
+    if (s.wet_at != 0u) {
+        // (A character's glasses or visor: as wet as they are.)
+        const WetBody body = load_wet_body(read_buffer(push.meshes), s.wet_at);
+        const float soaked = s.wet_under > 0.0 ? still_wet(s.wet_since, body.dry, 0.5) : 0.0;
+        weather.drops = max(soaked, body.rain * still_wet(body.rain_since, body.dry, 0.5));
+        weather.snow = body.snow * smoothstep(0.5, 0.8, s.n.y);
+        weather.frost = body.frost * weather.drops;
+    } else if (extras.sky_on != 0u) {
         const Sky sky = load_sky(extras.sky_params, extras.sky_params_offset);
         const float3 done = float3(uint3(extras.grime_weather, extras.grime_weather >> 8u, extras.grime_weather >> 16u) & 255u) * (1.0 / 255.0);
         const bool falls = (sky.weather_flags & 1u) != 0u && sky.rain > 0.0;

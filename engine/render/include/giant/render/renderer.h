@@ -2285,6 +2285,7 @@ struct WaterOver {
     u32 across = 1;    // corners each way, 1 to k_most_across
     std::array<float, usize{k_most_across} * k_most_across> heights{}; // over where it stands; row by row (x first)
     float ago = 0.0f; // seconds since it stood there (wet loaded from a save)
+    float size = 0.0f; // the whole character's, metres (soak_size's greatest, of its parts'): one waterline's softness on all (0: this mesh's)
 };
 // How wet a skinned mesh is but for what water touched (Renderer::set_wetness).
 struct Wetness {
@@ -2953,6 +2954,10 @@ public:
     bool soaked(MeshId mesh) const;
     // What a soak goes through: a skinned mesh's vertices, every level of detail's (0 for any other id).
     u32 soak_vertices(MeshId mesh) const;
+    // Whether the mesh has a wetness of its own now (a copy made anew under an old id has none).
+    bool own_wetness(MeshId mesh) const;
+    // Its size at bind, mesh units (WaterOver::size, times the scale).
+    float soak_size(MeshId mesh) const;
     u32 soaks() const { return m_soaks; }
     // A skinned mesh's morph targets (0 for any other id).
     u32 morph_targets(MeshId mesh) const;
@@ -3219,6 +3224,7 @@ private:
         bool own_wet = false;   // set_wetness
         Wetness wetness;
         std::optional<WaterOver> water; // the next frame's soak
+        double soaked_at = 0.0; // the wet clock's, when water last stood on it (its marks go once all is dry)
     };
     // Buffers copies of a skinned mesh share with it (add_skinned_copy):
     // destroyed with the last mesh holding them.
@@ -4257,7 +4263,7 @@ private:
     std::vector<gpu::MeshEntry> m_table; // the mesh table
     std::vector<gpu::WetBody> m_wet_bodies;
     std::vector<u8> m_table_bytes;       // and the characters' wetness after it
-    double m_wet_clock = 1.0;
+    double m_wet_clock = 0.0;
     u32 m_soaks = 0;
     std::vector<float> m_wet_upload;
     u32 wet_tick(double ago) const;
