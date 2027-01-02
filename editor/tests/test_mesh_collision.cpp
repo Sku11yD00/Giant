@@ -2,6 +2,7 @@
 // worker, the scene's mesh entities solid by them.
 #include "../src/editor_commands.h"
 #include "../src/mesh_collision.h"
+#include "../src/mesh_keeper.h"
 #include "../src/nav_state.h"
 #include "../src/physics_state.h"
 #include "../src/walker_state.h"
@@ -11,6 +12,7 @@
 #include "giant_test.h"
 #include "gltf_test_files.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -1546,4 +1548,152 @@ GIANT_TEST("mesh collision: sent to a floor no way leads to, people walk as near
     }
     std::printf("  %d of %d said right, %d that no way leads up\n", right, all, told_so);
     GIANT_CHECK(right == all);
+}
+
+namespace {
+
+// Frames of the keeper and the library, `seconds` apart from `from`, until `done` says so (a wait
+// ends by what was done: a test that never gets there is stopped by ctest's time limit).
+template <typename Done>
+double keep_until(Fixture& f, MeshKeeper& keeper, const std::vector<std::string>& world, double from, double seconds, Done done) {
+    double now = from;
+    while (!done()) {
+        keeper.update(f.state.scene, &world, *f.meshes, now);
+        f.meshes->poll();
+        now += seconds;
+        if (keeper.waking()) std::this_thread::sleep_for(std::chrono::milliseconds(1)); // (a worker reads it)
+    }
+    return now;
+}
+
+} // namespace
+
+GIANT_TEST("mesh keeper: a world's mesh nothing uses rests, its shapes and geometry let go, and one placed wakes it") {
+    Fixture f;
+    const std::string rock = f.file("rock.glb");
+    write_file(rock, {{k_plain, box({-1.0f, 0.0f, -1.0f}, {1.0f, 1.0f, 1.0f})}});
+    const MeshLibrary::Mesh* m = f.meshes->load(rock).mesh;
+    GIANT_CHECK(m != nullptr && f.meshes->can_rest(*m));
+    const render::MeshId drawn = m->id;
+    const world::EntityId id = f.put(rock, {0.0, 0.0, 0.0});
+    GIANT_CHECK_NEAR(f.down(0.0, 10.0, 0.0), 9.0, 1e-3);
+    const std::vector<std::string> world{rock};
+    MeshKeeper keeper;
+    keeper.settings.rest_seconds = 10.0;
+    // Used: it stays, however long.
+    double now = keep_until(f, keeper, world, 0.0, 1.0, [&] { return keeper.stats(*f.meshes).passes >= 30; });
+    GIANT_CHECK(!m->resting);
+    // Its entity gone: after the wait it rests, out of the renderer and of collision.
+    GIANT_CHECK(f.state.scene.remove(id));
+    GIANT_CHECK(f.down(0.0, 10.0, 0.0) < 0.0);
+    const double gone_at = now;
+    const u64 version = f.meshes->version();
+    now = keep_until(f, keeper, world, now, 1.0, [&] { return m->resting; });
+    GIANT_CHECK(f.meshes->version() == version); // (nothing uses it: the scene's draw lists are not made anew)
+    GIANT_CHECK(m->resting && now - gone_at >= keeper.settings.rest_seconds);
+    GIANT_CHECK(f.meshes->resting() == 1 && keeper.stats(*f.meshes).rested == 1);
+    GIANT_CHECK(f.meshes->find(rock) == m); // (its entry stays: pointers to it stay good)
+    GIANT_CHECK(m->id == render::k_no_mesh && f.renderer->mesh(drawn) == nullptr);
+    world::SceneChanges none;
+    f.physics.update(f.state.scene, none, 0.0);
+    GIANT_CHECK(f.shapes->stats().shapes == 0); // (its collision shape went with it)
+    // Placed again: woken in the background, drawn and solid again; only that entity made anew.
+    const world::EntityId again = f.put(rock, {0.0, 0.0, 0.0});
+    (void)f.state.scene.take_changes();
+    now = keep_until(f, keeper, world, now, 1.0, [&] { return !m->resting; });
+    GIANT_CHECK(f.meshes->version() == version);
+    GIANT_CHECK(!m->resting && m->id != render::k_no_mesh && f.meshes->resting() == 0);
+    keeper.update(f.state.scene, &world, *f.meshes, now); // (handed over: no longer on its way)
+    GIANT_CHECK(keeper.stats(*f.meshes).woken == 1 && !keeper.waking());
+    const world::SceneChanges& touched = f.state.scene.untaken_changes(); // (left for physics to follow)
+    GIANT_CHECK(!touched.all && std::find(touched.ids.begin(), touched.ids.end(), again) != touched.ids.end());
+    GIANT_CHECK_NEAR(f.down(0.0, 10.0, 0.0), 9.0, 1e-3);
+}
+
+GIANT_TEST("mesh keeper: kits, scatter and meshes not the world's stay; a cell read and load wake a resting one") {
+    Fixture f;
+    const std::string piece = f.file("piece.glb"), plant = f.file("plant.glb"), own = f.file("own.glb"), far = f.file("far.glb");
+    for (const std::string& path : {piece, plant, own, far}) {
+        write_file(path, {{k_plain, box({-1.0f, 0.0f, -1.0f}, {1.0f, 1.0f, 1.0f})}});
+        GIANT_CHECK(f.meshes->load(path).mesh != nullptr);
+    }
+    world::Kit kit;
+    kit.name = "hut";
+    world::KitPiece p;
+    p.name = "wall";
+    p.shape = world::Shape::mesh;
+    p.mesh = piece;
+    kit.pieces.push_back(p);
+    f.state.scene.kits.push_back(kit);
+    world::ScatterLayer layer;
+    world::ScatterItem item;
+    item.shape = world::Shape::mesh;
+    item.mesh = plant;
+    layer.items.push_back(item);
+    f.state.scene.scatter.push_back(layer);
+    const std::vector<std::string> world{piece, plant, far}; // (`own` was imported by hand: not the world's)
+    MeshKeeper keeper;
+    keeper.settings.rest_seconds = 5.0;
+    const MeshLibrary::Mesh* gone = f.meshes->find(far);
+    double now = keep_until(f, keeper, world, 0.0, 1.0, [&] { return gone->resting; });
+    now = keep_until(f, keeper, world, now, 1.0, [&] { return keeper.stats(*f.meshes).passes >= 40; });
+    GIANT_CHECK(gone->resting && f.meshes->resting() == 1);
+    GIANT_CHECK(!f.meshes->find(piece)->resting && !f.meshes->find(plant)->resting && !f.meshes->find(own)->resting);
+    // A cell's file read with it in: woken before its entities join the scene.
+    world::Entity e;
+    e.shape = world::Shape::mesh;
+    e.mesh = far;
+    keeper.coming({e}, *f.meshes, now);
+    GIANT_CHECK(keeper.waking() && f.meshes->is_loading(far));
+    keep_until(f, keeper, world, now, 0.0, [&] { return !gone->resting; });
+    GIANT_CHECK(!gone->resting && gone->id != render::k_no_mesh);
+    // Resting again, load wakes it at once (what import_mesh and open_world do).
+    GIANT_CHECK(f.meshes->rest(*gone) && gone->resting);
+    GIANT_CHECK(f.meshes->load(far).mesh == gone && !gone->resting && gone->id != render::k_no_mesh && f.meshes->resting() == 0);
+    // What is made, not read from a file, never rests.
+    const MeshLibrary::Mesh* made = f.meshes->load(MeshLibrary::box_path({1.0f, 2.0f, 3.0f})).mesh;
+    GIANT_CHECK(made != nullptr && !f.meshes->can_rest(*made) && !f.meshes->rest(*made));
+}
+
+GIANT_TEST("mesh keeper: in play only woken meshes are handed over, and many rest a few a frame") {
+    Fixture f;
+    std::vector<std::string> world;
+    for (int n = 0; n < 12; ++n) {
+        world.push_back(f.file(("stone" + std::to_string(n) + ".glb").c_str()));
+        write_file(world.back(), {{k_plain, box({-1.0f, 0.0f, -1.0f}, {1.0f, 1.0f + 0.1f * static_cast<float>(n), 1.0f})}});
+        GIANT_CHECK(f.meshes->load(world.back()).mesh != nullptr);
+    }
+    MeshKeeper keeper;
+    keeper.settings.rest_seconds = 1.0;
+    keeper.settings.rests_per_frame = 4;
+    // Past the wait, no more than rests_per_frame a frame.
+    double now = keep_until(f, keeper, world, 0.0, 1.0, [&] { return keeper.stats(*f.meshes).passes >= 3; });
+    u32 most = 0;
+    while (f.meshes->resting() < world.size()) {
+        const u32 before = f.meshes->resting();
+        keeper.update(f.state.scene, &world, *f.meshes, now);
+        most = std::max(most, f.meshes->resting() - before);
+        now += 1.0;
+    }
+    GIANT_CHECK(most >= 1 && most <= 4);
+    // Another file asked for meanwhile waits for a poll of all; the woken one does not.
+    const std::string other = f.file("other.glb");
+    write_file(other, {{k_plain, box({-1.0f, 0.0f, -1.0f}, {1.0f, 1.0f, 1.0f})}});
+    GIANT_CHECK(!f.meshes->load_later(other).done);
+    const MeshLibrary::Mesh* woken = f.meshes->find(world.front());
+    GIANT_CHECK(f.meshes->wake(*woken));
+    while (woken->resting) {
+        f.meshes->poll(MeshLibrary::k_poll_ms, true);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    GIANT_CHECK(f.meshes->find(other) == nullptr && f.meshes->is_loading(other));
+    GIANT_CHECK(f.meshes->take_woken() == std::vector<const MeshLibrary::Mesh*>{woken});
+    // A mesh resting asked for by load_later is woken, and done once it is back.
+    const MeshLibrary::Mesh* asked = f.meshes->find(world.back());
+    GIANT_CHECK(asked->resting && !f.meshes->load_later(asked->path).done);
+    while (!f.meshes->load_later(asked->path).done) {
+        f.meshes->poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    GIANT_CHECK(!asked->resting && f.meshes->load_later(asked->path).loaded.mesh == asked);
 }

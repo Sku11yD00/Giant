@@ -9,6 +9,7 @@
 #include "giant/geometry/clusters.h"
 #include "giant/geometry/mesh.h"
 #include "giant/rhi/rhi.h"
+#include "giant/core/text_files.h"
 #include "giant_test.h"
 #include "streaming.h"
 
@@ -27,8 +28,7 @@ using namespace giant::render;
 namespace {
 
 bool big_run() {
-    const char* v = std::getenv("GIANT_STREAM_STRESS");
-    return v != nullptr && v[0] == '1';
+    return giant::environment_path("GIANT_STREAM_STRESS") == "1"; // (std::getenv: MSVC calls it unsafe)
 }
 
 double mib(u64 bytes) { return static_cast<double>(bytes) / 1048576.0; }

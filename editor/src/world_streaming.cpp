@@ -527,6 +527,7 @@ void WorldStreaming::take_reads() {
             continue;
         }
         set_state(r.cell, cell, State::ready);
+        if (arriving) arriving(r.entities);
         m_ready.push_back(std::move(r));
     }
 }

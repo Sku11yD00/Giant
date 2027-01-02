@@ -1977,6 +1977,35 @@ cell's work, not the world's:
   be deleted while some cells are not loaded. Decals overlapping across a cell border draw in cell
   order, not the outliner's.
 
+
+### Meshes that rest
+
+An open world imports every mesh its list names, and each keeps its cluster copy, its laid-out
+copy for the streamer, and (once something stands on it) its collision shape: about 120 bytes a
+triangle of the whole world (`tools/mesh_memory_probe.py`: 1,600 unique rocks of 7,800 triangles,
++1.4 GB at open), whether near or not. `editor/src/mesh_keeper.h` lets the part nobody is near go:
+
+- **What is used** is found by walking the scene a slice a frame (4,096 entities), so a frame pays
+  the same whatever the world's size. Kits' pieces, prefabs' parts, scatter items and person looks
+  are held while the scene names them. Only meshes of the open world's list rest, and only plain
+  ones read from a file (`MeshLibrary::can_rest`: not skinned, assemblies, trees that chop, cuts,
+  stretches or made shapes).
+- **Resting** (`MeshLibrary::rest`): a mesh unseen for `mesh_rest_seconds` (30) and two whole walks
+  leaves the renderer (its geometry goes from RAM and the GPU), at most 4 a frame. Its library entry
+  stays with `resting` set (every pointer to it stays good; bounds, parts and looks are kept, pick
+  triangles go). The library's version does not move, so no draw list is made anew: nothing draws
+  it. Collision hears of it by `MeshLibrary::rested_since` and lets its shapes go.
+- **Waking**: a cell's file just read (`WorldStreaming::arriving`), the walk finding an entity that
+  uses it, `load_later` or `place_asset` read it again on a worker (`MeshLibrary::wake`; in play,
+  `poll(…, true)` hands over woken meshes only). Its return leaves the version as it is too: the
+  keeper marks the entities it saw waiting changed (`Scene::modify`), so only their cells are laid
+  out again and only their bodies made. `load` (import_mesh, open_world) reads a resting mesh at once,
+  as it reads one never imported.
+- **Known limits.** A woken mesh is read from its source file (imported again): a world's cluster
+  cache for every mesh is the next step, then keeping one CPU copy. An entity that comes back before
+  its mesh (an undo) draws nothing for up to a walk and a read. glibc keeps freed memory unless its
+  mmap threshold is fixed (`MALLOC_MMAP_THRESHOLD_`); measured with it, the 400-rock world at 256 m
+  falls from 2.2 to 1.76 GB as cells go.
 ## Terrain (N3 part 4)
 
 The ground is a height field (`world::Terrain`, `engine/world/include/giant/world/terrain.h`),
