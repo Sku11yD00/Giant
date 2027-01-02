@@ -1,0 +1,13 @@
+schema_version = "1.0.0"
+
+id = "giant_blockout"
+version = "1.0.0"
+name = "Giant Blockout"
+tagline = "Open a Giant blockout at true size and send finished pieces back"
+maintainer = "Giant Engine"
+type = "add-on"
+blender_version_min = "4.2.0"
+license = ["SPDX:MIT"]
+
+[permissions]
+files = "Read blockouts from, and write pieces to, the Giant project folder"

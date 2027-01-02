@@ -882,6 +882,8 @@ bool Renderer::init() {
     }
     GeometryStreamer::Budget budget;
     budget.bytes_per_frame = std::max<u64>(m_desc.stream_bytes_per_frame, 1);
+    budget.ms_per_frame = m_desc.stream_ms_per_frame;
+    budget.least_bytes_per_frame = m_desc.stream_least_bytes_per_frame;
     m_streamer->set_budget(budget);
     pipelines.compute(m_cull_reset, shaders::cull_reset_cs(), "cull: reset");
     pipelines.compute(m_cull_prepare, shaders::cull_prepare_cs(), "cull: prepare arguments");
@@ -6911,6 +6913,22 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     k.season[2] = season_place(frame.view.position.x);
     k.season[3] = season_place(frame.view.position.z);
     k.bare[0] = fallen_of(frame);
+    // Snow on what light bounces off (voxel_gi.slang's snowed_at), only where the ground is drawn snowed on and
+    // the cover map says what is open. The voxels' light goes by the map as last drawn; what is shaded after the
+    // sky by this frame's, which draws it again (below, after draw_sky).
+    const auto snow_by_map = [&] {
+        const CoverSquare& held = m_cover_square[0];
+        if (!settings.wet_surfaces || !settings.weather_cover || !frame.sky.on || !held.drawn || !m_cover.valid()) return false;
+        // (The open ground's mean share of it: sky_common.slang's snow_lies, its unevenness spread out.)
+        const float t = std::clamp((finite_in(frame.sky.snow_cover, 0.0f, 1.0f, 0.0f) - 0.08f) / 0.62f, 0.0f, 1.0f);
+        k.snow[0] = t * t * (3.0f - 2.0f * t);
+        k.snow[1] = std::bit_cast<float>(m_device.read_descriptor(m_cover));
+        k.snow[2] = static_cast<float>(held.y - frame.view.position.y);
+        k.snow_corner[0] = static_cast<float>(held.x - frame.view.position.x);
+        k.snow_corner[1] = static_cast<float>(held.z - frame.view.position.z);
+        return k.snow[0] > 0.0f;
+    };
+    snow_by_map();
     k.exposure = update_exposure(frame, lit_view);
     k.ground_light[3] = flash_seen(light.flash, k.exposure); // (common.slang ambient_light2)
     k.debug_view = static_cast<u32>(settings.debug_view);
@@ -7809,6 +7827,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // The sky (lit views): its view table, cloud shadows and clouds, before shading.
     rhi::TransientMemory sky_params{};
     const bool sky = frame.sky.on && lit_view && draw_sky(cmd, data, frame, sky_params);
+    if (sky && snow_by_map()) {
+        // (Its own copy: the voxels' light reads the first with the map as it was then.)
+        if (const rhi::TransientMemory again = cmd.upload(bytes_of_one(k)); again.data != nullptr) data.frame = again;
+    }
     if (!sky) {
         m_sky_ambient_made = false; // (not kept up: the flat colours until it is filled again)
         m_air_light_on = false;
@@ -10686,6 +10708,8 @@ void Renderer::copy_streaming_stats() {
     m_stats.resident_groups = s.resident_groups;
     m_stats.total_groups = s.total_groups;
     m_stats.streamed_in = s.loaded;
+    m_stats.streamed_bytes = s.loaded_bytes;
+    m_stats.stream_budget_bytes = s.budget_bytes;
     m_stats.evicted = s.evicted;
     m_stats.waiting = s.waiting;
     const VoxelStats& v = m_voxels->stats();

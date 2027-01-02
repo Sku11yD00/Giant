@@ -33,6 +33,7 @@
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/CollidePointResult.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
+#include <Jolt/Physics/Collision/InternalEdgeRemovingCollector.h>
 #include <Jolt/Physics/Collision/ManifoldBetweenTwoFaces.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
@@ -1087,6 +1088,108 @@ class TetherConstraint final : public JPH::TwoBodyConstraint {
 #pragma warning(pop)
 #endif
 
+namespace {
+// The round radius of what rolls and is thin for its length (a trunk, a log, a pole: a capsule, wherever
+// it sits in its body); 0 for any other shape.
+float capsule_radius(const JPH::Shape* shape) {
+    while (shape->GetSubType() == JPH::EShapeSubType::RotatedTranslated || shape->GetSubType() == JPH::EShapeSubType::OffsetCenterOfMass) {
+        shape = static_cast<const JPH::DecoratedShape*>(shape)->GetInnerShape();
+    }
+    return shape->GetSubType() == JPH::EShapeSubType::Capsule ? static_cast<const JPH::CapsuleShape*>(shape)->GetRadius() : 0.0f;
+}
+
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324) // (padded for its vector, as Jolt's own are)
+#endif
+// A height field's hits on a capsule, passed on so that the ground only ever pushes up. Jolt pushes a
+// shape out by the shortest way: a trunk that came down across a crest with its middle line under the
+// surface was pushed further down one step and up the next, and hopped there for good (a dozen of the
+// 1,300 trees of one stomp, each keeping its shadows drawn anew).
+class GroundPushesUp final : public JPH::CollideShapeCollector {
+public:
+    // `under`: how far the capsule's middle is under the surface (less than 0: over it; nothing: no ground there).
+    GroundPushesUp(JPH::CollideShapeCollector& to, JPH::Vec3Arg up, float radius, std::optional<float> under)
+        : JPH::CollideShapeCollector(to), m_to(to), m_up(up), m_radius(radius), m_under(under) {}
+    void AddHit(const JPH::CollideShapeResult& hit) override {
+        pass_on(hit);
+        UpdateEarlyOutFraction(m_to.GetEarlyOutFraction());
+    }
+
+private:
+    void pass_on(const JPH::CollideShapeResult& hit) {
+        const JPH::CollideShapeResult::Face& ground = hit.mShape2Face;
+        const float length = hit.mPenetrationAxis.Length();
+        if (ground.size() < 3 || !(length > 0.0f)) {
+            m_to.AddHit(hit);
+            return;
+        }
+        JPH::Vec3 out = (ground[1] - ground[0]).Cross(ground[2] - ground[0]).NormalizedOr(m_up);
+        if (out.Dot(m_up) < 0.0f) out = -out;
+        // How far the capsule's middle (which the hit is told from) is under this triangle's plane: past
+        // 0 is what Jolt leaves out as the ground's back. A long trunk's may be under the plane of a slope
+        // its end is in and well over the ground all the same.
+        const float behind = out.Dot(ground[0]);
+        const float under = std::min(m_under.value_or(behind), behind);
+        // The axis is the way the ground would go: out of itself where the capsule is to go further in.
+        // (Not where it is pushed aside: off the rim of a hole.)
+        const JPH::Vec3 axis = hit.mPenetrationAxis / length;
+        const bool further_in = axis.Dot(out) > 0.5f;
+        // From under the ground, only what is still in it is held, to come out on top; what just brushes
+        // it or has its middle well below is in a cellar or a tunnel: as ever, the ground is no ceiling.
+        const bool below = under > 0.0f && (!further_in || under > 2.0f * m_radius || hit.mPenetrationDepth < 0.5f * m_radius);
+        if (below && behind > 0.0f) return;
+        if (below || !further_in) {
+            m_to.AddHit(hit);
+            return;
+        }
+        // From the capsule's other side: what is left of its thickness, and at least half of it, as its
+        // middle line is at the surface or under it.
+        const float across = 2.0f * m_radius;
+        JPH::CollideShapeResult up = hit;
+        up.mPenetrationAxis = -axis;
+        up.mPenetrationDepth = std::max(across - hit.mPenetrationDepth, m_radius);
+        up.mContactPointOn1 = hit.mContactPointOn1 - across * axis;
+        for (JPH::Vec3& corner : up.mShape1Face) corner -= across * axis;
+        m_to.AddHit(up);
+    }
+
+    JPH::CollideShapeCollector& m_to;
+    JPH::Vec3 m_up;
+    float m_radius;
+    std::optional<float> m_under;
+};
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+
+// How two bodies are found touching: as Jolt does it, but for what rolls and is a capsule on a height
+// field (above; a ragdoll's bones are not: see mEnhancedInternalEdgeRemoval).
+void touch(const JPH::Body& a, const JPH::Body& b, JPH::Mat44Arg at_a, JPH::Mat44Arg at_b, JPH::CollideShapeSettings& how,
+           JPH::CollideShapeCollector& to, const JPH::ShapeFilter& filter) {
+    const bool over_ground = a.GetEnhancedInternalEdgeRemoval() && b.GetShape()->GetSubType() == JPH::EShapeSubType::HeightField;
+    const float radius = over_ground ? capsule_radius(a.GetShape()) : 0.0f;
+    if (!(radius > 0.0f)) {
+        JPH::PhysicsSystem::sDefaultSimCollideBodyVsBody(a, b, at_a, at_b, how, to, filter);
+        return;
+    }
+    how.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces; // (what has its middle just under it)
+    how.mActiveEdgeMode = JPH::EActiveEdgeMode::CollideWithAll;
+    JPH::InternalEdgeRemovingCollector seams(to, how.mInternalEdgeRemovalVertexToleranceSq);
+    std::optional<float> under;
+    const JPH::Vec3 middle = at_b.InversedRotationTranslation() * at_a.GetTranslation();
+    JPH::Vec3 surface;
+    JPH::SubShapeID part;
+    if (static_cast<const JPH::HeightFieldShape*>(b.GetShape())->ProjectOntoSurface(middle, surface, part)) {
+        under = surface.GetY() - middle.GetY();
+    }
+    GroundPushesUp up(seams, at_b.GetAxisY(), radius, under);
+    JPH::CollisionDispatch::sCollideShapeVsShape(a.GetShape(), b.GetShape(), JPH::Vec3::sOne(), JPH::Vec3::sOne(), at_a, at_b,
+                                                 JPH::SubShapeIDCreator(), JPH::SubShapeIDCreator(), how, up, filter);
+    seams.Flush();
+}
+} // namespace
+
 struct PhysicsWorld::Impl {
     explicit Impl(JobSystem& job_system, const PhysicsSettings& s)
         : settings(s), jobs(job_system),
@@ -1102,6 +1205,7 @@ struct PhysicsWorld::Impl {
         system.SetGravity(to_jolt(s.gravity));
         hits.min_impulse = s.min_hit_impulse;
         system.SetContactListener(&hits);
+        system.SetSimCollideBodyVsBody(&touch);
     }
     ~Impl() {
         // Characters (their bodies with them), then the bodies, before the

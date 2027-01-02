@@ -76,6 +76,8 @@ public:
     // handed out.
     void flush(world::Scene& scene);
     std::function<world::SceneChanges()> take_frame_changes;
+    // Run first by flush and catch_up (when set): what changed since the frame has its meshes made (follow_made_meshes).
+    std::function<void()> before_flush;
     // Whether a tree's wood has the meshes that draw it cut (MeshLibrary::Mesh::chop); none: not
     // read yet. Not set: by its name alone.
     std::function<std::optional<bool>(std::string_view mesh)> has_cut_meshes;

@@ -25,11 +25,30 @@
 #include <cmath>
 #include "placed_view.h"
 
+#include <imgui.h>
+
+#include "../model_mesh.h"
+
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace giant::editor {
+
+// Whether the pointer is over the viewport itself, not a panel or the strip.
+// (Not io.WantCaptureMouse: the handles set that for the next frame while the
+// pointer is over them. The dock space's central node lets the pointer
+// through, so no window is hovered there.)
+// Never while a menu or popup is open: the click that closes it is not a pick.
+inline bool any_popup() { return ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel); }
+inline bool over_viewport() { return !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) && !ImGui::IsAnyItemActive() && !any_popup(); }
+// A key for the viewport: wherever the keyboard focus is, unless a focused
+// item (a text field) takes that key itself.
+inline bool viewport_key(ImGuiKeyChord key) { return ImGui::Shortcut(key, ImGuiInputFlags_RouteGlobal); }
+
+// The blockout tool's options (the arrow beside it on the toolbar) and the Block card in Details (blockout_tool.cpp).
+void draw_blockout_options(ai::CommandRegistry& commands, EditorState& state);
+void add_block_card(EditorState& state);
 
 class ViewportTools {
 public:
@@ -54,6 +73,22 @@ private:
     void keys();
     void draw_drop(float view_min_x, float view_min_y, float view_max_x, float view_max_y);
     void draw_build(bool in_view);
+    // The blockout tool (ui/blockout_tool.cpp): drawing blocks and pushing the picked one's faces.
+    void draw_blockout(bool in_view);
+    bool blockout_face_press(const ImVec2& mouse); // a press on a face square of the picked block: its drag begins
+    void blockout_keys();
+    // Its modeling mode (ui/model_tool.cpp): a model's points, edges and faces picked and edited (Tab).
+    void draw_model(bool in_view);
+    void model_keys();
+    void enter_model(bool on);
+    void model_panel();
+    bool model_op(const char* op, ai::Json args);
+    // The living building picked (ui/living_tool.cpp): its outline, sizes and the squares that push its sides, its top
+    // and the whole of it; true when it took the press. Its handles stand in for the picked piece's own.
+    bool draw_living(bool in_view);
+    bool living_double_click(const ImVec2& mouse);
+    enum class LivingKey : u8 { remove, copy, vary };
+    bool living_do(LivingKey key); // false: no living building is picked as a whole
     // The grid round `centre` on the level of its height (show_grid), faded with distance.
     void draw_grid(const DVec3& centre, double step) const;
 
@@ -130,6 +165,7 @@ private:
         }
     };
     BuildLook m_build_look;
+    BuildLook m_block_look;  // the same, for the Blockout tool (level unused)
     // What finishing would build, for the words beside the pointer.
     struct BuildPlan {
         DVec3 at{1e300, 0.0, 0.0};
@@ -151,6 +187,86 @@ private:
         bool roof_edges = false;
     };
     BuildPlan m_build_plan;
+    // The blockout tool: what the mouse is doing (drawing a footprint, pulling its height, pushing a face), the
+    // surface it began on, the footprint's corners (on the plane of `m_block_from`'s height), where the height
+    // pull began (the height then and the pointer's height on the pull's plane), and the face push under way.
+    enum class BlockDo : u8 { nothing, pressed, footprint, height, face };
+    BlockDo m_block_do = BlockDo::nothing;
+    DVec3 m_block_from{}, m_block_to{};
+    float m_block_height = 3.0f;
+    double m_block_pull_from = 0.0;
+    float m_block_height_from = 3.0f;
+    world::EntityId m_face_block = 0;
+    u8 m_face = 0;            // BlockFace
+    bool m_face_extrude = false;
+    double m_face_along_from = 0.0;
+    float m_face_by = 0.0f;
+    // A living building's drag: what of it, from what it was when the drag began.
+    enum class LivingDo : u8 { nothing, side, top, move };
+    LivingDo m_living_do = LivingDo::nothing;
+    u64 m_living = 0; // the building, by id
+    usize m_living_side = 0;
+    world::Building m_living_from;
+    double m_living_along_from = 0.0;
+    DVec3 m_living_ground_from{};
+    double m_living_by = 0.0;    // how far its side or storeys are dragged
+    DVec3 m_living_moved{};      // how far the whole
+    bool m_living_screen = false; // seen nearly along its line: the pointer's way up and down the screen counts
+    float m_living_per_point = 0.0f, m_living_press_y = 0.0f;
+    double m_living_reach = 0.0; // the furthest one drag goes: a few times how far off it was taken hold of
+    world::Building m_living_shown; // what the drag makes of it (the last that could be)
+    world::Building m_living_stands; // what stands now
+    f64 m_living_shown_by = 0.0;       // the `m_living_by` that was worked out for
+    std::optional<world::Building> m_living_failed; // one that could not be made: not tried again
+    bool m_living_refused = false;
+    u64 m_living_step = 0; // the undo step this drag made (0: none yet): each of its steps is made in place of the one before
+    u64 m_living_before = 0; // the undo step before it
+    f64 m_living_again = 0.0; // when to ask again for one whose files are not read yet
+    std::string m_living_note;  // why the last was refused, beside the pointer until the next press
+    float m_living_ms = 0.0f;   // how long making it again took: a dear one is made when let go
+    bool m_living_over = false; // the pointer is on a square
+    // Makes the drag's shape in place of its step before; false: not yet (its files are on their way) or refused.
+    bool living_make(const world::Building& to, bool wing, bool last);
+    // Modeling: the entity, what is picked (by points, edges or faces), the handles' kind, and an edit being
+    // dragged out before it is made (its preview a copy of the model with the edit done).
+    enum class ModelPick : u8 { points, edges, faces };
+    enum class ModelDo : u8 { nothing, handles, extrude, inset, bevel, loop_cut, knife, box };
+    bool m_model_mode = false;
+    world::EntityId m_model_entity = 0;
+    std::string m_model_seen;            // the model's mesh when what is picked was picked
+    ModelPick m_model_pick = ModelPick::faces;
+    std::vector<u32> m_model_faces, m_model_points;
+    std::vector<ModelEdge> m_model_edges;
+    u8 m_model_handle = 0;               // 0 move, 1 turn, 2 size
+    ModelDo m_model_do = ModelDo::nothing;
+    float m_model_by = 0.0f;             // the edit dragged out: how far
+    double m_model_along_from = 0.0;
+    float m_model_mouse_from = 0.0f;
+    u32 m_model_cuts = 1;
+    bool m_model_has_a = false;          // the knife's first point
+    ModelEdge m_model_knife_a{};
+    float m_model_knife_at_a = 0.0f;
+    ImVec2 m_model_box_from{};
+    Mat4 m_model_handle_from{};          // where the handles began a drag
+    Mat4 m_model_handle_now{};
+    std::string m_model_note;            // why the last edit was not made
+    float m_model_any_colour[3] = {0.5f, 0.5f, 0.5f};  // the panel's colour picker (sRGB), and what it was last shown for
+    std::string m_model_any_colour_for;
+    // Kept between frames (model_tool.cpp): the model's edges and what of it is seen from the eye, and the last
+    // edit seen before it is made; each made again only when what it comes from changes.
+    struct ModelLook {
+        std::string mesh;
+        Vec3 eye{};
+        bool has_eye = false;
+        std::vector<ModelEdge> edges;
+        std::vector<u8> edge_seen, point_seen;
+        std::string preview_key;
+        world::Model preview;
+        std::vector<ModelEdge> preview_edges;
+        std::string preview_why;
+    };
+    ModelLook m_model_look;
+
 };
 
 } // namespace giant::editor

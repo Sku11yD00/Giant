@@ -539,3 +539,103 @@ GIANT_TEST("streaming: a copy shares the geometry's layout but loads, shows and 
     b.step();
     GIANT_CHECK(b.streamer->stats().used_bytes == 0 && b.streamer->stats().resident_groups == 0);
 }
+
+GIANT_TEST("streaming: a slow copy holds a frame's loads to its milliseconds, never under the least") {
+    Bench b(64ull << 20);
+    GIANT_CHECK(b.streamer->init());
+    GeometryStreamer::Budget budget;
+    budget.bytes_per_frame = 32ull << 20;
+    budget.ms_per_frame = 1.0;
+    budget.least_bytes_per_frame = 4096;
+    b.streamer->set_budget(budget);
+    // Fast enough: the bytes alone.
+    for (int i = 0; i < 20; ++i) b.streamer->note_copy(64ull << 20, 1.0);
+    GIANT_CHECK(b.streamer->bytes_this_frame() == budget.bytes_per_frame);
+    // A slow PC: 8 KB a millisecond (seen over a few frames, not one).
+    b.streamer->note_copy(8192, 1.0);
+    GIANT_CHECK(b.streamer->bytes_this_frame() > 8192);
+    for (int i = 0; i < 60; ++i) b.streamer->note_copy(8192, 1.0);
+    // (Rates are taken as at least 100 KB a millisecond: the least then decides, not the rate.)
+    GIANT_CHECK(b.streamer->bytes_this_frame() >= 100000 && b.streamer->bytes_this_frame() < 100100);
+    budget.least_bytes_per_frame = 200000;
+    b.streamer->set_budget(budget);
+    GIANT_CHECK(b.streamer->bytes_this_frame() == 200000);
+    // A frame's loads stay within it (the first always goes).
+    budget.least_bytes_per_frame = 4096;
+    b.streamer->set_budget(budget);
+    for (int i = 0; i < 60; ++i) b.streamer->note_copy(8192, 1.0);
+    GIANT_CHECK(b.add(0));
+    u32 frames = 0;
+    bool within = true;
+    while (b.loaded(0) < b.mesh.groups.size() && frames < 2000) {
+        b.streamer->want(0, b.all_groups());
+        b.streamer->note_copy(8192, 1.0); // (the real copies here are timed too: held slow)
+        b.step();
+        const StreamingStats& s = b.streamer->stats();
+        within = within && (s.loaded <= 1 || s.loaded_bytes <= s.budget_bytes) && s.budget_bytes <= 100000;
+        ++frames;
+    }
+    GIANT_CHECK(within && b.closed(0) && b.loaded(0) == b.mesh.groups.size());
+    // Off (0 ms): the bytes alone, however slow.
+    budget.ms_per_frame = 0.0;
+    b.streamer->set_budget(budget);
+    GIANT_CHECK(b.streamer->bytes_this_frame() == budget.bytes_per_frame);
+}
+
+GIANT_TEST("streaming: a mesh removed and added again at its id between updates gets its own table") {
+    Bench b(64ull << 20);
+    GIANT_CHECK(b.streamer->init() && b.add(0) && b.add(1));
+    b.step();
+    b.streamer->want(0, b.all_groups());
+    b.step();
+    GIANT_CHECK(b.loaded(0) == b.mesh.groups.size());
+    const u32 roots = b.loaded(1);
+    // Dirty, then gone and back before the update: it starts again, coarsest first.
+    b.streamer->want(0, b.all_groups());
+    b.streamer->remove(0);
+    GIANT_CHECK(b.add(0));
+    GIANT_CHECK(!b.streamer->ready(0));
+    b.step();
+    GIANT_CHECK(b.streamer->ready(0) && b.loaded(0) == roots && b.closed(0));
+    // Added twice without a remove (a caller's slip): the lists stay whole.
+    GIANT_CHECK(b.add(1));
+    b.step();
+    GIANT_CHECK(b.streamer->ready(1));
+    b.streamer->remove(0);
+    b.streamer->remove(1);
+    b.step();
+    GIANT_CHECK(b.streamer->stats().resident_groups == 0);
+}
+
+GIANT_TEST("streaming: culling's requests read back after a mesh's id was handed on are dropped") {
+    // The null device's request list reads back as zeros: one request is
+    // mesh 0's group 0 (a finest group, not loaded).
+    Bench b(64ull << 20);
+    GIANT_CHECK(b.streamer->init() && b.add(0));
+    b.step();
+    GIANT_CHECK(b.mesh.groups[0].depth == 0 && b.streamer->resident(0)[0] == 0);
+    const auto cull = [&] {
+        rhi::CommandList* cmd = b.device->begin_frame(nullptr);
+        b.streamer->after_cull(*cmd, 0, 0);
+        b.device->end_frame();
+    };
+    // Asked of this mesh: it loads.
+    cull();
+    b.streamer->take_gpu_requests(0, 1);
+    b.step();
+    GIANT_CHECK(b.streamer->resident(0)[0] != 0);
+    // Asked of the mesh before, whose id another took since: not loaded.
+    cull();
+    b.streamer->remove(0);
+    GIANT_CHECK(b.add(0));
+    b.step();
+    GIANT_CHECK(b.streamer->ready(0) && b.streamer->resident(0)[0] == 0);
+    b.streamer->take_gpu_requests(0, 1);
+    b.step();
+    GIANT_CHECK(b.streamer->resident(0)[0] == 0);
+    // Asked of it after: it loads.
+    cull();
+    b.streamer->take_gpu_requests(0, 1);
+    b.step();
+    GIANT_CHECK(b.streamer->resident(0)[0] != 0 && b.closed(0));
+}
