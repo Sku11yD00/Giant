@@ -7,10 +7,13 @@
 #include "giant/core/types.h"
 #include "giant/world/scene.h"
 
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <variant>
+#include <vector>
 
 namespace giant::world {
 
@@ -77,4 +80,50 @@ float routine_entry_ends(const Routine& routine, usize entry);
 // Whether `tag` may be a place's tag: 1 to k_max_tag_bytes of a-z, 0-9 and _.
 bool place_tag_ok(std::string_view tag);
 
+// --- Groups (scene.h Group) ---------------------------------------------------
+
+// A person's seed given none: its id, well mixed (what create_people and spawns give).
+u32 person_seed(PersonId id);
+// What is wrong with a group (its own fields alone), or nothing: its name, colour, feelings (each
+// -100 to 100, another group each once, never itself), its looks (1 or more), routines and
+// behaviours (each once, weights over 0 to 1000) and its spawns (names each once, counts, places).
+std::optional<std::string> check_group(const Group& group);
+// What is wrong among the groups and what they name, or nothing: more than a scene keeps, a name
+// had twice, a relation to a group, a look, routine or behaviour that is not there, a person's
+// group that is not there. (Each one's own fields are check_group's: not looked at here.)
+std::optional<std::string> check_groups(std::span<const Group> groups, std::span<const PersonLook> looks,
+                                        std::span<const Routine> routines, std::span<const Behaviour> behaviours,
+                                        std::span<const Person> people);
+const Group* find_group(std::span<const Group> groups, std::string_view name);
+// How `from` feels about `to` (-100 to 100): 100 for itself, what it lists, else 0 (and 0 when
+// either is "" or `from` is not there). A scan by name: fine for rules and tools, not per pair of
+// people every frame (build a table by group number for that). Not the same both ways unless set so.
+float group_relation(std::span<const Group> groups, std::string_view from, std::string_view to);
+// What a feeling means for what one does on meeting the other: at or under k_enemy_at an enemy
+// (attacks on sight), over k_ally_over an ally (helps), else neutral (leaves it be).
+enum class GroupStance : u8 { enemy, neutral, ally };
+constexpr float k_enemy_at = -50.0f;
+constexpr float k_ally_over = 20.0f;
+constexpr GroupStance group_stance(float relation) {
+    return relation <= k_enemy_at ? GroupStance::enemy : relation > k_ally_over ? GroupStance::ally : GroupStance::neutral;
+}
+// One of the shares by weight, from a roll (any u32: the same roll, the same one); null for none.
+const GroupShare* pick_share(std::span<const GroupShare> shares, u32 roll);
+// "<group> <number>", the group's name cut to fit k_max_name_bytes (never within a character).
+std::string group_member_name(std::string_view group, u64 number);
+// The people a spawn makes (`count` of them, ids from `first_id` rising, named from
+// `first_number` on), or what is wrong (no place with its tag, too many, ids run out). Each
+// member's look, routine and behaviour are picked by weight from its seed (person_seed of its
+// id), so a member has them whatever else is made; where it stands from `seed` and its number
+// (a disc of the spawn's radius about its centre, or in turn at each place with its tag, within
+// 0.8 of the place's radius, its home that place, facing its way). `ground` (when given) says
+// the ground's height at x, z for a spread in the open (none: the centre's height is kept); at
+// tagged places the place's own height is kept. A group check_group refuses, or a member
+// check_person would refuse (as past the world's edge), is an error. Radius 0 puts all on one spot.
+std::variant<std::vector<Person>, std::string> group_spawn_people(const Group& group, const GroupSpawn& spawn,
+                                                                  std::span<const Place> places, PersonId first_id,
+                                                                  u64 first_number, u32 seed, u32 count,
+                                                                  const std::function<std::optional<double>(double, double)>& ground = {});
+
 } // namespace giant::world
+

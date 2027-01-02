@@ -776,7 +776,7 @@ Scene::Scene(const Scene& other)
       languages(other.languages), languages_revision(other.languages_revision), ui_fonts(other.ui_fonts), ui_fonts_revision(other.ui_fonts_revision), triggers(other.triggers), uses(other.uses), nav_links(other.nav_links),
       water(other.water), places(other.places),
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
-      routines(other.routines), behaviours(other.behaviours), routes(other.routes),
+      routines(other.routines), behaviours(other.behaviours), groups(other.groups), routes(other.routes),
       particle_looks(other.particle_looks), effects(other.effects), cutscenes(other.cutscenes),
       sound_emitters(other.sound_emitters), reverb_zones(other.reverb_zones), look_zones(other.look_zones), building_sets(other.building_sets), weather_zones(other.weather_zones), weather_everywhere(other.weather_everywhere), weather_on_lens(other.weather_on_lens), icicles(other.icicles),
       m_character_animations(other.m_character_animations),
@@ -791,7 +791,7 @@ Scene::Scene(Scene&& other) noexcept
       camera_rigs(std::move(other.camera_rigs)), key_binds(std::move(other.key_binds)), languages(std::move(other.languages)), languages_revision(other.languages_revision), ui_fonts(std::move(other.ui_fonts)), ui_fonts_revision(other.ui_fonts_revision), triggers(std::move(other.triggers)), uses(std::move(other.uses)), nav_links(std::move(other.nav_links)),
       water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
       people(std::move(other.people)), next_person_id(other.next_person_id),
-      routines(std::move(other.routines)), behaviours(std::move(other.behaviours)), routes(std::move(other.routes)),
+      routines(std::move(other.routines)), behaviours(std::move(other.behaviours)), groups(std::move(other.groups)), routes(std::move(other.routes)),
       particle_looks(std::move(other.particle_looks)),
       effects(std::move(other.effects)), cutscenes(std::move(other.cutscenes)),
       sound_emitters(std::move(other.sound_emitters)), reverb_zones(std::move(other.reverb_zones)), look_zones(std::move(other.look_zones)), building_sets(std::move(other.building_sets)), weather_zones(std::move(other.weather_zones)), weather_everywhere(other.weather_everywhere), weather_on_lens(other.weather_on_lens), icicles(other.icicles), m_character_animations(std::move(other.m_character_animations)),
@@ -858,6 +858,7 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         next_person_id = other.next_person_id;
         routines = std::move(other.routines);
         behaviours = std::move(other.behaviours);
+        groups = std::move(other.groups);
         routes = std::move(other.routes);
         particle_looks = std::move(other.particle_looks);
         effects = std::move(other.effects);
@@ -2613,13 +2614,15 @@ Json person_looks_json(std::span<const PersonLook> looks) {
 
 // People are many (tens of thousands), so each is a row, not an object:
 // [id, name, look, home, x, y, z, yaw, seed], its routine after for one that has one, and its
-// behaviour after that for one that has one (its routine then "" when it has none).
+// behaviour after that for one that has one (its routine then "" when it has none), and its group
+// after that for one in a group (its routine and behaviour then "" when it has none).
 Json people_json(std::span<const Person> people, PersonId next_person_id) {
     Json list = Json::array();
     for (const Person& p : people) {
         list.push_back(Json::array({p.id, p.name, p.look, p.home, p.position.x, p.position.y, p.position.z, p.yaw, p.seed}));
-        if (!p.routine.empty() || !p.behaviour.empty()) list.back().push_back(p.routine);
-        if (!p.behaviour.empty()) list.back().push_back(p.behaviour);
+        if (!p.routine.empty() || !p.behaviour.empty() || !p.group.empty()) list.back().push_back(p.routine);
+        if (!p.behaviour.empty() || !p.group.empty()) list.back().push_back(p.behaviour);
+        if (!p.group.empty()) list.back().push_back(p.group);
     }
     return {{"next_id", next_person_id}, {"list", std::move(list)}};
 }
@@ -2686,6 +2689,41 @@ Json behaviours_json(std::span<const Behaviour> behaviours) {
             states.push_back(std::move(state));
         }
         out.push_back({{"name", b.name}, {"states", std::move(states)}});
+    }
+    return out;
+}
+
+// The groups (only what differs from a group as made is written, but a spawn's
+// place and size, and each share's weight).
+Json shares_json(const std::vector<GroupShare>& shares) {
+    Json out = Json::array();
+    for (const GroupShare& s : shares) out.push_back({{"name", s.name}, {"weight", s.weight}});
+    return out;
+}
+Json groups_json(std::span<const Group> groups) {
+    Json out = Json::array();
+    for (const Group& g : groups) {
+        Json group = {{"name", g.name}, {"color", vec3_json(g.color)}, {"looks", shares_json(g.looks)}};
+        if (g.player != 0.0f) group["player"] = g.player;
+        if (!g.relations.empty()) {
+            Json relations = Json::array();
+            for (const GroupRelation& r : g.relations) relations.push_back({{"group", r.group}, {"value", r.value}});
+            group["relations"] = std::move(relations);
+        }
+        if (!g.routines.empty()) group["routines"] = shares_json(g.routines);
+        if (!g.behaviours.empty()) group["behaviours"] = shares_json(g.behaviours);
+        if (!g.spawns.empty()) {
+            Json spawns = Json::array();
+            for (const GroupSpawn& sp : g.spawns) {
+                Json spawn = {{"name", sp.name}, {"count", sp.count}, {"centre", dvec3_json(sp.centre)}, {"radius", sp.radius}};
+                if (!sp.tag.empty()) spawn["tag"] = sp.tag;
+                if (!sp.routines.empty()) spawn["routines"] = shares_json(sp.routines);
+                if (!sp.behaviours.empty()) spawn["behaviours"] = shares_json(sp.behaviours);
+                spawns.push_back(std::move(spawn));
+            }
+            group["spawns"] = std::move(spawns);
+        }
+        out.push_back(std::move(group));
     }
     return out;
 }
@@ -3143,6 +3181,7 @@ std::string save_scene(const Scene& scene) {
     }
     write_people(out, scene.places, scene.person_looks, scene.routines, scene.people, scene.next_person_id);
     if (!scene.behaviours.empty()) out["behaviours"] = behaviours_json(scene.behaviours);
+    if (!scene.groups.empty()) out["groups"] = groups_json(scene.groups);
     write_routes(out, scene.routes);
     if (!scene.particle_looks.empty()) {
         out["particle_looks"] = particle_looks_json(scene.particle_looks);
@@ -5338,13 +5377,20 @@ void read_people(Reader& root, std::vector<Place>& places, std::vector<PersonLoo
             const std::string path = "people.list[" + std::to_string(i) + "]";
             const auto number = [&](usize k) { return row[k].is_number() && std::isfinite(row[k].get<double>()); };
             const auto whole = [&](usize k) { return row[k].is_number_unsigned() && row[k].get<u64>() <= 0xffffffffu; };
-            if (!row.is_array() || row.size() < 9 || row.size() > 11 || !whole(0) || !row[1].is_string() ||
+            if (!row.is_array() || row.size() < 9 || row.size() > 12 || !whole(0) || !row[1].is_string() ||
                 !row[2].is_string() || !row[3].is_string() || !number(4) || !number(5) || !number(6) || !number(7) ||
                 !whole(8) || (row.size() >= 10 && !row[9].is_string()) ||
                 (row.size() == 10 && row[9].get_ref<const std::string&>().empty()) ||
-                (row.size() == 11 && (!row[10].is_string() || row[10].get_ref<const std::string&>().empty()))) {
+                (row.size() >= 11 && !row[10].is_string()) ||
+                (row.size() == 11 && row[10].get_ref<const std::string&>().empty()) ||
+                (row.size() == 12 && (!row[11].is_string() || row[11].get_ref<const std::string&>().empty()))) {
                 error = path + " must be [id, name, look, home, x, y, z, yaw, seed], or those and its routine's name, or "
-                               "those, its routine's name (\"\" for none) and its behaviour's name";
+                               "those, its routine's name (\"\" for none) and its behaviour's name, or those (each \"\" for none) "
+                               "and its group's name";
+                return;
+            }
+            if (of_mod && row.size() == 12) { // (a mod world keeps no groups to name)
+                error = path + ": a mod's people have no group";
                 return;
             }
             Person p;
@@ -5361,7 +5407,8 @@ void read_people(Reader& root, std::vector<Place>& places, std::vector<PersonLoo
             p.yaw = static_cast<float>(yaw);
             p.seed = row[8].get<u32>();
             if (row.size() >= 10) p.routine = row[9].get<std::string>();
-            if (row.size() == 11) p.behaviour = row[10].get<std::string>();
+            if (row.size() >= 11) p.behaviour = row[10].get<std::string>();
+            if (row.size() == 12) p.group = row[11].get<std::string>();
             if (const auto bad = check_person(p)) {
                 error = path + ": " + *bad;
                 return;
@@ -5493,6 +5540,104 @@ void read_behaviours(Reader& root, std::vector<Behaviour>& behaviours, std::span
     }
     if (!error.empty()) return;
     if (const auto bad = check_behaviours(behaviours, people)) error = "behaviours: " + *bad;
+}
+
+
+// A list of shares under `key` (absent: none), each checked by check_group later.
+bool read_shares(Reader& r, const char* key, const std::string& path, std::vector<GroupShare>& out, std::string& error) {
+    const Json* list = r.get(key, false);
+    if (list == nullptr) return true;
+    if (!list->is_array() || list->size() > k_max_group_shares) {
+        error = path + "." + key + " must be a list of at most " + std::to_string(k_max_group_shares);
+        return false;
+    }
+    for (usize i = 0; i < list->size(); ++i) {
+        Reader e((*list)[i], path + "." + key + "[" + std::to_string(i) + "]", error);
+        GroupShare share;
+        e.string("name", share.name, true, k_max_name_bytes);
+        e.number("weight", share.weight, 0.0, 1000.0);
+        e.finish();
+        if (!error.empty()) return false;
+        out.push_back(std::move(share));
+    }
+    return true;
+}
+
+// The groups' key of a scene or a world index (after the people, looks, routines and behaviours
+// are read: what a group or a person names must be there), each checked alone and then together.
+void read_groups(Reader& root, std::vector<Group>& groups, std::span<const PersonLook> looks, std::span<const Routine> routines,
+                 std::span<const Behaviour> behaviours, std::span<const Person> people, std::string& error) {
+    if (!root.ok() || !error.empty()) return;
+    if (const Json* list = root.get("groups", false); list != nullptr && root.ok()) {
+        if (!list->is_array() || list->size() > k_max_groups) {
+            root.fail("groups", "must be an array of at most " + std::to_string(k_max_groups));
+            return;
+        }
+        for (usize i = 0; i < list->size(); ++i) {
+            const std::string path = "groups[" + std::to_string(i) + "]";
+            Reader r((*list)[i], path, error);
+            Group group;
+            r.string("name", group.name, true, k_max_name_bytes);
+            r.vec3("color", group.color, 0.0, 1.0);
+            r.number("player", group.player, -k_most_relation, k_most_relation);
+            const Json* relations = r.get("relations", false);
+            if (!read_shares(r, "looks", path, group.looks, error) || !read_shares(r, "routines", path, group.routines, error) ||
+                !read_shares(r, "behaviours", path, group.behaviours, error)) {
+                return;
+            }
+            const Json* spawns = r.get("spawns", false);
+            r.finish();
+            if (!error.empty()) return;
+            if (relations != nullptr) {
+                if (!relations->is_array() || relations->size() >= k_max_groups) {
+                    error = path + ".relations must be a list of at most " + std::to_string(k_max_groups - 1);
+                    return;
+                }
+                for (usize k = 0; k < relations->size(); ++k) {
+                    Reader e((*relations)[k], path + ".relations[" + std::to_string(k) + "]", error);
+                    GroupRelation relation;
+                    e.string("group", relation.group, true, k_max_name_bytes);
+                    e.number("value", relation.value, -k_most_relation, k_most_relation);
+                    e.finish();
+                    if (!error.empty()) return;
+                    group.relations.push_back(std::move(relation));
+                }
+            }
+            if (spawns != nullptr) {
+                if (!spawns->is_array() || spawns->size() > k_max_group_spawns) {
+                    error = path + ".spawns must be a list of at most " + std::to_string(k_max_group_spawns);
+                    return;
+                }
+                for (usize k = 0; k < spawns->size(); ++k) {
+                    const std::string spawn_path = path + ".spawns[" + std::to_string(k) + "]";
+                    Reader e((*spawns)[k], spawn_path, error);
+                    GroupSpawn spawn;
+                    e.string("name", spawn.name, true, k_max_tag_bytes);
+                    i32 count = 0;
+                    e.integer("count", count, 1, static_cast<i32>(k_max_spawned));
+                    spawn.count = static_cast<u32>(count);
+                    if (e.get("count", true) == nullptr) return;
+                    e.vec3("centre", spawn.centre, -1e8, 1e8);
+                    e.number("radius", spawn.radius, 0.0, 100000.0);
+                    e.string("tag", spawn.tag, false, k_max_tag_bytes);
+                    if (!read_shares(e, "routines", spawn_path, spawn.routines, error) ||
+                        !read_shares(e, "behaviours", spawn_path, spawn.behaviours, error)) {
+                        return;
+                    }
+                    e.finish();
+                    if (!error.empty()) return;
+                    group.spawns.push_back(std::move(spawn));
+                }
+            }
+            if (const auto bad = check_group(group)) {
+                error = path + ": " + *bad;
+                return;
+            }
+            groups.push_back(std::move(group));
+        }
+    }
+    if (!error.empty()) return;
+    if (const auto bad = check_groups(groups, looks, routines, behaviours, people)) error = "groups: " + *bad;
 }
 
 // The routes' key of a scene or a world index, each row checked alone and
@@ -7078,6 +7223,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     read_water(root, scene.water, error);
     read_people(root, scene.places, scene.person_looks, scene.routines, scene.people, scene.next_person_id, error);
     read_behaviours(root, scene.behaviours, scene.people, error);
+    read_groups(root, scene.groups, scene.person_looks, scene.routines, scene.behaviours, scene.people, error);
     read_routes(root, scene.routes, error);
     read_particle_looks(root, scene.particle_looks, error);
     read_effects(root, scene.effects, error);
@@ -7245,6 +7391,7 @@ std::string save_world_index(const WorldIndex& world) {
     }
     write_people(out, world.places, world.person_looks, world.routines, world.people, world.next_person_id);
     if (!world.behaviours.empty()) out["behaviours"] = behaviours_json(world.behaviours);
+    if (!world.groups.empty()) out["groups"] = groups_json(world.groups);
     write_routes(out, world.routes);
     if (!world.particle_looks.empty()) {
         out["particle_looks"] = particle_looks_json(world.particle_looks);
@@ -7349,6 +7496,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
     read_water(root, world.water, error);
     read_people(root, world.places, world.person_looks, world.routines, world.people, world.next_person_id, error);
     read_behaviours(root, world.behaviours, world.people, error);
+    read_groups(root, world.groups, world.person_looks, world.routines, world.behaviours, world.people, error);
     read_routes(root, world.routes, error);
     read_particle_looks(root, world.particle_looks, error);
     read_effects(root, world.effects, error);

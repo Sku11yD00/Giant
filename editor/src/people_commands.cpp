@@ -30,6 +30,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace giant::editor {
@@ -44,6 +45,7 @@ using world::PersonId;
 using world::PersonLook;
 using world::Place;
 using world::Behaviour;
+using world::Group;
 using world::Routine;
 
 constexpr usize k_most_a_call = 4096; // people made or removed by one command
@@ -172,6 +174,28 @@ Json behaviour_json(const Behaviour& b, usize people) {
     return {{"name", b.name}, {"states", std::move(states)}, {"people", people}};
 }
 
+// The shares as commands give and take them.
+Json shares_json(const std::vector<world::GroupShare>& shares) {
+    Json out = Json::array();
+    for (const world::GroupShare& s : shares) out.push_back({{"name", s.name}, {"weight", s.weight}});
+    return out;
+}
+// A group as commands give and take it (what set_group is given it takes back, but for `people`).
+Json group_json(const Group& g, usize people) {
+    Json relations = Json::array();
+    for (const world::GroupRelation& r : g.relations) relations.push_back({{"group", r.group}, {"value", r.value}});
+    Json spawns = Json::array();
+    for (const world::GroupSpawn& s : g.spawns) {
+        Json spawn = {{"name", s.name}, {"count", s.count}, {"centre", point_json(s.centre)}, {"radius", s.radius},
+                      {"routines", shares_json(s.routines)}, {"behaviours", shares_json(s.behaviours)}};
+        if (!s.tag.empty()) spawn["tag"] = s.tag;
+        spawns.push_back(std::move(spawn));
+    }
+    return {{"name", g.name}, {"color", Json::array({g.color.x, g.color.y, g.color.z})}, {"player", g.player},
+            {"relations", std::move(relations)}, {"looks", shares_json(g.looks)}, {"routines", shares_json(g.routines)},
+            {"behaviours", shares_json(g.behaviours)}, {"spawns", std::move(spawns)}, {"people", people}};
+}
+
 // The travel's clock brought up to the physics' now (a command between frames: time stepped on
 // by step_physics, or the simulation started or stopped, since the last frame counts).
 void sync_travel(EditorState& state) {
@@ -198,7 +222,7 @@ Json person_json(const Person& p, const PeopleState* people = nullptr, const wor
                  const PeopleTravel* travel = nullptr, const PeopleRoutines* routines = nullptr,
                  const PeopleSenses* senses = nullptr, const EditorState* state = nullptr) {
     Json j = {{"id", p.id},     {"name", p.name}, {"look", p.look}, {"home", p.home}, {"routine", p.routine}, {"behaviour", p.behaviour},
-              {"position", point_json(p.position)}, {"yaw", p.yaw},   {"seed", p.seed}};
+              {"group", p.group}, {"position", point_json(p.position)}, {"yaw", p.yaw},   {"seed", p.seed}};
     if (scene != nullptr) {
         const world::EntityId entity = people != nullptr ? people->entity_of(*scene, p.id) : 0;
         j["entity"] = entity != 0 ? Json(entity) : Json(nullptr);
@@ -289,6 +313,7 @@ struct PeopleChange {
     Edit<PersonLook> look;
     Edit<Routine> routine;
     Edit<Behaviour> behaviour;
+    Edit<Group> group;
     std::vector<Person> out, in; // ids rising
     // The scene's next id after it (0: as it was). Undoing never gives an
     // id back: a save made meanwhile may hold the person it was.
@@ -314,7 +339,11 @@ public:
         m_behaviours.reserve(scene.behaviours.size());
         for (const Behaviour& b : scene.behaviours) m_behaviours.push_back(b.name);
         std::sort(m_behaviours.begin(), m_behaviours.end());
+        m_groups.reserve(scene.groups.size());
+        for (const Group& g : scene.groups) m_groups.push_back(g.name);
+        std::sort(m_groups.begin(), m_groups.end());
     }
+    bool has_group(std::string_view name) const { return std::binary_search(m_groups.begin(), m_groups.end(), name); }
     bool has_look(std::string_view name) const { return std::binary_search(m_looks.begin(), m_looks.end(), name); }
     bool has_routine(std::string_view name) const { return std::binary_search(m_routines.begin(), m_routines.end(), name); }
     bool has_behaviour(std::string_view name) const { return std::binary_search(m_behaviours.begin(), m_behaviours.end(), name); }
@@ -325,7 +354,7 @@ public:
     }
 
 private:
-    std::vector<std::string_view> m_looks, m_routines, m_behaviours;
+    std::vector<std::string_view> m_looks, m_routines, m_behaviours, m_groups;
     std::vector<std::pair<std::string_view, const Place*>> m_places;
 };
 
@@ -336,6 +365,7 @@ public:
     bool has_look(std::string_view name) const { return world::find_person_look(m_scene.person_looks, name) != nullptr; }
     bool has_routine(std::string_view name) const { return world::find_routine(m_scene.routines, name) != nullptr; }
     bool has_behaviour(std::string_view name) const { return world::find_behaviour(m_scene.behaviours, name) != nullptr; }
+    bool has_group(std::string_view name) const { return world::find_group(m_scene.groups, name) != nullptr; }
     const Place* place(std::string_view name) const { return world::find_place(m_scene.places, name); }
 
 private:
@@ -398,12 +428,14 @@ void swap_people(world::Scene& scene, const std::vector<Person>& out, const std:
             if (!p.home.empty() && names->place(p.home) == nullptr) p.home = now->home;
             if (!p.routine.empty() && !names->has_routine(p.routine)) p.routine = now->routine;
             if (!p.behaviour.empty() && !names->has_behaviour(p.behaviour)) p.behaviour = now->behaviour;
+            if (!p.group.empty() && !names->has_group(p.group)) p.group = now->group;
         }
         if (!names->has_look(p.look)) return;
         next.push_back(p);
         if (!p.home.empty() && names->place(p.home) == nullptr) next.back().home.clear();
         if (!p.routine.empty() && !names->has_routine(p.routine)) next.back().routine.clear();
         if (!p.behaviour.empty() && !names->has_behaviour(p.behaviour)) next.back().behaviour.clear();
+        if (!p.group.empty() && !names->has_group(p.group)) next.back().group.clear();
     };
     usize o = 0, i = 0;
     for (Person& p : people) {
@@ -418,6 +450,56 @@ void swap_people(world::Scene& scene, const std::vector<Person>& out, const std:
     }
     while (i < in.size()) put(in[i++], nullptr);
     people = std::move(next);
+}
+
+// What a group's lists name: a look, a routine or a behaviour.
+enum class ListedBy : u8 { look, routine, behaviour };
+// The first group that lists it (by name: its looks, its or its spawns' routines or behaviours), or null.
+const Group* listed_by_group(const world::Scene& scene, ListedBy kind, const std::string& name) {
+    const auto in = [&](const std::vector<world::GroupShare>& shares) {
+        return std::any_of(shares.begin(), shares.end(), [&](const world::GroupShare& s) { return s.name == name; });
+    };
+    for (const Group& g : scene.groups) {
+        switch (kind) {
+        case ListedBy::look:
+            if (in(g.looks)) return &g;
+            break;
+        case ListedBy::routine:
+            if (in(g.routines) || std::any_of(g.spawns.begin(), g.spawns.end(), [&](const world::GroupSpawn& s) { return in(s.routines); })) return &g;
+            break;
+        case ListedBy::behaviour:
+            if (in(g.behaviours) || std::any_of(g.spawns.begin(), g.spawns.end(), [&](const world::GroupSpawn& s) { return in(s.behaviours); })) return &g;
+            break;
+        }
+    }
+    return nullptr;
+}
+// The groups' lists name `to` where they named `from`.
+void follow_in_groups(world::Scene& scene, ListedBy kind, const std::string& from, const std::string& to) {
+    const auto follow = [&](std::vector<world::GroupShare>& shares) {
+        for (world::GroupShare& s : shares) {
+            if (s.name == from) s.name = to;
+        }
+    };
+    for (Group& g : scene.groups) {
+        switch (kind) {
+        case ListedBy::look: follow(g.looks); break;
+        case ListedBy::routine:
+            follow(g.routines);
+            for (world::GroupSpawn& s : g.spawns) follow(s.routines);
+            break;
+        case ListedBy::behaviour:
+            follow(g.behaviours);
+            for (world::GroupSpawn& s : g.spawns) follow(s.behaviours);
+            break;
+        }
+    }
+}
+// Why one a group lists cannot be taken out, or nothing.
+std::string listed_refusal(const world::Scene& scene, ListedBy kind, const std::string& name, const char* what) {
+    const Group* g = listed_by_group(scene, kind, name);
+    if (g == nullptr) return {};
+    return "the group \"" + g->name + "\" lists the " + what + " \"" + name + "\": take it out of the group (set_group) first";
 }
 
 void apply(world::Scene& scene, const PeopleChange& change, bool forward) {
@@ -436,10 +518,49 @@ void apply(world::Scene& scene, const PeopleChange& change, bool forward) {
             for (world::BehaviourState& s : b.states) follow(s.does);
         }
     }
-    apply(scene.person_looks, change.look, forward, world::k_max_person_looks, scene.people, &Person::look);
-    apply(scene.routines, change.routine, forward, world::k_max_routines, scene.people, &Person::routine);
-    apply(scene.behaviours, change.behaviour, forward, world::k_max_behaviours, scene.people, &Person::behaviour);
-    swap_people(scene, forward ? change.out : change.in, forward ? change.in : change.out);
+    // A look, routine or behaviour a group lists is not taken out (as one people have); given
+    // another name, the groups that list it follow.
+    const auto edit_listed = [&](auto& list, const auto& edit, usize most, std::string Person::*of, ListedBy kind) {
+        if (!edit.any) return;
+        const auto& from = forward ? edit.before : edit.after;
+        const auto& to = forward ? edit.after : edit.before;
+        if (from && !to && listed_by_group(scene, kind, from->name) != nullptr) return;
+        if (apply(list, edit, forward, most, scene.people, of)) follow_in_groups(scene, kind, from->name, to->name);
+    };
+    edit_listed(scene.person_looks, change.look, world::k_max_person_looks, &Person::look, ListedBy::look);
+    edit_listed(scene.routines, change.routine, world::k_max_routines, &Person::routine, ListedBy::routine);
+    edit_listed(scene.behaviours, change.behaviour, world::k_max_behaviours, &Person::behaviour, ListedBy::behaviour);
+    // A group taken out with its members: they go first (a group people are in is never taken out).
+    const bool group_goes = change.group.any && !(forward ? change.group.after : change.group.before);
+    if (group_goes) {
+        // Someone else still in it (put there outside the history): none of it is done, not half.
+        const std::string& gone = forward ? change.group.before->name : change.group.after->name;
+        const std::vector<Person>& leaving = forward ? change.out : change.in;
+        const bool others = std::any_of(scene.people.begin(), scene.people.end(), [&](const Person& p) {
+            return p.group == gone && std::none_of(leaving.begin(), leaving.end(), [&](const Person& l) { return l.id == p.id; });
+        });
+        if (others) return;
+    }
+    if (group_goes) swap_people(scene, forward ? change.out : change.in, forward ? change.in : change.out);
+    if (apply(scene.groups, change.group, forward, world::k_max_groups, scene.people, &Person::group)) {
+        // Others feel about it as before.
+        const std::string& from = forward ? change.group.before->name : change.group.after->name;
+        const std::string& to = forward ? change.group.after->name : change.group.before->name;
+        for (Group& g : scene.groups) {
+            for (world::GroupRelation& r : g.relations) {
+                if (r.group == from) r.group = to;
+            }
+        }
+    } else if (group_goes) {
+        // Taken out: others no longer list it.
+        const std::string& gone = forward ? change.group.before->name : change.group.after->name;
+        if (world::find_group(scene.groups, gone) == nullptr) {
+            for (Group& g : scene.groups) {
+                std::erase_if(g.relations, [&](const world::GroupRelation& r) { return r.group == gone; });
+            }
+        }
+    }
+    if (!group_goes) swap_people(scene, forward ? change.out : change.in, forward ? change.in : change.out);
     if (forward) scene.next_person_id = std::max(scene.next_person_id, change.next_after);
 }
 
@@ -485,6 +606,8 @@ std::string apply_person(const Json& args, const Known& names, Person& p, bool f
     if (!p.behaviour.empty() && !names.has_behaviour(p.behaviour)) {
         return "no behaviour named \"" + p.behaviour + "\" (set_behaviour makes one)";
     }
+    if (args.contains("group")) p.group = args["group"].get<std::string>();
+    if (!p.group.empty() && !names.has_group(p.group)) return "no group named \"" + p.group + "\" (set_group makes one)";
     if (!names.has_look(p.look)) return "no person look named \"" + p.look + "\" (set_person_look makes one)";
     const Place* home = p.home.empty() ? nullptr : names.place(p.home);
     if (!p.home.empty() && home == nullptr) return "no place named \"" + p.home + "\" (create_place makes one)";
@@ -502,13 +625,7 @@ std::string apply_person(const Json& args, const Known& names, Person& p, bool f
 }
 
 // A seed for a person given none: its id, well mixed.
-u32 seed_of(PersonId id) {
-    u32 x = id * 0x9e3779b9u;
-    x ^= x >> 16;
-    x *= 0x85ebca6bu;
-    x ^= x >> 13;
-    return x;
-}
+u32 seed_of(PersonId id) { return world::person_seed(id); }
 
 bool near_enough(const DVec3& a, const DVec3& b, double within) {
     const double dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
@@ -524,6 +641,8 @@ Json person_properties() {
                          {"description", "A routine's name: what it does through the day (set_routine; \"\" for none)."}}},
             {"behaviour", {{"type", "string"}, {"maxLength", world::k_max_name_bytes},
                            {"description", "A behaviour's name: what it does as things happen to it (set_behaviour; \"\" for none)."}}},
+            {"group", {{"type", "string"}, {"maxLength", world::k_max_name_bytes},
+                       {"description", "A group's name: who it belongs with (set_group; \"\" for none)."}}},
             {"position", point_schema("Where it starts, metres (a new person given none starts at its home).")},
             {"yaw", yaw_schema("Degrees (a new person given no position faces its home's way; else 0).")},
             {"seed", {{"type", "integer"}, {"minimum", 0}, {"maximum", 4294967295.0},
@@ -764,6 +883,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
                  return CommandResult::failure(std::to_string(people) + " people have the look \"" + name +
                                                "\": give them another (set_person) or remove them first");
              }
+             if (std::string bad = listed_refusal(state.scene, ListedBy::look, name, "look"); !bad.empty()) return CommandResult::failure(bad);
              PeopleChange change;
              change.look = {true, index, looks[index], std::nullopt};
              commit(state, context, std::move(change));
@@ -875,6 +995,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
                  return CommandResult::failure(std::to_string(people) + " people have the routine \"" + name +
                                                "\": give them another (set_person) or remove them first");
              }
+             if (std::string bad = listed_refusal(state.scene, ListedBy::routine, name, "routine"); !bad.empty()) return CommandResult::failure(bad);
              PeopleChange change;
              change.routine = {true, static_cast<usize>(had - routines.data()), *had, std::nullopt};
              commit(state, context, std::move(change));
@@ -1050,6 +1171,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
                  return CommandResult::failure(std::to_string(people) + " people have the behaviour \"" + name +
                                                "\": give them another (set_person) or remove them first");
              }
+             if (std::string bad = listed_refusal(state.scene, ListedBy::behaviour, name, "behaviour"); !bad.empty()) return CommandResult::failure(bad);
              PeopleChange change;
              change.behaviour = {true, static_cast<usize>(had - behaviours.data()), *had, std::nullopt};
              commit(state, context, std::move(change));
@@ -1109,6 +1231,321 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
                  oldest = routines.changes_from();
              }
              return CommandResult::success({{"events", std::move(list)}, {"after", after}, {"latest", latest}, {"oldest", oldest}});
+         }});
+
+    // --- Groups ---------------------------------------------------------------
+    const Json share_schema = object_schema({"name"}, {{"name", name_schema("A look's, routine's or behaviour's name, each once in the list.")},
+                                                       {"weight", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 1000},
+                                                                   {"description", "How likely, over the list's sum (default 1)."}}}});
+    const auto shares_schema = [&share_schema](const char* description) {
+        return Json{{"type", "array"}, {"maxItems", world::k_max_group_shares}, {"items", share_schema}, {"description", description}};
+    };
+    const Json spawn_properties = {
+        {"count", {{"type", "integer"}, {"minimum", 1}, {"maximum", world::k_max_spawned}, {"description", "Members it makes (default 10)."}}},
+        {"centre", point_schema("The middle of where they are made, metres (default 0, 0, 0).")},
+        {"radius", {{"type", "number"}, {"minimum", 0}, {"maximum", 100000},
+                    {"description", "Metres: a ring this wide about `centre`; with `tag`, only places this near it (0: any; "
+                                    "default 10, or 0 with a tag)."}}},
+        {"tag", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_tag_bytes},
+                 {"description", "Made at the places with this tag (a base's beds, a camp's posts) in turn, each living there."}}},
+        {"routines", shares_schema("What its members do through the day, by weight (default: the group's).")},
+        {"behaviours", shares_schema("How its members act, by weight (default: the group's).")}};
+    Json spawn_schema = object_schema({"name"}, spawn_properties);
+    spawn_schema["properties"]["name"] = {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_tag_bytes},
+                                          {"description", "Unique in the group: a-z, 0-9 and _."}};
+    const auto read_shares = [](const Json& list) {
+        std::vector<world::GroupShare> out;
+        for (const Json& j : list) out.push_back({j["name"].get<std::string>(), j.value("weight", 1.0f)});
+        return out;
+    };
+    const auto read_spawn = [read_shares](const Json& j, world::GroupSpawn& spawn) {
+        if (j.contains("count")) spawn.count = j["count"].get<u32>();
+        if (j.contains("centre")) spawn.centre = point(j["centre"]);
+        if (j.contains("tag")) spawn.tag = j["tag"].get<std::string>();
+        spawn.radius = j.value("radius", spawn.tag.empty() ? 10.0f : 0.0f);
+        if (j.contains("routines")) spawn.routines = read_shares(j["routines"]);
+        if (j.contains("behaviours")) spawn.behaviours = read_shares(j["behaviours"]);
+    };
+    const auto members = [&state](const std::string& group) {
+        return static_cast<usize>(std::count_if(state.scene.people.begin(), state.scene.people.end(),
+                                                [&](const Person& p) { return p.group == group; }));
+    };
+    add(registry,
+        {"set_group",
+         "Makes or changes a group: people who belong together (a red gang, a town's guard, a wolf pack). "
+         "Only the fields given change (a new group needs `looks`). `looks`, `routines` and `behaviours` "
+         "are what its members are made of, each by weight (a member has one of each, picked by its seed: "
+         "the same member, the same pick). `relations`: how it feels about other groups, -100 (kill on "
+         "sight) to 100 (as its own); one not listed is 0 (set_group_relation sets one, both ways if asked). "
+         "`player`: how it feels about the player. `spawns`: rules that make members at once "
+         "(spawn_group): so many in a disc about a point, or in turn at the places with a tag, each then "
+         "living there. People join with create_people / set_person `group`. Saved with the scene or the "
+         "world (at most 256). Undoable.",
+         object_schema({"name"},
+                       {{"name", name_schema("Unique among the groups.")},
+                        {"new_name", new_name_schema()},
+                        {"color", {{"type", "array"}, {"minItems", 3}, {"maxItems", 3},
+                                   {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
+                                   {"description", "What marks it in the editor, linear 0 to 1 (default red)."}}},
+                        {"player", {{"type", "number"}, {"minimum", -100}, {"maximum", 100}, {"description", "How it feels about the player (default 0)."}}},
+                        {"relations", {{"type", "array"}, {"maxItems", world::k_max_groups - 1},
+                                       {"items", object_schema({"group", "value"},
+                                                               {{"group", name_schema("Another group (it must be there).")},
+                                                                {"value", {{"type", "number"}, {"minimum", -100}, {"maximum", 100}}}})},
+                                       {"description", "Replaces the whole list."}}},
+                        {"looks", shares_schema("The person looks its members have, by weight (1 or more).")},
+                        {"routines", shares_schema("What its members do through the day, by weight (none: no routine).")},
+                        {"behaviours", shares_schema("How its members act as things happen, by weight (none: no behaviour).")},
+                        {"spawns", {{"type", "array"}, {"maxItems", world::k_max_group_spawns}, {"items", spawn_schema},
+                                    {"description", "Replaces the whole list."}}}}),
+         false,
+         [&state, read_shares, read_spawn, members](const Json& args, CommandContext& context) {
+             std::vector<Group>& groups = state.scene.groups;
+             const std::string name = args["name"].get<std::string>();
+             const Group* had = world::find_group(groups, name);
+             if (had == nullptr && groups.size() >= world::k_max_groups) {
+                 return CommandResult::failure("a scene has at most " + std::to_string(world::k_max_groups) + " groups");
+             }
+             Group group = had != nullptr ? *had : Group{};
+             group.name = name;
+             if (args.contains("color")) group.color = {args["color"][0].get<float>(), args["color"][1].get<float>(), args["color"][2].get<float>()};
+             group.player = args.value("player", group.player);
+             if (args.contains("relations")) {
+                 group.relations.clear();
+                 for (const Json& r : args["relations"]) group.relations.push_back({r["group"].get<std::string>(), r["value"].get<float>()});
+             }
+             if (args.contains("looks")) group.looks = read_shares(args["looks"]);
+             if (args.contains("routines")) group.routines = read_shares(args["routines"]);
+             if (args.contains("behaviours")) group.behaviours = read_shares(args["behaviours"]);
+             if (args.contains("spawns")) {
+                 group.spawns.clear();
+                 for (const Json& j : args["spawns"]) {
+                     world::GroupSpawn spawn;
+                     spawn.name = j["name"].get<std::string>();
+                     read_spawn(j, spawn);
+                     group.spawns.push_back(std::move(spawn));
+                 }
+             }
+             if (had != nullptr && args.contains("new_name")) {
+                 for (const world::GroupRelation& r : group.relations) {
+                     if (r.group == had->name) return CommandResult::failure("relations names the group itself (by its old name)");
+                 }
+             }
+             if (std::string bad = renamed(args, groups, had == nullptr, group, state.scene, &Person::group); !bad.empty()) return CommandResult::failure(bad);
+             if (const auto bad = world::check_group(group)) return CommandResult::failure(*bad);
+             // What it names must be there.
+             const Names names(state.scene);
+             const auto missing = [&](const std::vector<world::GroupShare>& shares, bool (Names::*has)(std::string_view) const, const char* what) -> std::string {
+                 for (const world::GroupShare& s : shares) {
+                     if (!(names.*has)(s.name)) return std::string("no ") + what + " named \"" + s.name + "\"";
+                 }
+                 return {};
+             };
+             std::string bad = missing(group.looks, &Names::has_look, "person look");
+             if (bad.empty()) bad = missing(group.routines, &Names::has_routine, "routine");
+             if (bad.empty()) bad = missing(group.behaviours, &Names::has_behaviour, "behaviour");
+             for (const world::GroupSpawn& sp : group.spawns) {
+                 if (bad.empty()) bad = missing(sp.routines, &Names::has_routine, "routine");
+                 if (bad.empty()) bad = missing(sp.behaviours, &Names::has_behaviour, "behaviour");
+             }
+             for (const world::GroupRelation& r : group.relations) {
+                 if (bad.empty() && !names.has_group(r.group)) bad = "no group named \"" + r.group + "\" (set_group makes one)";
+             }
+             if (!bad.empty()) return CommandResult::failure(bad);
+             PeopleChange change;
+             const usize index = had == nullptr ? groups.size() : static_cast<usize>(had - groups.data());
+             change.group = {true, index, had != nullptr ? std::optional<Group>(*had) : std::nullopt, group};
+             commit(state, context, std::move(change));
+             return CommandResult::success(group_json(group, members(group.name)));
+         }});
+    add(registry,
+        {"set_group_relation",
+         "Sets how one group feels about another (-100 kill on sight, 0 doesn't care, 100 as its own), "
+         "and with `both` (default true) the other about it the same. Undoable.",
+         object_schema({"group", "other", "value"},
+                       {{"group", name_schema("The group.")},
+                        {"other", name_schema("The other group (not the same).")},
+                        {"value", {{"type", "number"}, {"minimum", -100}, {"maximum", 100}}},
+                        {"both", {{"type", "boolean"}, {"description", "The other feels the same about it (default true)."}}}}),
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             const std::string a = args["group"].get<std::string>(), b = args["other"].get<std::string>();
+             const float value = args["value"].get<float>();
+             if (a == b) return CommandResult::failure("a group is 100 to its own: name another");
+             const Group* ga = world::find_group(state.scene.groups, a);
+             const Group* gb = world::find_group(state.scene.groups, b);
+             if (ga == nullptr) return CommandResult::failure("no group named \"" + a + "\"");
+             if (gb == nullptr) return CommandResult::failure("no group named \"" + b + "\"");
+             const auto felt = [&](const Group& g, const std::string& other) {
+                 Group changed = g;
+                 auto it = std::find_if(changed.relations.begin(), changed.relations.end(), [&](const world::GroupRelation& r) { return r.group == other; });
+                 if (it == changed.relations.end()) {
+                     changed.relations.push_back({other, value});
+                 } else {
+                     it->value = value;
+                 }
+                 return changed;
+             };
+             const Group new_a = felt(*ga, b);
+             const std::optional<Group> new_b = args.value("both", true) ? std::optional<Group>(felt(*gb, a)) : std::nullopt;
+             const usize ia = static_cast<usize>(ga - state.scene.groups.data()), ib = static_cast<usize>(gb - state.scene.groups.data());
+             // Two groups in one undo step: each its own change, recorded as one.
+             PeopleChange first;
+             first.group = {true, ia, *ga, new_a};
+             std::optional<PeopleChange> second;
+             if (new_b) {
+                 second.emplace();
+                 second->group = {true, ib, *gb, *new_b};
+             }
+             apply(state.scene, first, true);
+             if (second) apply(state.scene, *second, true);
+             const auto kept = std::make_shared<const std::pair<PeopleChange, std::optional<PeopleChange>>>(std::move(first), std::move(second));
+             context.record(scene_change(
+                 state,
+                 [&state, kept] {
+                     if (kept->second) apply(state.scene, *kept->second, false);
+                     apply(state.scene, kept->first, false);
+                 },
+                 [&state, kept] {
+                     apply(state.scene, kept->first, true);
+                     if (kept->second) apply(state.scene, *kept->second, true);
+                 }));
+             return CommandResult::success({{"group", a}, {"other", b}, {"value", value}, {"both", new_b.has_value()}});
+         }});
+    add(registry,
+        {"remove_group",
+         "Removes a group (by name); other groups stop listing it. Refused while people are in it, unless "
+         "`with_people` (then its members go too, all in the same undo step; at most 4096 of them). Undoable.",
+         object_schema({"name"}, {{"name", name_schema("The group.")},
+                                  {"with_people", {{"type", "boolean"}, {"description", "Its members are removed with it (default false)."}}}}),
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             const std::string name = args["name"].get<std::string>();
+             const Group* had = world::find_group(state.scene.groups, name);
+             if (had == nullptr) return CommandResult::failure("no group named \"" + name + "\"");
+             PeopleChange change;
+             for (const Person& p : state.scene.people) {
+                 if (p.group == name) change.out.push_back(p);
+             }
+             if (!change.out.empty() && !args.value("with_people", false)) {
+                 return CommandResult::failure(std::to_string(change.out.size()) + " people are in the group \"" + name +
+                                               "\": give them another (set_person), remove them, or give with_people");
+             }
+             if (change.out.size() > k_most_a_call) {
+                 return CommandResult::failure(std::to_string(change.out.size()) + " people are in the group "" + name + "": at most " +
+                                               std::to_string(k_most_a_call) + " go in one step; remove some first (remove_people)");
+             }
+             if (std::any_of(change.out.begin(), change.out.end(), [](const Person& p) { return p.id >= world::k_mod_person_base; })) {
+                 return CommandResult::failure("a mod's people are in the group \"" + name + "\": it stays while the mod is on");
+             }
+             // Others' feelings about it go with it (and come back with an undo).
+             std::vector<std::pair<usize, Group>> others;
+             for (usize i = 0; i < state.scene.groups.size(); ++i) {
+                 const Group& g = state.scene.groups[i];
+                 if (std::any_of(g.relations.begin(), g.relations.end(), [&](const world::GroupRelation& r) { return r.group == name; })) {
+                     others.emplace_back(i, g);
+                 }
+             }
+             const usize removed = change.out.size();
+             change.group = {true, static_cast<usize>(had - state.scene.groups.data()), *had, std::nullopt};
+             apply(state.scene, change, true);
+             const auto kept = std::make_shared<const std::pair<PeopleChange, std::vector<std::pair<usize, Group>>>>(std::move(change), std::move(others));
+             context.record(scene_change(
+                 state,
+                 [&state, kept] {
+                     apply(state.scene, kept->first, false);
+                     for (const auto& [index, was] : kept->second) {
+                         for (Group& now : state.scene.groups) {
+                             if (now.name == was.name) now.relations = was.relations;
+                         }
+                     }
+                 },
+                 [&state, kept] { apply(state.scene, kept->first, true); }));
+             return CommandResult::success({{"removed", name}, {"people_removed", removed}, {"people", state.scene.people.size()}});
+         }});
+    add(registry,
+        {"get_groups",
+         "Lists the groups: each one's colour, how it feels about the player and other groups, what its "
+         "members are made of, its spawns, and how many `people` are in it.",
+         object_schema(Json::array(), Json::object()),
+         true,
+         [&state](const Json&, CommandContext&) {
+             std::vector<std::pair<std::string_view, usize>> names;
+             const std::vector<Group>& groups = state.scene.groups;
+             for (usize i = 0; i < groups.size(); ++i) names.emplace_back(groups[i].name, i);
+             std::sort(names.begin(), names.end());
+             std::vector<usize> people(groups.size(), 0);
+             for (const Person& p : state.scene.people) {
+                 if (p.group.empty()) continue;
+                 const auto it = std::lower_bound(names.begin(), names.end(), std::string_view(p.group),
+                                                  [](const auto& entry, std::string_view n) { return entry.first < n; });
+                 if (it != names.end() && it->first == p.group) ++people[it->second];
+             }
+             Json list = Json::array();
+             for (usize i = 0; i < groups.size(); ++i) list.push_back(group_json(groups[i], people[i]));
+             return CommandResult::success({{"groups", std::move(list)}});
+         }});
+    Json spawn_group_props = spawn_properties;
+    spawn_group_props["group"] = name_schema("The group its members join.");
+    spawn_group_props["spawn"] = {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_tag_bytes},
+                                  {"description", "One of the group's spawns to follow (set_group `spawns`); the other fields given change it for this time only."}};
+    spawn_group_props["seed"] = {{"type", "integer"}, {"minimum", 0}, {"maximum", 4294967295.0},
+                                 {"description", "Where each stands (default: from the first new id, so each spawn differs)."}};
+    add(registry,
+        {"spawn_group",
+         "Makes members of a group at once (1 to 4096 a call; a scene keeps at most 65536 people): "
+         "by one of its `spawn` rules, or by the fields given (`count`, `centre`, `radius`, `tag`, "
+         "`routines`, `behaviours`; a rule's own changed by those given). Each member gets a look, "
+         "routine and behaviour by the group's weights from its seed, a name (the group's and a number), "
+         "and a place: in a disc of `radius` about `centre`, on the ground where it is loaded, or in turn "
+         "at each place with `tag` (its home then). Returns their `ids`. One undo step.",
+         object_schema({"group"}, spawn_group_props),
+         false,
+         [&state, read_spawn, members](const Json& args, CommandContext& context) {
+             const world::Scene& scene = state.scene;
+             const std::string name = args["group"].get<std::string>();
+             const Group* group = world::find_group(scene.groups, name);
+             if (group == nullptr) return CommandResult::failure("no group named \"" + name + "\" (set_group makes one)");
+             world::GroupSpawn spawn;
+             if (args.contains("spawn")) {
+                 const std::string rule = args["spawn"].get<std::string>();
+                 const auto it = std::find_if(group->spawns.begin(), group->spawns.end(), [&](const world::GroupSpawn& s) { return s.name == rule; });
+                 if (it == group->spawns.end()) return CommandResult::failure("the group \"" + name + "\" has no spawn named \"" + rule + "\"");
+                 spawn = *it;
+                 Json given = args;
+                 // (The rule's radius, not a default; with another tag given, any of its places.)
+                 if (!given.contains("radius")) given["radius"] = given.contains("tag") ? 0.0f : spawn.radius;
+                 read_spawn(given, spawn);
+             } else {
+                 spawn.name = "now";
+                 read_spawn(args, spawn);
+             }
+             const Names names(scene);
+             for (const auto* list : {&spawn.routines, &spawn.behaviours}) {
+                 for (const world::GroupShare& s : *list) {
+                     const bool there = list == &spawn.routines ? names.has_routine(s.name) : names.has_behaviour(s.name);
+                     if (!there) return CommandResult::failure("no " + std::string(list == &spawn.routines ? "routine" : "behaviour") + " named \"" + s.name + "\"");
+                 }
+             }
+             world::Group checked = *group;
+             checked.spawns = {spawn};
+             if (const auto bad = world::check_group(checked)) return CommandResult::failure(*bad);
+             if (scene.people.size() + spawn.count > world::k_max_people) {
+                 return CommandResult::failure("a scene has at most " + std::to_string(world::k_max_people) + " people (" +
+                                               std::to_string(scene.people.size()) + " now)");
+             }
+             const u32 seed = args.contains("seed") ? args["seed"].get<u32>() : seed_of(scene.next_person_id);
+             const world::Terrain& terrain = scene.terrain;
+             auto made = world::group_spawn_people(*group, spawn, scene.places, scene.next_person_id, members(name) + 1, seed, spawn.count,
+                                                   [&terrain](double x, double z) { return terrain.height_at(x, z); });
+             if (const std::string* bad = std::get_if<std::string>(&made)) return CommandResult::failure(*bad);
+             PeopleChange change;
+             change.in = std::move(std::get<std::vector<Person>>(made));
+             Json ids = Json::array();
+             for (const Person& p : change.in) ids.push_back(p.id);
+             change.next_after = change.in.back().id + 1;
+             commit(state, context, std::move(change));
+             return CommandResult::success({{"ids", std::move(ids)}, {"people", state.scene.people.size()}});
          }});
 
     // --- People ---------------------------------------------------------------
@@ -1207,15 +1644,16 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
     people_props["home"] = name_schema("Only people whose home is this place.");
     people_props["routine"] = name_schema("Only people with this routine.");
     people_props["behaviour"] = name_schema("Only people with this behaviour.");
+    people_props["group"] = name_schema("Only people of this group.");
     people_props["text"] = {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_name_bytes},
-                            {"description", "Only people with this in their name, look, home, routine or behaviour (letters' case aside), or whose id it is."}};
+                            {"description", "Only people with this in their name, look, home, routine, behaviour or group (letters' case aside), or whose id it is."}};
     people_props["alarmed"] = {{"type", "boolean"}, {"description", "Only people alarmed now (while the world runs)."}};
     people_props["travelling"] = {{"type", "boolean"}, {"description", "Only people on a trip now."}};
     add(registry,
         {"get_people",
          "Lists people as the scene keeps them (where each starts; where each is while the world runs is "
          "the simulation's): those named by `ids`, or all, or those of `look`, living at `home`, with `routine` or `behaviour`, "
-         "with `text` in their name, look, home, routine or behaviour, `alarmed` or `travelling` now and/or "
+         "with `text` in their name, look, home, routine, behaviour or group, `alarmed` or `travelling` now and/or "
          "within `within` metres of `near`, `limit` at a time from `offset` (by rising id). `count` is how "
          "many match, `total` how many there are. `entity`: the entity standing for one near the camera now "
          "(set_people_settings), else null. `at`: where it is now (its `position` until it travels: "
@@ -1247,6 +1685,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
              const std::string look = args.value("look", std::string()), home = args.value("home", std::string());
              const std::string routine = args.value("routine", std::string());
              const std::string behaviour = args.value("behaviour", std::string());
+             const std::string group = args.value("group", std::string());
              const bool by_place = args.contains("near");
              const DVec3 near = by_place ? point(args["near"]) : DVec3{};
              const double within = args.value("within", 100.0);
@@ -1262,6 +1701,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
                  if (!home.empty() && p.home != home) continue;
                  if (!routine.empty() && p.routine != routine) continue;
                  if (!behaviour.empty() && p.behaviour != behaviour) continue;
+                 if (!group.empty() && p.group != group) continue;
                  if (filtered && !PeopleList::matches(state, p, static_cast<usize>(&p - people.data()), filter)) continue;
                  if (by_place && !near_enough(p.position, near, within)) continue;
                  if (count >= offset && list.size() < limit) list.push_back(person_json(p, state.people, &state.scene, state.travel, state.routines, state.senses, &state));

@@ -3466,6 +3466,7 @@ void EditorPanels::draw_people() {
     tab("Looks", "How the kinds of people look.", [this] { m_people_editors.draw_looks(); });
     tab("Routines", "What people do through the day.", [this] { m_people_editors.draw_routines(); });
     tab("Behaviours", "What people do as things happen to them.", [this] { m_people_editors.draw_behaviours(); });
+    tab("Groups", "Gangs, guards, packs: who belongs together, how they feel about others, and spawning many at once.", [this] { m_people_editors.draw_groups(); });
     end_inner_tabs();
 }
 
@@ -3476,7 +3477,7 @@ void EditorPanels::draw_people_list() {
                                  m_people_filter_buffer.size())) {
         m_people_list.filter.text = m_people_filter_buffer.data();
     }
-    item_help("By name, look, home, routine, behaviour or id.");
+    item_help("By name, look, home, routine, behaviour, group or id.");
     beside(checkbox_width("Alarmed"));
     ImGui::Checkbox("Alarmed", &m_people_list.filter.alarmed);
     beside(checkbox_width("Travelling"));

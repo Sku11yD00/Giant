@@ -12244,6 +12244,41 @@ A script answers by commands, as ever: `send_person`, `set_person`,
 not told of (there is no state it went to). A game save does not keep
 the events.
 
+### Groups of people (A-life piece 1)
+
+A group (`world::Group`, scene.h; at most 256 a scene or world) is people
+who belong together: a gang, a town's guard, a wolf pack. It is world data,
+saved with the scene or the world index under `groups`, and each person
+names at most one (`Person::group`, the 12th column of a people row; rows of
+9 to 11 columns from older files still load). A group holds:
+
+- what its members are made of: `looks` (1 or more), `routines` and
+  `behaviours`, each a list of names with weights (at most 32). A member's
+  pick is `pick_share` by a roll from its own seed (`person_seed` of its
+  id), so the same member always gets the same one;
+- how it feels: `player` and `relations` to other groups, -100 to 100, one
+  not listed is 0. `group_relation` reads it, `group_stance` turns it into
+  enemy (at or under -50), neutral or ally (over 20). It is a scan by name,
+  for rules and tools; per pair of people each frame wants a table by group
+  number (to come with A-life);
+- `spawns` (at most 64): rules `spawn_group` follows. `group_spawn_people`
+  makes `count` members (1 to 4096 a call) in a disc of `radius` about
+  `centre`, on the ground where it is loaded, or in turn at the places with
+  `tag` (within `radius` of `centre`, 0 any), at the place's height, facing
+  its way, living there. Each member has its own random stream from the
+  call's seed and its number. It refuses a group `check_group` refuses and
+  a member `check_person` would (past the world's edge), and cuts the
+  group's name for members' names only between characters, so nothing it
+  makes fails to save.
+
+The editor's commands (`set_group`, `set_group_relation`, `remove_group`,
+`get_groups`, `spawn_group`) are undoable `PeopleChange`s. A look, routine
+or behaviour a group lists is never removed and follows a rename; a
+group's rename carries its members and others' feelings with it; removing
+it takes others' feelings of it away (back with an undo) and, when asked,
+its members in the same step (at most 4096, else remove some first). Mods'
+worlds keep no groups, so a mod's people name none.
+
 ### The chat with Claude (LW6b part 1)
 
 The editor's own assistant: the person writes what they want, Claude does
