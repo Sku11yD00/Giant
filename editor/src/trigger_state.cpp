@@ -326,6 +326,7 @@ usize TriggerState::update(const world::Scene& scene, const TriggerWatch& watch,
             zone.fired_once = true;
             zone.quiet_until = m_seconds + static_cast<double>(z.cooldown);
             ++zone.enters;
+            if (told) told("zone.entered", z.name);
             queue(z.name, zone, z.on_enter, other, true);
         };
         // Merged with what was inside: those gone came out, those new went in.
@@ -336,6 +337,7 @@ usize TriggerState::update(const world::Scene& scene, const TriggerWatch& watch,
             if (b == m_found.size() || (a < zone.inside.size() && zone.inside[a].first < m_found[b])) {
                 if (z.each && zone.inside[a].second) { // (an exit answers an enter that fired)
                     ++zone.exits;
+                    if (told) told("zone.left", z.name);
                     queue(z.name, zone, z.on_exit, zone.inside[a].first, false);
                 }
                 ++a;
@@ -361,6 +363,7 @@ usize TriggerState::update(const world::Scene& scene, const TriggerWatch& watch,
             } else if (!was_empty && m_next.empty() && zone.group_fired) {
                 zone.group_fired = false;
                 ++zone.exits;
+                if (told) told("zone.left", z.name);
                 queue(z.name, zone, z.on_exit, zone.inside.front().first, false);
             }
         }

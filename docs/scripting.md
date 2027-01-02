@@ -109,7 +109,60 @@ Rules the host enforces:
   text. Other .NET types, and NaN or infinity, are refused with an
   `ArgumentException`.
 
-## Events
+- A `WorldPosition` is sent as `[x, y, z]`, as every command takes a place.
+
+## What happens in the game
+
+Override `OnEvent` to hear of it, instead of asking every frame:
+
+```csharp
+public override void OnEvent(in GameEvent e)
+{
+    switch (e.Name)
+    {
+        case "game.started": Engine.Execute("ui_set_values", new { values = new { keys = 0 } }); break;
+        case "zone.entered" when e.Value == "goal": Engine.Execute("open_menu", new { menu = "screen", screen = "win" }); break;
+        case "ui.pressed" when e.Value == "win/again": Engine.Execute("new_game"); break;
+    }
+}
+```
+
+| Name | When | `Value` |
+|---|---|---|
+| `game.started` | play began (a new game, or Play in the editor) | |
+| `game.loaded` | a saved game is back, instead of `game.started` | its slot |
+| `game.saved` | a save was written | its slot |
+| `game.stopped` | play ended | |
+| `zone.entered`, `zone.left` | a trigger zone (`set_trigger`) | the zone's name |
+| `use.used` | a use point (`set_use`) | its name |
+| `ui.pressed` | a button of the game's own screens (`ui_load_screen`) | `screen/button` |
+| any other | `emit_event`, from a key (`bind_key`), a zone, a cutscene or another script | what it said |
+
+They come before the frame's `OnUpdate`, in order. In `OnStart` the level may
+still be arriving: look its things up at `game.started` and `game.loaded`
+(`list_entities` takes a `name`).
+
+## What a game remembers
+
+Everything a script does to the level while it is played is taken back as
+play stops, so playing never changes the level you made; what you edit
+yourself meanwhile stays. A game save keeps what the script did (things
+moved, hidden, made and taken away), and a load puts it back.
+
+What only the script knows goes into the game's values: `set_game_values`
+with `{"values": {"taken": 2}}` (numbers, texts, true or false). They are in
+every save, back after a load, and gone in a new game. Read them with
+`get_game_values` at `game.started` and `game.loaded`.
+
+`new_game` begins the game anew: a "Try again" button is that one command.
+`open_menu` with `"menu": "screen"` makes a screen of your own a menu: the
+game stands still, and the pointer, the keys and a gamepad are its.
+
+What the game is called, its scripts, its sounds and how its player moves
+are the world's (`set_game_rules`; the Game panel, "This game" and "How the
+player moves"). `examples/three_lanterns` is a whole small game made so.
+
+## What people do
 
 Override `OnPersonEvent` to hear what people do while the world runs: a
 person began its behaviour (`e.Began`, `e.From` is empty), or went from one

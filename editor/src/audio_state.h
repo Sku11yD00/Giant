@@ -143,6 +143,16 @@ public:
     std::string device_name() const;
 
     audio::Mixer& mixer() { return m_mixer; }
+    // How loud the player has the whole game (0 to 1, as heard: half is half as loud, not half the signal), and
+    // the speakers silent for as long as `hush` (an export taking its frames).
+    void set_player_volume(float volume) {
+        m_player_volume = volume;
+        hush(m_hushed);
+    }
+    void hush(bool on) {
+        m_hushed = on;
+        m_mixer.volume.store(on ? 0.0f : m_player_volume * m_player_volume, std::memory_order_relaxed);
+    }
     const audio::Mixer& mixer() const { return m_mixer; }
 
     // Named sounds.
@@ -462,6 +472,8 @@ private:
     audio::Heard trace_only(const world::Scene& scene, const PhysicsState* physics, const DVec3& at,
                             audio::EchoSettings settings) const;
 
+    float m_player_volume = 1.0f;
+    bool m_hushed = false;
     audio::Mixer m_mixer;
     std::unique_ptr<platform::AudioOutput> m_output; // after the mixer: closed first
     std::map<std::string, audio::SoundId> m_names;

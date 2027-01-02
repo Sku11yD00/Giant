@@ -1370,6 +1370,29 @@ constexpr double k_min_load_distance = 64.0, k_max_load_distance = 8192.0;
 constexpr double k_min_plant_distance = 128.0, k_max_plant_distance = 16384.0;
 constexpr double k_max_far_distance = 131072.0;
 
+// The game a world is: what it is called when it is exported, the C# scripts that run it, the sounds loaded
+// with it, and how its player moves (set_game_rules). Empty and default: as a world has always been.
+struct GameRules {
+    std::string name;    // the exported game's (empty: asked for)
+    std::string version; // and its version (empty: "1")
+    std::string scripts; // the scripts' assembly, a path from the working folder (empty: none)
+    std::vector<std::string> include; // files and folders its scripts load by name, packed with it
+    struct Sound {
+        std::string name, path; // load_sound's, loaded as the world opens
+        bool operator==(const Sound&) const = default;
+    };
+    std::vector<Sound> sounds;
+    bool climb = true;         // the player climbs walls walked into
+    double walk_speed = 4.0;   // metres a second
+    double run_speed = 8.0;
+    double jump_height = 1.3;  // metres
+    bool operator==(const GameRules&) const = default;
+};
+constexpr double k_max_player_speed = 50.0, k_max_jump_height = 50.0;
+constexpr usize k_max_game_includes = 256, k_max_game_sounds = 256, k_max_game_path = 1024;
+// What is wrong with the rules (a number out of range, a text too long), or nothing.
+std::optional<std::string> game_rules_problem(const GameRules& rules);
+
 // A camera rig (Cinemachine's virtual cameras, s&box's camera components):
 // how the view is set while the world is played, once use_camera_rig turns
 // to it (a game's logic: a key, a trigger zone, a cutscene's event), in
@@ -1967,6 +1990,8 @@ public:
     void forget_entities();
     usize entities_kept() const { return m_kept.size(); }
     usize entities_by_game() const { return m_kept_by_game; } // of those, the ones the game itself touched
+    bool made_by_game(EntityId id) const; // it was not there before
+    std::vector<EntityId> ids_by_game() const; // them, by id (taken away since: not in the scene)
 
     // Hands over what changed since the last call (kits, lighting and the
     // meshes entities name are not tracked: compare those). A scene
@@ -2011,6 +2036,7 @@ public:
     std::optional<FallLimit> fall_limit;
     Destruction destruction; // (not tracked: compare)
     RunSettings run;         // (not tracked: compare)
+    GameRules game_rules;    // (not tracked: compare)
     // Camera rigs, by name in the order made (not tracked: compare).
     std::vector<CameraRig> camera_rigs;
     // Keys that run commands while playing, by key (sorted), one a key, at
@@ -2231,6 +2257,7 @@ struct WorldIndex {
     std::optional<FallLimit> fall_limit;
     Destruction destruction; // (not tracked: compare)
     RunSettings run;         // (not tracked: compare)
+    GameRules game_rules;    // (not tracked: compare)
     std::vector<CameraRig> camera_rigs;
     std::vector<KeyBind> key_binds;
     std::vector<Language> languages;
@@ -2293,6 +2320,10 @@ std::string cell_file_name(CellCoord cell);
 std::string save_world_index(const WorldIndex& world);
 // Replaces `out` only on success; strict, like load_scene.
 std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out);
+
+// Entities alone, wherever they stand, as text and back (a game save's: what the game made of them). Strict.
+std::string save_entities(std::span<const Entity> entities);
+std::optional<LoadError> load_entities(std::string_view text, std::vector<Entity>& out);
 
 // One cell's entities, sorted by id, so an unchanged cell saves the same
 // text, and its terrain tile if it has one ("heights", rows of text as in

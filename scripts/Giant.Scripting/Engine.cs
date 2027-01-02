@@ -164,6 +164,8 @@ internal static class ArgumentJson
                 return JsonValue.Create(Convert.ToInt64(value, CultureInfo.InvariantCulture));
             case ulong u:
                 return JsonValue.Create(u);
+            case WorldPosition at: // [x, y, z], as every command takes and gives a place
+                return new JsonArray(ToNode(at.X, depth), ToNode(at.Y, depth), ToNode(at.Z, depth));
             case IEnumerable<KeyValuePair<string, object?>> pairs: // ExpandoObject and friends
             {
                 var obj = new JsonObject();

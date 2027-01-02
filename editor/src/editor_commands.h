@@ -18,6 +18,7 @@
 #include "placed_things.h"
 #include "editor_layout.h"
 #include "find_anything.h"
+#include "game_logic.h"
 #include "grid_snap.h"
 #include "mods.h"
 #include "panel_sections.h"
@@ -823,6 +824,10 @@ struct EditorState {
     // for watching the people's day from the editor's own camera. View state.
     bool simulate_clock = false;
     world::RunSettings run_followed; // what follow_run_settings last put in force
+    GameLogic logic;                 // the game's values and what happened in it (game_logic.h)
+    world::GameRules game_followed;  // what follow_game_rules last put in force
+    u64 game_scripts_asked = 0;      // the world session whose scripts were loaded or asked about
+    std::string game_problem;        // why a game's rules do not run, said on its main menu (empty: they do)
     // Whether the clock moves on this frame: in play, and while simulating when that was asked for.
     bool clock_runs(bool playing, bool simulating) const { return playing || (simulate_clock && simulating); }
     // A mod whose scripts a command asked to have allowed, until the person answers in the window (the panels').
@@ -869,6 +874,12 @@ void follow_destruction(EditorState& state);
 // a command changes them. Only what changed since the last time: a session's own (set_autosave,
 // set_world_streaming) stays till the scene's is another (run_commands.cpp).
 void follow_run_settings(EditorState& state);
+// The same for its game's rules (world::GameRules): how the player moves, the sounds loaded with it, and its
+// scripts, which are loaded as load_scripts would (asked about in the editor's window first).
+void follow_game_rules(EditorState& state);
+void register_game_rules_commands(ai::CommandRegistry& registry, EditorState& state);
+// load_scripts, for a path: what it answers.
+ai::CommandResult request_scripts(EditorState& state, const std::string& path, bool fresh);
 // set_run_settings, get_run_settings (run_commands.cpp).
 void register_run_commands(ai::CommandRegistry& registry, EditorState& state);
 // Glass shatters by itself (world::Destruction::glass_shatters): before simulating starts, every plain box of

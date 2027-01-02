@@ -438,6 +438,7 @@ public:
     ScriptRunner& operator=(const ScriptRunner&) = delete;
 
     void update(float delta_seconds) {
+        std::string tried; // (the scripts loaded this frame, or not)
         if (m_state.scripts_unload_requested) {
             m_state.scripts_unload_requested = false;
             if (m_host != nullptr) {
@@ -448,6 +449,7 @@ public:
         if (!m_state.scripts_to_load.empty()) {
             const std::string path = std::move(m_state.scripts_to_load);
             m_state.scripts_to_load.clear();
+            tried = path;
             if (start()) {
                 const std::filesystem::path file(std::u8string(path.begin(), path.end()));
                 // (The loaded file again: a rebuild, reloaded keeping state unless asked fresh. If it cannot
@@ -484,9 +486,18 @@ public:
             }
         }
         update_mods_scripts();
+        // (A game whose rules do not run says so to whoever plays it, on its main menu: no one reads its log.)
+        if (m_state.game_mode && !tried.empty()) {
+            m_state.game_problem = !m_state.scripts_loaded.empty() ? std::string()
+                                   : !m_state.dotnet_available     ? std::string("the .NET runtime it runs on could not be started")
+                                                                   : tried + " could not be loaded";
+        }
         if (m_host != nullptr && (!m_state.scripts_loaded.empty() || !m_state.mods_scripts_loaded.empty())) {
             tell_person_events();
+            tell_game_events();
             m_host->update(delta_seconds);
+        } else {
+            m_state.logic.waiting.clear(); // (nobody to tell)
         }
         m_state.scripts_running = m_host != nullptr ? m_host->running_scripts() : 0;
     }
@@ -559,6 +570,17 @@ private:
         m_host->person_events(m_events);
     }
 
+    // What happened in the game since the scripts were last told (game_logic.h). One told may make another
+    // happen (emit_event): that is told next frame.
+    void tell_game_events() {
+        if (m_state.logic.waiting.empty()) return;
+        m_happened.swap(m_state.logic.waiting);
+        m_state.logic.waiting.clear();
+        m_game_events.clear();
+        for (const editor::GameLogic::Event& e : m_happened) m_game_events.push_back({e.name, e.value});
+        m_host->game_events(m_game_events);
+    }
+
     bool start() {
         if (m_host != nullptr) {
             return true;
@@ -568,6 +590,8 @@ private:
         }
         script::ScriptHostDesc desc;
         desc.managed_dir = find_managed_dir();
+        // (A game brings its own .NET: what is installed where it runs, or is not, makes no difference to it.)
+        if (const std::filesystem::path own = platform::executable_dir() / "dotnet"; script::has_dotnet(own)) desc.dotnet_root = own;
         // Scripts are game logic: their changes skip the editor's undo history.
         desc.commands = [this](std::string_view name, std::string_view args) {
             const ai::CommandResult result = editor::run_for_script(m_commands, name, args);
@@ -589,6 +613,8 @@ private:
     bool m_mods_partly = false;           // loading them was broken off: loaded anew next frame, whatever the key
     std::vector<editor::PeopleRoutines::Change> m_changes; // (kept: nothing is allocated a frame)
     std::vector<script::PersonEvent> m_events;
+    std::vector<editor::GameLogic::Event> m_happened;
+    std::vector<script::GameEvent> m_game_events;
 };
 
 int run(const Options& options) {
@@ -1040,6 +1066,7 @@ int run(const Options& options) {
     ai::CommandRegistry commands;
     editor::register_editor_commands(commands, state);
     editor::leave_level_as_it_was(commands, state);
+    triggers.told = uses.told = [&state](std::string_view name, std::string_view of) { state.logic.happened(name, of); };
     log_info("editor", "commands ready");
 
     std::unique_ptr<platform::LineReader> mcp_reader;
@@ -1078,6 +1105,7 @@ int run(const Options& options) {
     }
     JobSystem glyph_jobs{2, JobSystem::Pace::deferred}; // (the game UI's letters beyond Latin)
     editor::GameUi game_ui(device.get(), &glyph_jobs); // the game's own UI: its font made and uploaded now, once
+    game_ui.pressed = [&state](const ui::UiEvent& e) { state.logic.happened("ui.pressed", e.screen + "/" + e.id); };
     state.game_ui = &game_ui;
     editor::GameMenus menus(state); // the pause, saves and settings menus, on the game UI
     // (Made once: asked before each bound key's command, see key_binds.handle_input below.)
@@ -1816,7 +1844,6 @@ int run(const Options& options) {
     };
     editor::ViewportCamera viewport_camera;
     bool exporting = false;            // a cutscene export taking its frames (the speakers silent)
-    float volume_before_export = 1.0f; // the speakers' volume, given back when it ends
     bool was_playing = false;
     bool ui_captured = false; // the panels' mouse and keys are play's (not while a menu pauses play in the editor)
     editor::FrameInfo frame_info;
@@ -2219,10 +2246,9 @@ int run(const Options& options) {
             // (The speakers silent while it takes frames: its sounds go into its own track, at its own time.)
             exporting = export_frames;
             if (exporting) {
-                volume_before_export = audio.mixer().volume.load();
-                audio.mixer().volume.store(0.0f);
+                audio.hush(true);
             } else {
-                audio.mixer().volume.store(volume_before_export);
+                audio.hush(false);
             }
         }
         audio.mixer().muted.store(state.layout.muted(), std::memory_order_relaxed); // (the toolbar's speaker button)
@@ -2708,6 +2734,7 @@ int run(const Options& options) {
         }
         editor::follow_destruction(state); // (the scene's amounts of it: a world opened, an undo)
         editor::follow_run_settings(state);
+        editor::follow_game_rules(state);
         fire.update(state, game_delta, weather.wind().velocity, weather.shown() ? editor::WeatherEffects::rain(*weather.shown()) : 0.0f);
         smoke.update(state, game_delta, weather.wind().velocity); // (before what broke is taken)
         break_effects.update(state, game_delta); // dust, chips and sound out of the seams that opened

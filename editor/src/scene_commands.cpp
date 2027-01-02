@@ -4044,9 +4044,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
     add(registry,
         {"list_entities",
          "Lists the scene's entities in outliner order: id, name, shape and position (all "
-         "fields with full: true).",
+         "fields with full: true); only those called `name`, if given. `count`: how many there are in all (of that name).",
          Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
              "full": {"type": "boolean"},
+             "name": {"type": "string", "maxLength": 256},
              "offset": {"type": "integer", "minimum": 0, "maximum": 100000000},
              "limit": {"type": "integer", "minimum": 1, "maximum": 10000,
                        "description": "At most this many (default 500)."}}})"),
@@ -4057,15 +4058,18 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              const usize limit = args.value("limit", usize{500});
              const auto& all = state.scene.entities();
              Json list = Json::array();
-             for (usize i = offset; i < all.size() && list.size() < limit; ++i) {
+             const std::optional<std::string> name = args.contains("name") ? std::optional(args["name"].get<std::string>()) : std::nullopt;
+             usize count = 0;
+             for (usize i = name ? 0 : offset; i < all.size() && (name || list.size() < limit); ++i) {
                  const Entity& e = all[i];
+                 if (name && (e.name != *name || count++ < offset || list.size() >= limit)) continue;
                  list.push_back(full ? entity_json(e)
                                      : Json{{"id", e.id},
                                             {"name", e.name},
                                             {"shape", world::to_string(e.shape)},
                                             {"position", dvec3_json(e.transform.position)}});
              }
-             return CommandResult::success({{"count", all.size()}, {"entities", std::move(list)}});
+             return CommandResult::success({{"count", name ? count : all.size()}, {"entities", std::move(list)}});
          }});
 
     add(registry,

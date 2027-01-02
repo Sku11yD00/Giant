@@ -737,7 +737,7 @@ Scene::Identity& Scene::Identity::operator=(const Identity&) {
 Scene::Scene(const Scene& other)
     : lighting(other.lighting), kits(other.kits), prefabs(other.prefabs), terrain(other.terrain), scatter(other.scatter), scatter_graphs(other.scatter_graphs),
       recipe(other.recipe),
-      weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit), destruction(other.destruction), run(other.run), camera_rigs(other.camera_rigs), key_binds(other.key_binds),
+      weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit), destruction(other.destruction), run(other.run), game_rules(other.game_rules), camera_rigs(other.camera_rigs), key_binds(other.key_binds),
       languages(other.languages), languages_revision(other.languages_revision), ui_fonts(other.ui_fonts), ui_fonts_revision(other.ui_fonts_revision), triggers(other.triggers), uses(other.uses), nav_links(other.nav_links),
       water(other.water), places(other.places),
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
@@ -752,7 +752,7 @@ Scene::Scene(const Scene& other)
 
 Scene::Scene(Scene&& other) noexcept
     : lighting(other.lighting), kits(std::move(other.kits)), prefabs(std::move(other.prefabs)), terrain(std::move(other.terrain)),
-      scatter(std::move(other.scatter)), scatter_graphs(std::move(other.scatter_graphs)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit), destruction(other.destruction), run(other.run),
+      scatter(std::move(other.scatter)), scatter_graphs(std::move(other.scatter_graphs)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit), destruction(other.destruction), run(other.run), game_rules(std::move(other.game_rules)),
       camera_rigs(std::move(other.camera_rigs)), key_binds(std::move(other.key_binds)), languages(std::move(other.languages)), languages_revision(other.languages_revision), ui_fonts(std::move(other.ui_fonts)), ui_fonts_revision(other.ui_fonts_revision), triggers(std::move(other.triggers)), uses(std::move(other.uses)), nav_links(std::move(other.nav_links)),
       water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
       people(std::move(other.people)), next_person_id(other.next_person_id),
@@ -804,6 +804,7 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         fall_limit = other.fall_limit;
         destruction = other.destruction;
         run = other.run;
+        game_rules = std::move(other.game_rules);
         camera_rigs = std::move(other.camera_rigs);
         key_binds = std::move(other.key_binds);
         languages = std::move(other.languages);
@@ -1064,6 +1065,46 @@ void Scene::keep_taken(EntityId id) {
     if (!m_kept_order.empty()) return;
     m_kept_order.reserve(m_entities.size());
     for (const Entity& e : m_entities) m_kept_order.push_back(e.id);
+}
+
+std::optional<std::string> game_rules_problem(const GameRules& g) {
+    const auto long_or_bad = [](const std::string& text, usize most) {
+        return text.size() > most || std::any_of(text.begin(), text.end(), [](char c) { return static_cast<unsigned char>(c) < 32; });
+    };
+    if (long_or_bad(g.name, 64)) return "the game's name is at most 64 bytes, on one line";
+    if (long_or_bad(g.version, 32)) return "the game's version is at most 32 bytes, on one line";
+    if (long_or_bad(g.scripts, k_max_game_path)) return "the scripts' path is at most 1024 bytes, on one line";
+    if (g.include.size() > k_max_game_includes) return "at most 256 paths are included";
+    for (const std::string& path : g.include)
+        if (path.empty() || long_or_bad(path, k_max_game_path)) return "an included path is 1 to 1024 bytes, on one line";
+    if (g.sounds.size() > k_max_game_sounds) return "at most 256 sounds";
+    for (usize i = 0; i < g.sounds.size(); ++i) {
+        const GameRules::Sound& sound = g.sounds[i];
+        if (sound.name.empty() || long_or_bad(sound.name, 64)) return "a sound's name is 1 to 64 bytes, on one line";
+        if (sound.path.empty() || long_or_bad(sound.path, k_max_game_path)) return "a sound's path is 1 to 1024 bytes, on one line";
+        for (usize k = 0; k < i; ++k)
+            if (g.sounds[k].name == sound.name) return "two sounds are called " + sound.name;
+    }
+    const auto within = [](double v, double most) { return std::isfinite(v) && v >= 0.0 && v <= most; };
+    if (!within(g.walk_speed, k_max_player_speed) || !within(g.run_speed, k_max_player_speed)) return "the player's speeds are 0 to 50 metres a second";
+    if (!within(g.jump_height, k_max_jump_height)) return "the player jumps 0 to 50 metres high";
+    return std::nullopt;
+}
+
+bool Scene::made_by_game(EntityId id) const {
+    const auto it = m_kept.find(id);
+    return it != m_kept.end() && it->second.by_game && !it->second.before;
+}
+
+std::vector<EntityId> Scene::ids_by_game() const {
+    std::vector<EntityId> out;
+    out.reserve(m_kept_by_game);
+    for (const auto& [id, k] : m_kept) {
+        // (One it made and took away again never was.)
+        if (k.by_game && (k.before || m_index.contains(id))) out.push_back(id);
+    }
+    std::sort(out.begin(), out.end());
+    return out;
 }
 
 void Scene::forget_entities() {
@@ -1915,6 +1956,22 @@ Json run_json(const RunSettings& r) {
     if (r.load_radius != plain.load_radius) out["load_radius"] = r.load_radius;
     if (r.plant_radius != plain.plant_radius) out["plant_radius"] = r.plant_radius;
     if (r.far_radius != plain.far_radius) out["far_radius"] = r.far_radius;
+    return out;
+}
+
+Json game_json(const GameRules& g) {
+    // (Every field not at its default.)
+    const GameRules plain;
+    Json out = Json::object();
+    if (!g.name.empty()) out["name"] = g.name;
+    if (!g.version.empty()) out["version"] = g.version;
+    if (!g.scripts.empty()) out["scripts"] = g.scripts;
+    if (!g.include.empty()) out["include"] = g.include;
+    for (const GameRules::Sound& sound : g.sounds) out["sounds"].push_back({{"name", sound.name}, {"path", sound.path}});
+    if (g.climb != plain.climb) out["climb"] = g.climb;
+    if (g.walk_speed != plain.walk_speed) out["walk_speed"] = g.walk_speed;
+    if (g.run_speed != plain.run_speed) out["run_speed"] = g.run_speed;
+    if (g.jump_height != plain.jump_height) out["jump_height"] = g.jump_height;
     return out;
 }
 
@@ -3165,6 +3222,7 @@ std::string save_scene(const Scene& scene) {
     if (scene.fall_limit) out["fall_limit"] = fall_limit_json(*scene.fall_limit);
     if (!(scene.destruction == Destruction{})) out["destruction"] = destruction_json(scene.destruction);
     if (!(scene.run == RunSettings{})) out["run"] = run_json(scene.run);
+    if (!(scene.game_rules == GameRules{})) out["game"] = game_json(scene.game_rules);
     if (!scene.languages.empty()) out["languages"] = languages_json(scene.languages);
     if (!scene.ui_fonts.empty()) out["ui_fonts"] = ui_fonts_json(scene.ui_fonts);
     if (!scene.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(scene.camera_rigs);
@@ -3499,6 +3557,48 @@ void read_run(Reader& root, RunSettings& out, std::string& error) {
     r.number("far_radius", s.far_radius, 0, k_max_far_distance);
     r.finish();
     if (r.ok()) out = s;
+}
+
+void read_game(Reader& root, GameRules& out, std::string& error) {
+    const Json* json = root.get("game", false);
+    if (json == nullptr || !root.ok()) return;
+    Reader r(*json, "game", error);
+    GameRules g;
+    const auto text = [&r](const Json* v, const char* key, std::string& to) {
+        if (v == nullptr) return;
+        if (v->is_string()) to = v->get<std::string>();
+        else r.fail(key, "must be text");
+    };
+    text(r.get("name", false), "name", g.name);
+    text(r.get("version", false), "version", g.version);
+    text(r.get("scripts", false), "scripts", g.scripts);
+    if (const Json* list = r.get("include", false)) {
+        if (!list->is_array() || list->size() > k_max_game_includes) r.fail("include", "must be a list of paths");
+        else for (const Json& one : *list) text(&one, "include", g.include.emplace_back());
+    }
+    if (const Json* list = r.get("sounds", false)) {
+        if (!list->is_array() || list->size() > k_max_game_sounds) r.fail("sounds", "must be a list of sounds");
+        else for (const Json& one : *list) {
+            if (!one.is_object() || one.size() != 2 || !one.contains("name") || !one.contains("path")) {
+                r.fail("sounds", "must each have a name and a path");
+                break;
+            }
+            GameRules::Sound& sound = g.sounds.emplace_back();
+            text(&one["name"], "sounds", sound.name);
+            text(&one["path"], "sounds", sound.path);
+        }
+    }
+    if (const Json* v = r.get("climb", false)) {
+        if (v->is_boolean()) g.climb = v->get<bool>();
+        else r.fail("climb", "must be true or false");
+    }
+    r.number("walk_speed", g.walk_speed, 0, k_max_player_speed);
+    r.number("run_speed", g.run_speed, 0, k_max_player_speed);
+    r.number("jump_height", g.jump_height, 0, k_max_jump_height);
+    r.finish();
+    if (!r.ok()) return;
+    if (const auto problem = game_rules_problem(g)) r.fail("game", problem->c_str());
+    else out = std::move(g);
 }
 
 void read_destruction(Reader& root, Destruction& out, std::string& error) {
@@ -7082,6 +7182,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     }
     read_destruction(root, scene.destruction, error);
     read_run(root, scene.run, error);
+    read_game(root, scene.game_rules, error);
     read_key_binds(root, scene.key_binds, error);
     read_languages(root, scene.languages, error);
     read_ui_fonts(root, scene.ui_fonts, error);
@@ -7250,6 +7351,7 @@ std::string save_world_index(const WorldIndex& world) {
     if (world.fall_limit) out["fall_limit"] = fall_limit_json(*world.fall_limit);
     if (!(world.destruction == Destruction{})) out["destruction"] = destruction_json(world.destruction);
     if (!(world.run == RunSettings{})) out["run"] = run_json(world.run);
+    if (!(world.game_rules == GameRules{})) out["game"] = game_json(world.game_rules);
     if (!world.languages.empty()) out["languages"] = languages_json(world.languages);
     if (!world.ui_fonts.empty()) out["ui_fonts"] = ui_fonts_json(world.ui_fonts);
     if (!world.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(world.camera_rigs);
@@ -7355,6 +7457,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
     }
     read_destruction(root, world.destruction, error);
     read_run(root, world.run, error);
+    read_game(root, world.game_rules, error);
     read_key_binds(root, world.key_binds, error);
     read_languages(root, world.languages, error);
     read_ui_fonts(root, world.ui_fonts, error);
@@ -7486,6 +7589,39 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
         return LoadError{std::move(error)};
     }
     out = std::move(world);
+    return std::nullopt;
+}
+
+namespace {
+constexpr const char* k_entities_format = "giant-entities";
+} // namespace
+
+std::string save_entities(std::span<const Entity> entities) {
+    Json out;
+    out["format"] = k_entities_format;
+    out["version"] = k_version;
+    Json list = Json::array();
+    for (const Entity& e : entities) list.push_back(entity_json(e));
+    out["entities"] = std::move(list);
+    return out.dump(1) + "\n";
+}
+
+std::optional<LoadError> load_entities(std::string_view text, std::vector<Entity>& out) {
+    Json json;
+    if (auto bad = parse(text, json)) return bad;
+    std::string error;
+    Reader root(json, "", error);
+    read_header(root, k_entities_format, "entities");
+    std::vector<Entity> entities;
+    std::unordered_map<EntityId, bool> ids;
+    read_entities(root, error, [&](const std::string& path, Entity entity) -> std::string {
+        if (!ids.emplace(entity.id, true).second) return path + ".id " + std::to_string(entity.id) + " is used twice";
+        entities.push_back(std::move(entity));
+        return {};
+    });
+    root.finish();
+    if (!error.empty()) return LoadError{std::move(error)};
+    out = std::move(entities);
     return std::nullopt;
 }
 

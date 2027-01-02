@@ -19,6 +19,7 @@
 
 #include <functional>
 #include <optional>
+#include <string_view>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -38,6 +39,8 @@ struct UseWatch {
 
 class UseState {
 public:
+    // Told of each thing that happens, by name and whose (game_logic.h). Null: nobody.
+    std::function<void(std::string_view name, std::string_view of)> told;
     static constexpr usize k_most_sight_checks = 4; // rays a frame
     // A point found hidden is not looked for again for this long (play seconds): the rays go to the
     // candidates after it, so a point in plain sight is found though many nearer the middle are hidden.

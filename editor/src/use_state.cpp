@@ -199,6 +199,7 @@ bool UseState::press(const world::Scene& scene, ai::CommandRegistry& commands, c
     state.fired_once = true;
     state.quiet_until = m_seconds + static_cast<double>(used.cooldown);
     ++state.used;
+    if (told) told("use.used", used.name);
     if (used.once || used.cooldown > 0.0f) {
         m_shown.clear(); // (not shown again until it may be used again)
         m_shown_label.clear();

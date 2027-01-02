@@ -332,7 +332,7 @@ void PlayState::apply_input() {
     sim::CharacterInput in;
     in.velocity = move * (m_input.sprint ? m_settings.sprint_speed : m_settings.walk_speed);
     in.velocity.y = m_input.up * m_settings.body.swim_speed; // (swimming: up or down)
-    in.climb = m_input.climb;
+    in.climb = m_input.climb && m_climbs;
     m_physics.world().set_character_input(m_player, in);
 }
 

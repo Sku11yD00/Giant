@@ -167,6 +167,12 @@ public sealed class Listener : Script
 {
     private string? _lastTo;
 
+    public override void OnEvent(in GameEvent e)
+    {
+        if (e.Name == "throw") throw new InvalidOperationException("the listener broke on purpose");
+        Engine.Execute("record", new { what = "event", name = e.Name, value = e.Value, at = new WorldPosition(1.5, 2, 1e6) });
+    }
+
     public override void OnPersonEvent(in PersonEvent e)
     {
         // (A name told twice is the same string: nothing was made for it again.)

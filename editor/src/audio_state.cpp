@@ -761,7 +761,11 @@ std::vector<std::string> AudioState::names() const {
 
 std::string AudioState::load(const std::string& name, const std::string& path, bool auto_lips) {
     if (name.empty()) return "no name";
-    if (m_names.contains(name)) return "a sound is already called " + name;
+    if (m_names.contains(name)) {
+        // (The same file again: it is there, as when scripts that loaded it are started again.)
+        if (const auto at = m_paths.find(name); at != m_paths.end() && at->second == path) return {};
+        return "a sound is already called " + name + " (another file's)";
+    }
     if (m_names.size() >= k_max_sounds) return "too many sounds";
     std::optional<audio::Sound> sound = audio::load_wav(path);
     if (!sound) return "not a WAV file it reads (16-bit PCM or 32-bit float): " + path;

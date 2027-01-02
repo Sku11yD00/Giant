@@ -16,3 +16,9 @@ tools/sandbox_last.json
 
 # Stress probes write their rows and scratch files here.
 tools/*_stress_out/
+
+# The example game, built and exported in its own folder.
+/examples/*/scripts/
+/examples/*/exports/
+/examples/*/world/saves/
+/examples/*/world/snapshot.png

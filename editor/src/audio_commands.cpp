@@ -471,7 +471,7 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
     add(registry,
         {"load_sound",
          "Loads a WAV file (16-bit PCM or 32-bit float, mono or stereo, any rate: mixed to mono at 48 kHz) as "
-         "the sound `name`, for play_sound and speak. A name, once given, is kept (256 sounds at most). Its lip "
+         "the sound `name`, for play_sound and speak. A name, once given, is kept (256 sounds at most); the same file under the same name again is no fault. Its lip "
          "sync: a .lipsync file beside it (bake_lip_sync's, with subtitles) is read now; else, with `auto_lips` "
          "(default true) and at most 120 s long, it is worked out in the background with no text (no subtitles), "
          "or read from the editor's cache (giant_cache/lipsync in the working folder, by the file's whole path "

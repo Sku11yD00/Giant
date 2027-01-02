@@ -96,6 +96,52 @@ ai::CommandResult run_for_script(ai::CommandRegistry& registry, std::string_view
     return registry.execute(command, *parsed, {0, false});
 }
 
+ai::CommandResult request_scripts(EditorState& state, const std::string& path, bool fresh) {
+    if (!state.dotnet_available) {
+        return CommandResult::failure(".NET could not be started; see get_log");
+    }
+    std::error_code error;
+    const std::filesystem::path file = path_from_utf8(path);
+    if (!std::filesystem::is_regular_file(file, error)) {
+        return CommandResult::failure("no such file: " + path);
+    }
+    if (in_open_worlds_mods(state, file)) {
+        return CommandResult::failure("that file is in the open world's mods folder: a mod's scripts run once the person has allowed "
+                                      "the mod's scripts (enable_mod with scripts: true asks them), not by loading the file");
+    }
+    std::string load = path;
+    if (state.scripts_consent != ScriptsConsent::by_command) {
+        // (The person's to say, in the editor's window: not this command's. What they allowed
+        // is the file where it really is, so a link pointed elsewhere since is asked about anew.)
+        const std::string key = script_file_key(file);
+        if (key.empty()) {
+            return CommandResult::failure("where that file really is could not be told: " + path);
+        }
+        if (!allowed(state, key)) {
+            if (state.scripts_consent == ScriptsConsent::none) {
+                return CommandResult::failure(k_no_window_to_ask);
+            }
+            // (One question at a time: what they are reading is never changed under them.)
+            if (state.scripts_request && *state.scripts_request != key) {
+                return CommandResult::failure("the person is still being asked about another script file (" + *state.scripts_request +
+                                              "): ask again once they have answered");
+            }
+            state.scripts_request = key;
+            return CommandResult::success(
+                {{"asked", true},
+                 {"file", key},
+                 {"note", "the person is being asked in the editor's window whether this file's scripts may run on their machine; "
+                          "nothing is loaded until they allow it (get_scripts tells)"}});
+        }
+        load = key;
+    }
+    state.scripts_request.reset(); // (a question about another file: this request is the latest)
+    state.scripts_to_load = load;
+    state.scripts_fresh = fresh;
+    state.scripts_unload_requested = false; // the latest request wins
+    return CommandResult::success({{"loading", load}, {"note", "starts after this frame"}});
+}
+
 void register_script_commands(ai::CommandRegistry& registry, EditorState& state) {
     // (Claude's load_scripts is not asked about twice: where the command will only ask, the chat's gate lets it. Where
     // it would load at once, a file allowed before or an editor that loads by command, the gate asks as for any change.)
@@ -124,50 +170,7 @@ void register_script_commands(ai::CommandRegistry& registry, EditorState& state)
                             "fresh": {"type": "boolean", "description": "Reloading the loaded file: restart its scripts (OnStop, OnStart) instead of keeping their state. Default false."}}})"),
          false,
          [&state](const Json& args, CommandContext&) {
-             if (!state.dotnet_available) {
-                 return CommandResult::failure(".NET could not be started; see get_log");
-             }
-             const std::string path = args["path"].get<std::string>();
-             std::error_code error;
-             const std::filesystem::path file = path_from_utf8(path);
-             if (!std::filesystem::is_regular_file(file, error)) {
-                 return CommandResult::failure("no such file: " + path);
-             }
-             if (in_open_worlds_mods(state, file)) {
-                 return CommandResult::failure("that file is in the open world's mods folder: a mod's scripts run once the person has allowed "
-                                               "the mod's scripts (enable_mod with scripts: true asks them), not by loading the file");
-             }
-             std::string load = path;
-             if (state.scripts_consent != ScriptsConsent::by_command) {
-                 // (The person's to say, in the editor's window: not this command's. What they allowed
-                 // is the file where it really is, so a link pointed elsewhere since is asked about anew.)
-                 const std::string key = script_file_key(file);
-                 if (key.empty()) {
-                     return CommandResult::failure("where that file really is could not be told: " + path);
-                 }
-                 if (!allowed(state, key)) {
-                     if (state.scripts_consent == ScriptsConsent::none) {
-                         return CommandResult::failure(k_no_window_to_ask);
-                     }
-                     // (One question at a time: what they are reading is never changed under them.)
-                     if (state.scripts_request && *state.scripts_request != key) {
-                         return CommandResult::failure("the person is still being asked about another script file (" + *state.scripts_request +
-                                                       "): ask again once they have answered");
-                     }
-                     state.scripts_request = key;
-                     return CommandResult::success(
-                         {{"asked", true},
-                          {"file", key},
-                          {"note", "the person is being asked in the editor's window whether this file's scripts may run on their machine; "
-                                   "nothing is loaded until they allow it (get_scripts tells)"}});
-                 }
-                 load = key;
-             }
-             state.scripts_request.reset(); // (a question about another file: this request is the latest)
-             state.scripts_to_load = load;
-             state.scripts_fresh = args.value("fresh", false);
-             state.scripts_unload_requested = false; // the latest request wins
-             return CommandResult::success({{"loading", load}, {"note", "starts after this frame"}});
+             return request_scripts(state, args["path"].get<std::string>(), args.value("fresh", false));
          }});
 
     add(registry,

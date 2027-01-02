@@ -27,6 +27,7 @@
 #include "cards.h"
 #include "command_form.h"
 #include "file_menu.h"
+#include "world_game.h"
 #include "viewport_tools.h"
 
 #include "giant/ai/commands.h"
@@ -168,6 +169,7 @@ private:
     u64 m_changes_at_save = 0;
     CommandsPanel m_commands_panel;
     FileMenu m_file_menu;
+    ExportWindow m_export;
     std::map<std::string, Cards> m_section_cards; // each panel's added sections (panel_sections.h)
     Cards m_details_cards; // the Details panel's cards and its Find a setting box
     std::string m_frame_numbers; // the status bar's numbers, made again twice a second (steady to read)

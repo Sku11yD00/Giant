@@ -45,6 +45,16 @@ internal unsafe struct NativePersonEvent
     public double Seconds;
 }
 
+/// <summary>What happened in the game, as the native side hands it over (NativeGameEvent in script_host.cpp).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeGameEvent
+{
+    public byte* Name; // UTF-8, not zero-terminated
+    public byte* Value;
+    public int NameLength;
+    public int ValueLength;
+}
+
 // What MemoryReport fills (NativeManagedMemory in script_host.cpp).
 [StructLayout(LayoutKind.Sequential)]
 internal struct NativeManagedMemory
@@ -388,6 +398,57 @@ public static unsafe class NativeHost
             scripts.PersonEvent(in told);
         }
     };
+
+    private static NativeGameEvent* s_happened;
+    private static int s_happenedCount;
+
+    private static readonly Action<ScriptSet, float> s_tellHappened = static (scripts, _) =>
+    {
+        for (int i = 0; i < s_happenedCount; i++)
+        {
+            ref readonly NativeGameEvent e = ref s_happened[i];
+            var told = new GameEvent(s_names.Get(e.Name, e.NameLength), s_names.Get(e.Value, e.ValueLength));
+            scripts.GameEvent(in told);
+        }
+    };
+
+    /// <summary>Calls OnEvent on every running script, for each event in order.</summary>
+    [UnmanagedCallersOnly]
+    public static int GameEvents(void* events, int count, int size)
+    {
+        if (size != sizeof(NativeGameEvent))
+        {
+            return 1; // engine and API built from different sources
+        }
+        if (s_busy || (s_scripts == null && s_added.Count == 0) || count <= 0)
+        {
+            return 0;
+        }
+        try
+        {
+            s_happened = (NativeGameEvent*)events;
+            s_happenedCount = count;
+            if (s_scripts != null)
+            {
+                RunScripts(s_scripts, s_tellHappened, 0f);
+            }
+            for (int i = 0; i < s_added.Count; i++)
+            {
+                RunScripts(s_added[i], s_tellHappened, 0f);
+            }
+            return 0;
+        }
+        catch (Exception e)
+        {
+            Log(3, "telling scripts of a game's event failed: " + e);
+            return 1;
+        }
+        finally
+        {
+            s_happened = null;
+            s_happenedCount = 0;
+        }
+    }
 
     /// <summary>Calls OnPersonEvent on every running script, for each event in order.</summary>
     [UnmanagedCallersOnly]
@@ -834,6 +895,26 @@ internal sealed class ScriptSet
             {
                 _stopped.Add(script);
                 NativeHost.Log(3, $"{script.GetType().FullName}.OnPersonEvent threw, script stopped: {x}");
+            }
+        }
+    }
+
+    public void GameEvent(in GameEvent e)
+    {
+        foreach (Script script in _scripts)
+        {
+            if (_stopped.Contains(script))
+            {
+                continue;
+            }
+            try
+            {
+                script.OnEvent(in e);
+            }
+            catch (Exception x)
+            {
+                _stopped.Add(script);
+                NativeHost.Log(3, $"{script.GetType().FullName}.OnEvent threw, script stopped: {x}");
             }
         }
     }

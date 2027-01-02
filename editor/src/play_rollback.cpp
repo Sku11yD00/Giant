@@ -18,6 +18,8 @@ void leave_level_as_it_was(ai::CommandRegistry& registry, EditorState& state) {
     state.play->begun = [&registry, &state] {
         state.scene.forget_entities();
         state.play_scene_generation = state.scene_generation;
+        state.logic.values = ai::Json::object(); // (a saved game's are put back once it is begun)
+        if (!state.logic.loading) state.logic.happened("game.started");
         using By = ai::CommandRegistry::By;
         registry.keep_play({[&state](By by) { state.scene.keep_entities(by != By::nobody, by == By::game); },
                             [&state] {
@@ -27,6 +29,7 @@ void leave_level_as_it_was(ai::CommandRegistry& registry, EditorState& state) {
                             }});
     };
     state.play->ended = [&registry, &state] {
+        state.logic.happened("game.stopped");
         // (Ended by another scene: the changes were to the one that is gone.)
         if (state.scene_generation != state.play_scene_generation) {
             registry.forget_play();

@@ -16,7 +16,11 @@ namespace Giant;
 /// </remarks>
 public abstract class Script
 {
-    /// <summary>Called once, after every script in the assembly was created.</summary>
+    /// <summary>
+    /// Called once, after every script in the assembly was created. The level may still be arriving
+    /// (a world's things load round the camera): look its things up when the game begins
+    /// (<see cref="OnEvent"/>, <c>game.started</c> and <c>game.loaded</c>), not here.
+    /// </summary>
     public virtual void OnStart() { }
 
     /// <summary>Called every frame.</summary>
@@ -32,6 +36,19 @@ public abstract class Script
     /// </summary>
     /// <param name="e">What happened.</param>
     public virtual void OnPersonEvent(in PersonEvent e) { }
+
+    /// <summary>
+    /// Called when something happened in the game, before the frame's
+    /// <see cref="OnUpdate"/>, in the order things happened. The engine tells
+    /// <c>game.started</c> (a new game), <c>game.loaded</c> and
+    /// <c>game.saved</c> (the slot), <c>game.stopped</c>,
+    /// <c>zone.entered</c> and <c>zone.left</c> (the trigger zone's name),
+    /// <c>use.used</c> (the use point's) and <c>ui.pressed</c>
+    /// (<c>screen/button</c>). The command <c>emit_event</c>, run by a key, a
+    /// zone, a use point, a cutscene or a script, tells any other.
+    /// </summary>
+    /// <param name="e">What happened.</param>
+    public virtual void OnEvent(in GameEvent e) { }
 
     /// <summary>Called once before the scripts are unloaded.</summary>
     public virtual void OnStop() { }
@@ -56,6 +73,25 @@ public abstract class Script
 [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property | AttributeTargets.Class, Inherited = true)]
 public sealed class FreshOnReloadAttribute : Attribute
 {
+}
+
+/// <summary>What happened in the game (see <see cref="Script.OnEvent"/>).</summary>
+public readonly struct GameEvent
+{
+    private readonly string? _name;
+    private readonly string? _value;
+
+    internal GameEvent(string name, string value)
+    {
+        _name = name;
+        _value = value;
+    }
+
+    /// <summary>What it is called: <c>zone.entered</c>, or what <c>emit_event</c> named.</summary>
+    public string Name => _name ?? "";
+
+    /// <summary>What it is about: a zone's name, a save's slot, or what <c>emit_event</c> said. May be empty.</summary>
+    public string Value => _value ?? "";
 }
 
 /// <summary>What happened to a person's behaviour (see <see cref="Script.OnPersonEvent"/>).</summary>

@@ -3092,3 +3092,37 @@ GIANT_TEST("world: only the game's own changes are taken back, and a door moved 
     scene.take_back_entities();
     GIANT_CHECK(scene.size() == 0);
 }
+
+GIANT_TEST("scene: the game a world is (its rules) is kept in its text; the usual ones are left out; bad ones are refused") {
+    Scene scene;
+    GIANT_CHECK(scene.game_rules == GameRules{} && save_scene(scene).find("\"game\"") == std::string::npos);
+    scene.game_rules = {.name = "Lanterns", .version = "1.2", .scripts = "scripts/L.dll", .include = {"assets/a b", "x"}, .sounds = {{"alarm", "assets/alarm.wav"}}, .climb = false, .walk_speed = 2.5, .run_speed = 6.25, .jump_height = 0.0};
+    GIANT_CHECK(!game_rules_problem(scene.game_rules));
+    const std::string text = save_scene(scene);
+    Scene back;
+    GIANT_CHECK(!load_scene(text, back) && back.game_rules == scene.game_rules && save_scene(back) == text);
+    const auto refused = [&scene](auto&& change) {
+        GameRules r = scene.game_rules;
+        change(r);
+        return game_rules_problem(r).has_value();
+    };
+    GIANT_CHECK(refused([](GameRules& r) { r.walk_speed = -1.0; }) && refused([](GameRules& r) { r.run_speed = k_max_player_speed + 1.0; }));
+    GIANT_CHECK(refused([](GameRules& r) { r.jump_height = std::numeric_limits<double>::quiet_NaN(); }));
+    GIANT_CHECK(refused([](GameRules& r) { r.sounds.push_back({"alarm", "other.wav"}); }) && refused([](GameRules& r) { r.sounds.push_back({"", "other.wav"}); }));
+    GIANT_CHECK(refused([](GameRules& r) { r.include.assign(k_max_game_includes + 1, "a"); }) && refused([](GameRules& r) { r.scripts.assign(k_max_game_path + 1, 'a'); }));
+    // Every cut and every changed letter of the text is read whole or refused, never half taken.
+    u32 read = 0;
+    for (usize i = text.find("\"game\""); i < text.size(); i += 3) {
+        Scene cut;
+        cut.game_rules.name = "before";
+        if (load_scene(text.substr(0, i), cut)) GIANT_CHECK(cut.game_rules.name == "before");
+        std::string other = text;
+        other[i] = other[i] == '1' ? '-' : '1';
+        Scene changed;
+        if (!load_scene(other, changed)) {
+            ++read;
+            GIANT_CHECK(!game_rules_problem(changed.game_rules));
+        }
+    }
+    GIANT_CHECK(read > 0);
+}

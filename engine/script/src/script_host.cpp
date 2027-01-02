@@ -95,6 +95,15 @@ struct NativeManagedMemory {
 };
 static_assert(sizeof(NativeManagedMemory) == 48, "NativeManagedMemory must match NativeHost.cs");
 
+// What happened in the game, as the managed side reads it (NativeGameEvent in NativeHost.cs).
+struct NativeGameEvent {
+    const char* name = nullptr; // UTF-8, not ended by a zero
+    const char* value = nullptr;
+    std::int32_t name_length = 0;
+    std::int32_t value_length = 0;
+};
+static_assert(sizeof(void*) != 8 || sizeof(NativeGameEvent) == 24, "NativeGameEvent must match NativeHost.cs");
+
 // An event as the managed side reads it (NativePersonEvent in NativeHost.cs).
 struct NativePersonEvent {
     u64 person;
@@ -275,6 +284,39 @@ std::filesystem::path find_dotnet_root() {
     return {};
 }
 
+bool has_dotnet(const std::filesystem::path& root) { return !root.empty() && !find_hostfxr(root).empty(); }
+
+std::vector<std::filesystem::path> dotnet_runtime_files(const std::filesystem::path& root, int major) {
+    namespace fs = std::filesystem;
+    std::vector<fs::path> out;
+    const fs::path host = root.empty() ? fs::path() : find_hostfxr(root);
+    if (host.empty()) return out;
+    std::error_code error;
+    fs::path runtime;
+    std::vector<int> best;
+    for (const auto& entry : fs::directory_iterator(root / "shared" / "Microsoft.NETCore.App", error)) {
+        const std::string name = path_to_utf8(entry.path().filename());
+        const auto version = version_parts(name);
+        // (Not a preview: a game is handed to others.)
+        if (version.empty() || version.front() != major || name.find('-') != std::string::npos || !(version > best)) continue;
+        runtime = entry.path();
+        best = version;
+    }
+    if (runtime.empty()) return out;
+    for (const fs::path& folder : {host.parent_path(), runtime}) {
+        for (const auto& entry : fs::recursive_directory_iterator(folder, error)) {
+            std::error_code kind;
+            if (entry.is_regular_file(kind)) out.push_back(entry.path().lexically_relative(root));
+        }
+        if (error) return {};
+    }
+    for (const char* words : {"LICENSE.txt", "ThirdPartyNotices.txt"}) {
+        if (fs::is_regular_file(root / words, error)) out.emplace_back(words);
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
 struct ScriptHost::Api {
     int (*initialize)(const NativeApi* api, int size) = nullptr;
     int (*load_scripts)(const char* path) = nullptr;
@@ -285,9 +327,11 @@ struct ScriptHost::Api {
     int (*unload_added_scripts)() = nullptr;
     int (*running_script_count)() = nullptr;
     int (*person_events)(const NativePersonEvent* events, int count, int size) = nullptr;
+    int (*game_events)(const NativeGameEvent* events, int count, int size) = nullptr;
     int (*memory_report)(NativeManagedMemory* report, int size) = nullptr;
     // What person_events hands over: made once, and grown to the most ever told at a time.
     std::vector<NativePersonEvent> events;
+    std::vector<NativeGameEvent> happened;
     std::string names;
     bool events_failed = false;
     CommandHandler commands;
@@ -390,6 +434,7 @@ std::unique_ptr<ScriptHost> ScriptHost::create(const ScriptHostDesc& desc) {
     get(GIANT_NAME("UnloadAddedScripts"), api->unload_added_scripts);
     get(GIANT_NAME("RunningScriptCount"), api->running_script_count);
     get(GIANT_NAME("PersonEvents"), api->person_events);
+    get(GIANT_NAME("GameEvents"), api->game_events);
     get(GIANT_NAME("MemoryReport"), api->memory_report);
 #undef GIANT_NAME
     if (!ok) {
@@ -429,6 +474,31 @@ bool ScriptHost::reload_scripts(const std::filesystem::path& assembly) {
 }
 
 void ScriptHost::update(float delta_seconds) { m_api->update(delta_seconds); }
+
+void ScriptHost::game_events(std::span<const GameEvent> events) {
+    const usize count = std::min(events.size(), k_most_game_events);
+    if (count == 0) return;
+    // (Copied first, as in person_events: a script may run commands that change what these were views of.)
+    std::string& names = m_api->names;
+    std::vector<NativeGameEvent>& out = m_api->happened;
+    names.clear();
+    out.clear();
+    for (usize i = 0; i < count; ++i) names.append(events[i].name).append(events[i].value);
+    const char* at = names.data();
+    for (usize i = 0; i < count; ++i) {
+        NativeGameEvent e{};
+        e.name = at;
+        e.name_length = static_cast<std::int32_t>(events[i].name.size());
+        e.value = at += events[i].name.size();
+        e.value_length = static_cast<std::int32_t>(events[i].value.size());
+        at += events[i].value.size();
+        out.push_back(e);
+    }
+    if (m_api->game_events(out.data(), static_cast<int>(count), static_cast<int>(sizeof(NativeGameEvent))) != 0 && !m_api->events_failed) {
+        m_api->events_failed = true;
+        log_error("script", "scripts could not be told what happened (see above, or Giant.Scripting.dll does not match this engine build)");
+    }
+}
 
 void ScriptHost::person_events(std::span<const PersonEvent> events) {
     const usize count = std::min(events.size(), k_most_person_events);
