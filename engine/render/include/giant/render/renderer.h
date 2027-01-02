@@ -88,7 +88,8 @@ struct DepthSnapshot;   // src/light_occlusion.h
 struct MirrorView;      // src/mirror.h
 class LocalShadows;     // src/local_shadows.h
 struct LampBoundsReading; // src/local_shadows.h
-class VoxelLamps;       // src/voxel_lamps.h
+class VoxelLamps;
+class GlowLights;       // src/voxel_lamps.h
 class WaterSim;         // src/water_sim.h
 class VoxelBodies;      // src/voxel_bodies.h
 class ParticleRing;     // src/particles.h
@@ -550,6 +551,10 @@ struct Material {
     // It has a glow map, drawn or not yet (still cooking, streaming or failed): while
     // emissive_texture is none it gives off no light (`emissive` all over would be wrong).
     bool emissive_mapped = false;
+    // The glow map's average colour (linear), and whether what glows lights what is round it (the
+    // voxel world's light: "Glowing surfaces" in docs/architecture.md).
+    Vec3 emissive_average{1.0f, 1.0f, 1.0f};
+    bool glow_light = true;
     // The colour of the sun's light through a thin surface (`translucency`'s), in the base
     // colour's place when `through_tinted`: through_color times through_texture (sRGB, the
     // base colour's uvs; none: through_color alone). A leaf's light through it is yellower than
@@ -804,6 +809,7 @@ struct Decal {
     float roughness = 0.8f;
     float metallic = 0.0f;
     Vec3 emissive{};
+    u32 glow_from = 0; // the caller's own (the editor: 1 more than the material whose glow it follows); not read here
     DecalShape shape = DecalShape::disc;
     float softness = 0.1f; // edge fade, as a fraction of the stamp
     u32 seed = 0;          // varies splat and cracks
@@ -1308,6 +1314,9 @@ struct LocalLight {
     // Past half a metre only one about as large as this (within 3%): the thing carrying it, not a
     // room of one mesh round both. 0: all cast. (Skinned meshes always do.)
     float shadow_housing = 0.0f;
+    // A glowing surface's (src/glow_lights.h, made by the renderer): it lights voxels alone, and
+    // pixels take it from them as bounce light. (A lamp lights pixels itself.)
+    bool glow = false;
 };
 // Lights one frame shades at most (the nearest of FrameInput::lights in
 // view), and at most per cluster of the screen (the nearest again).
@@ -1609,6 +1618,9 @@ struct RenderSettings {
     // on them, so the ground in a character's shadow bounces none and a
     // sunlit one tints what is near. Off: none of it.
     bool gi_characters = true;
+    // What glows (a material's emissive) lights what is round it through the voxel world's light
+    // (global illumination on; src/glow_lights.h). Material::glow_light leaves one out.
+    bool glow_light = true;
     // Local lights (FrameInput::lights; lit views).
     bool local_lights = true;
     // Lights whose whole reach a finished frame's depth hid (behind walls, floors, hills) are
@@ -2628,6 +2640,8 @@ struct RenderStats {
     u32 local_shadow_tiles = 0;   // tiles in use (of RendererDesc::local_shadow_tiles; quarters rounded up)
     u32 local_shadow_small = 0;   // of the lights shaded with shadows, those on small tiles
     u32 local_shadow_no_room = 0; // lights that cast but found no tiles this frame (the furthest)
+    u32 glowing = 0;              // instances that glow (RenderSettings::glow_light and global illumination on)
+    u32 glow_lights = 0;          // the lights made of them for the voxel world this frame
     u32 gi_lamps = 0;             // lamps lighting the voxel bricks lit this frame (global illumination)
     u32 gi_bodies = 0;            // characters' capsules taken by the voxel bricks lit this frame (gi_characters)
     bool glass = false;           // glass drawn this frame (an instance of it with its bounds in the view, hidden or not)
@@ -3931,6 +3945,9 @@ private:
     bool m_voxel_lamps_failed = false;
     bool m_voxel_lamps_seen = false; // some frame has had lamps under global illumination
     std::unique_ptr<VoxelLamps> m_voxel_lamp_lists;
+    std::unique_ptr<GlowLights> m_glow_lights;
+    std::unique_ptr<LightBins> m_glow_bins; // for the light in the air
+    std::vector<LocalLight> m_voxel_lit_by; // this frame's lamps and glows
     u32 m_gi_lamps = 0; // lamps listed this frame
     std::unique_ptr<VoxelBodies> m_voxel_body_lists;
     u32 m_gi_bodies = 0; // bodies listed this frame
