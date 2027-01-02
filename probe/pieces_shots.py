@@ -1,5 +1,5 @@
 """The water pieces after PR 753, each with a before and after or a close look, and what it costs: PC_ONLY=<names> of
-under, splash, wet, stripe, float, plants, fish, tides, giants. Run as place_shots.py. Pictures: screenshots/pc_<piece>_<what>.png; notes
+under, splash, wet, stripe, float, plants, fish, tides, giants, rain. Run as place_shots.py. Pictures: screenshots/pc_<piece>_<what>.png; notes
 in pc_shots.txt."""
 import json
 import os
@@ -320,9 +320,23 @@ def main():
                 cost(f"wave {k}")
         say("frame " + json.dumps(tool("get_render_settings").get("last_frame", {}).get("sky", {}))[:600])
 
+    def rain():
+        """Rain and snow before clear water, ground and sky, at noon: the picture and the cost (shaders with what falls in loops)."""
+        land()
+        lv = place("pond", "calm_pond")["level"]
+        tool("set_time", {"on": True, "hours": 12.0, "speed": 0})
+        for weather in ("fair", "storm", "blizzard", "sandstorm"):
+            tool("set_weather", {"preset": weather, "over_seconds": 0, "advance_seconds": 30})
+            wait(3.0)
+            for tag, eye, at in (("down", [0.0, lv + 1.7, 3.0], [0.0, lv - 0.3, 0.5]), ("along", [0.0, lv + 1.7, 6.0], [0.0, lv + 0.4, -12.0]), ("up", [0.0, lv + 1.7, 6.0], [0.0, lv + 9.0, -2.0])):
+                look(eye, at)
+                wait(1.0)
+                shot(f"rain_{weather}_{tag}")
+                passes(f"rain {weather} {tag}")
+
     try:
         set_resolution(editor, WIDE, WIDE * 9 // 16)
-        for name, run in (("under", under), ("splash", splash), ("wet", wet), ("stripe", stripe), ("float", floats), ("plants", plants), ("fish", fish), ("tides", tides), ("giants", giants)):
+        for name, run in (("under", under), ("splash", splash), ("wet", wet), ("stripe", stripe), ("float", floats), ("plants", plants), ("fish", fish), ("tides", tides), ("giants", giants), ("rain", rain)):
             attempt(name, run)
         log = str(tool("get_log"))
         say("errors: " + str([l for l in log.split("\\n") if "[error" in l][:8]))
