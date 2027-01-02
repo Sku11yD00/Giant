@@ -16676,10 +16676,8 @@ voxels, in the world), so the image is as sharp moving as standing still.
   shared exponent, `voxel::pack_light`) and a bit for whether the sun
   reaches it. A word of 0 means "not lit yet".
 - The GPU lights up to `gi_bricks_per_frame` bricks a frame (256 by
-  default, at least one; a 256-thread group per brick, its filled voxels
-  listed first (in order within a wave; a thin voxel's two faces as two) and lit one a thread, two at most (four for a brick of thin voxels), so
-  a brick takes a voxel's or two's time rather than up to eight in turn: a forest's full bricks with long
-  marches made the frame wait on the slowest brick however few were lit), fewer where they cost more than `gi_ms_per_frame` (1.5 ms by
+  default, at least one; in two passes, `cs_gather` and `cs_light`: first what
+  reaches each face, then its averaging with its neighbours'), fewer where they cost more than `gi_ms_per_frame` (1.5 ms by
   default; 0: no cap) allows: the renderer takes the "gi" GPU timing a
   frame or two late against the bricks lit then and fits it as a fixed part
   and a part a brick (least squares, newer frames weighing more:
@@ -16698,7 +16696,15 @@ voxels, in the world), so the image is as sharp moving as standing still.
   town's are surface shells, so the same 256 bricks cost several times as
   much there (7.9 ms against about 1.9 on an RTX 5090); the cap holds the
   pass on a mainstream card, and light follows the sun and changes more
-  slowly there instead. `last_frame.gi` has `allowed`, `ms_per_brick` and `fixed_ms`. For each filled voxel: a march through the voxel world towards
+  slowly there instead. `last_frame.gi` has `allowed`, `ms_per_brick` and `fixed_ms`. Since a pass takes as long as its
+  slowest thread, `cs_gather` gives a brick as many groups of 128 threads as
+  its faces fill (`gather_groups`, from the faces the voxel world counts as
+  it puts a brick in the pool) and shares a face's marches out among
+  them, a cone or a ray a thread, two at most. One group a brick, a thread tracing a face's
+  six marches or two faces' in turn, left 1.4 to 2.1 ms on an RTX 5090
+  that no brick fewer saved. What it finds waits in a buffer (`m_voxel_gathered`, 4 KiB
+  a brick lit) until every cone is done: they all go by the light words of the round before (a lamp's words change
+  at once, as they did). For each filled voxel: a march through the voxel world towards
   the sun (from its own level up) sets the sun bit, and five cones (half angle's tan 0.3) over the
   hemisphere around its normal (a sunflower's spiral, each for the same
   share of the light by its cosine) gather the light. Each voxel's set is

@@ -9,6 +9,7 @@
 #include "gpu_layout.h"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -110,6 +111,18 @@ i32 cell_of(double v) {
 
 } // namespace
 
+VoxelScene::BrickFaces VoxelScene::faces_of(const voxel::Brick& brick) {
+    BrickFaces out{};
+    for (u32 word = 0; word < out.size(); ++word) {
+        u32 faces = 0;
+        for (u32 left = brick.occupancy[word]; left != 0; left &= left - 1) {
+            faces += voxel::thin_voxel(brick.voxels[word * 32 + static_cast<u32>(std::countr_zero(left))]) ? 2u : 1u;
+        }
+        out[word] = static_cast<u8>(faces);
+    }
+    return out;
+}
+
 const char* to_string(VoxelProbe probe) {
     switch (probe) {
     case VoxelProbe::outside: return "outside";
@@ -185,6 +198,7 @@ bool VoxelScene::init() {
     m_order.assign(levels, {});
     m_again.clear();
     m_occupancy.assign(m_capacity, {});
+    m_faces.assign(m_capacity, {});
     m_has_stand_in.assign(m_capacity, 0);
     m_owner.assign(m_capacity, ~0u);
     m_placed_at.assign(m_capacity, 0);
@@ -3312,6 +3326,7 @@ bool VoxelScene::place_build(rhi::CommandList& cmd, bool& pool_writable, const B
     }
     cmd.copy_buffer(m_pool, u64{index} * sizeof(voxel::Brick), upload.buffer, upload.offset, sizeof(brick));
     m_occupancy[index] = brick.occupancy;
+    m_faces[index] = faces_of(brick);
     forget_stand_in(level, index); // rebuilt in place: what it had
     bool stands = false;
     for (const u32 word : brick.stand_in) {

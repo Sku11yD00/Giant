@@ -278,6 +278,10 @@ public:
     // `index` last had one put in (that count then; 0: never), so a reader
     // that skipped frames finds what was placed meanwhile.
     u64 placements() const { return m_placements; }
+    // How many faces to light each 32 voxels of pool brick `index` have (a filled voxel one, a thin one two).
+    using BrickFaces = std::array<u8, voxel::k_brick_voxels / 32>;
+    static BrickFaces faces_of(const voxel::Brick& brick);
+    const BrickFaces& faces(u32 index) const { return m_faces[index]; }
     u64 placed_at(u32 index) const { return index < m_placed_at.size() ? m_placed_at[index] : 0; }
 
     // The pool index of a brick, or gpu::k_no_brick (none, or not built yet).
@@ -669,6 +673,7 @@ private:
     u64 m_placements = 0;
     u32 m_used = 0;
     std::vector<std::array<u32, voxel::k_brick_voxels / 32>> m_occupancy; // per pool index (probe)
+    std::vector<BrickFaces> m_faces;     // per pool index (faces())
     std::vector<u8> m_has_stand_in;      // per pool index: any stand-in voxel
     std::vector<u32> m_stand_in_bricks;  // per level: pool bricks with stand-in voxels
 

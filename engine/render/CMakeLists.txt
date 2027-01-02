@@ -145,6 +145,7 @@ giant_shaders(render
     shaders/voxels.slang:vs_main:vertex:voxels_vs
     shaders/voxels.slang:ps_main:pixel:voxels_ps
     shaders/voxel_light.slang:cs_clear:compute:light_clear_cs
+    shaders/voxel_light.slang:cs_gather:compute:light_gather_cs
     shaders/voxel_light.slang:cs_light:compute:light_voxels_cs
     shaders/sky.slang:cs_sky_view:compute:sky_view_cs
     shaders/sky.slang:cs_cloud_map:compute:cloud_map_cs

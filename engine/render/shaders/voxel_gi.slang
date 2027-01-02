@@ -601,50 +601,39 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
     return color + open * (1.0 - g_buried) * sky_radiance(f, dir);
 }
 
-// k_cones cones over the hemisphere around `n` from a voxel whose surface's
-// plane goes through `centre` (starting at `origin`), spread so that each stands for the same share
+// k_cones cones over the hemisphere around `n` from a voxel's surface, spread so that each stands for the same share
 // of the light by its cosine (a sunflower's spiral on the disc under the hemisphere). `turn` (0 to 1,
 // each): how far this voxel's set is turned about the normal and drawn in or out. Neighbours' sets
 // differ and are averaged after (voxel_light.slang), so together they look every way: with one set
-// for all, a window the cones hit from here and miss from there lit a wall in blocks.
-float3 gather_cones(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origin, float3 n, float3 centre,
-                    uint min_level, float t, float2 turn) {
-    const float4 ground = float4(n, dot(n, centre));
+// for all, a window the cones hit from here and miss from there lit a wall in blocks. Cone `k`'s way:
+float3 cone_way(float3 n, float2 turn, uint k) {
     const float3 helper = abs(n.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
     const float3 tx = normalize(cross(helper, n));
     const float3 ty = cross(n, tx);
-    float3 sum = float3(0.0, 0.0, 0.0);
-    float leaves = 0.0; // what the cones met of trees' voxels, and the one that met the most above
-    float most = 0.0;
-    float3 up = float3(0.0, 1.0, 0.0);
-    for (uint k = 0; k < k_cones; ++k) {
-        const float out2 = (float(k) + lerp(0.15, 0.001, g_under) + lerp(0.7, 0.998, g_under) * turn.y) / float(k_cones);
-        const float phi = float(k) * 2.39996323 + turn.x * 2.0 * k_gi_pi;
-        const float3 dir = n * sqrt(1.0 - out2) + (tx * cos(phi) + ty * sin(phi)) * sqrt(out2);
-        sum += trace_cone(w, light, f, origin, dir, ground, min_level, t);
-        if (dir.y > 0.1) {
-            leaves += g_cone_leaves;
-            if (g_cone_leaves * dir.y > most) {
-                most = g_cone_leaves * dir.y;
-                up = dir;
-            }
-        }
-    }
+    const float out2 = (float(k) + lerp(0.15, 0.001, g_under) + lerp(0.7, 0.998, g_under) * turn.y) / float(k_cones);
+    const float phi = float(k) * 2.39996323 + turn.x * 2.0 * k_gi_pi;
+    return n * sqrt(1.0 - out2) + (tx * cos(phi) + ty * sin(phi)) * sqrt(out2);
+}
+
+// What the day through closed crowns adds to the sum of a voxel's cones (k_wood_least): `leaves` is what they met of
+// trees' voxels overhead, all told, and `up` the way of the one that met the most.
+float3 wood_light(VoxelWorld w, Frame f, float3 origin, float4 ground, uint min_level, float leaves, float3 up) {
     // (Not under the sea, whose water dims and tints the day; fading out under the land.)
-    if (leaves > 0.05 && g_under < 1.0 && !(f.sea_level > k_no_sea && origin.y < f.sea_level)) {
-        up = normalize(up + float3(0.0, 1.0, 0.0)); // (steep: what is over the place, not what a window beside it looks on)
-        VoxelWorld past = w;
-        past.stand_ins |= k_no_leaves;
-        float hit_t;
-        uint hit;
-        uint hit_at;
-        const float size0 = load_level(read_buffer(w.levels), w.levels_offset, min_level).brick_size / 8.0;
-        if (!march_voxels_from(past, origin, up, min_level, size0 * 0.5, k_wood_reach, float4(0.0, 0.0, 0.0, -1.0), ground, hit_t, hit, hit_at)) {
-            sum += (1.0 - g_under) * k_wood_least * leaves * k_wood_tint *
-                   (sky_radiance(f, float3(0.0, 1.0, 0.0)) + f.sun_light.rgb * (saturate(f.sun_direction.y) / k_gi_pi));
-        }
+    if (!(leaves > 0.05) || g_under >= 1.0 || (f.sea_level > k_no_sea && origin.y < f.sea_level)) {
+        return float3(0.0, 0.0, 0.0);
     }
-    return sum / float(k_cones);
+    const float3 steep = normalize(up + float3(0.0, 1.0, 0.0)); // (what is over the place, not what a window beside it looks on)
+    VoxelWorld past = w;
+    past.stand_ins |= k_no_leaves;
+    float hit_t;
+    uint hit;
+    uint hit_at;
+    const float size0 = load_level(read_buffer(w.levels), w.levels_offset, min_level).brick_size / 8.0;
+    if (march_voxels_from(past, origin, steep, min_level, size0 * 0.5, k_wood_reach, float4(0.0, 0.0, 0.0, -1.0), ground, hit_t, hit, hit_at)) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    return (1.0 - g_under) * k_wood_least * leaves * k_wood_tint *
+           (sky_radiance(f, float3(0.0, 1.0, 0.0)) + f.sun_light.rgb * (saturate(f.sun_direction.y) / k_gi_pi));
 }
 
 // --- Shading's lookup -----------------------------------------------------

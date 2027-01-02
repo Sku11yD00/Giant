@@ -41,6 +41,9 @@ struct LightPush {
     float land_z;
     uint land_on;
     uint day_begins;  // the light outside jumped this frame: the sky's table still holds the light before
+    uint gathers;     // cs_gather: a word a group (`count` of them: gather_groups)
+    uint gathers_offset;
+    uint gathered;    // write descriptor: what it found, a light word a face, the jobs' bricks one after another
 };
 ConstantBuffer<LightPush> push : register(b0);
 
@@ -486,18 +489,50 @@ float buried(float3 centre, float size, float land, bool holes) {
     return holes ? all_under : max(all_under, saturate(land / size * 4.0 - 1.0));
 }
 
-// One group per brick, 256 threads: its filled voxels' faces are listed first (in
-// order within each wave: neighbours' marches run alike; a thin voxel's two
-// faces as two), then lit one a thread, two at most (four for a brick full of
-// thin voxels). A brick's time is a voxel's or two's, not up to 8
-// voxels' in turn as with 64 threads: a forest's bricks are full and their
-// marches long, and the frame waited on the slowest brick however few were
-// lit. (512 threads would need the shader in 128 registers a thread.)
-static const uint k_light_threads = 256;
+// A brick is lit in two passes. cs_gather finds the light reaching each of its faces (a filled voxel's; a thin
+// voxel's two): five cones, a ray at the sun, its lamps', each a march through the world. cs_light then averages
+// each with its neighbours' and keeps them.
+//
+// The GPU lights its bricks side by side, so the pass takes as long as its slowest thread, however few bricks are
+// lit. One group a brick traced a face's or two's (a wood's) six marches and its lamps' one after another: 1.4 to
+// 2.1 ms on an RTX 5090 that no brick left out would have saved, while most of it stood idle. So a brick takes as
+// many groups as it has faces for (gather_groups, src/voxel_light.h), and the threads of one share the marches out, a
+// cone each, two at most; neighbours' same cones in a wave, as they run alike.
+//
+// gather_groups' word for a group: its job << 9 | the brick's first 32 voxels of its own (as 32s) << 5 | how many 32s.
+static const uint k_gather_threads = 128;
+static const uint k_gather_faces = 64;        // most a group has (32 thin voxels': gather_groups)
+static const uint k_gather_rays = k_cones + 1u; // a face's: its cones, then the sun's
+groupshared uint g_faces[k_gather_faces];     // voxel, + 512 for a thin voxel's back face
+groupshared uint g_face_count;
+groupshared float2 g_face_under[k_gather_faces]; // g_under, g_buried
+groupshared float4 g_cones[k_gather_faces * k_cones]; // what came along it; a: its g_cone_leaves
+groupshared uint g_sunny[k_gather_faces];
+groupshared float3 g_wood[k_gather_faces];       // wood_light
+groupshared float3 g_lamp_part[3u * k_gather_threads]; // a thread's share of a face's lamps: the lamps', what glows', its own
+
+// A face to light, as every step of cs_gather needs it.
+struct GatherFace {
+    uint at; // its voxel in the brick
+    bool back;
+    float3 centre;
+    float3 n;
+    float3 origin; // out of its own voxel, along the normal
+};
+GatherFace gather_face(ByteAddressBuffer pool, uint index, uint filled, float3 brick_min, float size) {
+    GatherFace face;
+    face.at = filled & (k_brick_voxels - 1u);
+    face.back = filled >= k_brick_voxels;
+    const float3 n = unpack_normal(pool.Load(index * k_brick_bytes + 64 + face.at * 4));
+    face.n = face.back ? -n : n;
+    face.centre = brick_min + (float3(float(face.at & 7u), float((face.at >> 3) & 7u), float(face.at >> 6)) + 0.5) * size;
+    face.origin = face.centre + face.n * size;
+    return face;
+}
 
 [shader("compute")]
-[numthreads(256, 1, 1)]
-void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+[numthreads(128, 1, 1)]
+void cs_gather(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (group.x >= push.count) {
         return;
     }
@@ -506,13 +541,294 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     g_land.offset = push.land_offset;
     g_land.corner = float2(push.land_x, push.land_z);
     g_land.on = push.land_on != 0u;
+    const uint part = read_buffer(push.gathers).Load(push.gathers_offset + group.x * 4);
+    const uint job = part >> 9;
+    const uint voxels_from = ((part >> 5) & 15u) * 32u;
+    const uint voxels = (part & 31u) * 32u;
     ByteAddressBuffer jobs = read_buffer(push.jobs);
-    const uint at = push.jobs_offset + group.x * 48;
+    const uint at = push.jobs_offset + job * 48;
     const uint4 head = jobs.Load4(at);
     const int3 brick = asint(jobs.Load4(at + 16)).xyz;
     const float4 over = asfloat(jobs.Load4(at + 32));
     const uint index = head.x;
     const uint level = head.y & 0x7fffffffu; // (its top bit: holes in the land over it, gpu_layout.h)
+    ByteAddressBuffer pool = read_buffer(push.pool);
+    RWByteAddressBuffer light = write_buffer(push.light);
+
+    if (lane == 0) {
+        g_face_count = 0;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint v = voxels_from + lane; v < voxels_from + voxels; v += k_gather_threads) {
+        const bool full = ((pool.Load(index * k_brick_bytes + (v >> 5) * 4) >> (v & 31u)) & 1u) != 0u;
+        // (One add a wave, the wave's in order.)
+        const uint faces = full ? (thin_voxel(pool.Load(index * k_brick_bytes + 64 + v * 4)) ? 2u : 1u) : 0u;
+        const uint wave_faces = WaveActiveSum(faces);
+        uint first = 0;
+        if (WaveIsFirstLane() && wave_faces > 0u) {
+            InterlockedAdd(g_face_count, wave_faces, first);
+        }
+        first = WaveReadLaneFirst(first) + WavePrefixSum(faces);
+        for (uint b = 0; b < faces && first + b < k_gather_faces; ++b) {
+            g_faces[first + b] = v + b * k_brick_voxels;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const uint count = min(g_face_count, k_gather_faces);
+
+    const Frame f = load_frame(push.frame, push.frame_offset);
+    VoxelWorld w;
+    w.pool = push.pool;
+    w.table = push.table;
+    w.levels = push.levels;
+    w.levels_offset = push.levels_offset;
+    w.level_count = push.level_count;
+    w.bricks_per_axis = push.bricks_per_axis;
+    w.stand_ins = fallen_leaves(f.bare.x); // everything casts and bounces, but leaves that have fallen
+    w.lamps = push.lamps;
+    w.lamps_on = push.lamps_on;
+    const Level l = load_level(read_buffer(push.levels), push.levels_offset, level);
+    const float3 brick_min = l.origin + float3(brick - l.brick) * l.brick_size;
+    const float size = l.brick_size / 8.0;
+    const float3 sun_dir = f.sun_direction.xyz;
+    const bool sun_up = dot(sun_dir, sun_dir) > 0.5;
+    // Its bodies: whether the sun reaches each (one march a body a group:
+    // from just outside its end nearest the sun, through the voxel world at
+    // its finest; and none of the brick's much wider capsules, a giant's
+    // leg, in the way).
+    const uint body_word = jobs.Load(at + 28);
+    const uint body_first = body_word >> 4;
+    const uint body_count = min(body_word & 15u, k_max_voxel_bodies);
+    ByteAddressBuffer bodies = read_buffer(push.bodies);
+    if (lane < body_count) {
+        float lit = 0.0;
+        if (sun_up) {
+            const VoxelBody body = load_body(
+                bodies, push.bodies_offset + bodies.Load(push.body_entries_offset + (body_first + lane) * 4) * k_voxel_body_bytes);
+            const float finest = load_level(read_buffer(push.levels), push.levels_offset, 0u).brick_size / 8.0;
+            const float3 end = dot(body.b - body.a, sun_dir) > 0.0 ? body.b : body.a;
+            const float3 from = end + sun_dir * (body.radius + finest);
+            float hit_t;
+            uint hit;
+            uint hit_at;
+            lit = march_voxels_from(w, from, sun_dir, 0u, 0.0, 3.0e38, float4(0.0, 0.0, 0.0, -1.0),
+                                    float4(0.0, 0.0, 0.0, 0.0), hit_t, hit, hit_at)
+                      ? 0.0
+                      : 1.0;
+            for (uint o = 0; o < body_count && lit > 0.0; ++o) {
+                const VoxelBody other = load_body(
+                    bodies, push.bodies_offset + bodies.Load(push.body_entries_offset + (body_first + o) * 4) * k_voxel_body_bytes);
+                if (o != lane && other.radius >= 2.0 * body.radius && body_blocks(other, from, sun_dir)) {
+                    lit = 0.0;
+                }
+            }
+        }
+        g_body_sun[lane] = lit;
+    }
+    if (lane < count) {
+        const GatherFace face = gather_face(pool, index, g_faces[lane], brick_min, size);
+        // How far under the land it starts: from a voxel's depth on (a wall's foot at the ground's level is
+        // not), at two all of it (LightJob::ground: the land's
+        // height over the brick's corners).
+        const float2 across = saturate((face.origin.xz - brick_min.xz) / l.brick_size);
+        const float land = lerp(lerp(over.x, over.y, across.x), lerp(over.z, over.w, across.x), across.y);
+        const float in_ground = buried(face.centre, size, land - (face.centre.y + 0.5 * size - brick_min.y), (head.y >> 31) != 0u);
+        g_face_under[lane] = float2(max(saturate((land - (face.origin.y - brick_min.y)) / size - 1.0), in_ground), in_ground);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint j = lane; j < count * k_gather_rays; j += k_gather_threads) {
+        const uint at_face = j % count;
+        const uint k = j / count;
+        const GatherFace face = gather_face(pool, index, g_faces[at_face], brick_min, size);
+        g_under = g_face_under[at_face].x;
+        g_buried = g_face_under[at_face].y;
+        if (k < k_cones) {
+            const int3 in_brick = int3(int(face.at & 7u), int((face.at >> 3) & 7u), int(face.at >> 6));
+            const float3 dir = cone_way(face.n, cone_turn(brick * 8 + in_brick, face.n), k);
+            const float3 came = trace_cone(w, light, f, face.origin, dir, float4(face.n, dot(face.n, face.centre + face.n * size)), level, size);
+            g_cones[at_face * k_cones + k] = float4(came, g_cone_leaves);
+            continue;
+        }
+        bool sun = false;
+        if (sun_up && dot(face.n, sun_dir) > 0.0) {
+            bool body_shade = false;
+            for (uint q = 0; q < body_count && !body_shade; ++q) {
+                body_shade = body_blocks(load_body(bodies, push.bodies_offset + bodies.Load(push.body_entries_offset + (body_first + q) * 4) *
+                                                               k_voxel_body_bytes),
+                                         face.origin, sun_dir);
+            }
+            if (!body_shade) {
+                float hit_t;
+                uint hit;
+                uint hit_at;
+                // The voxel's own surface is left out: a plane a voxel above its
+                // centre, as a surface on a voxel boundary fills a voxel on each
+                // side, and the inner one's must not shade it.
+                sun = !march_voxels_from(w, face.origin, sun_dir, level, size * 0.5, 3.0e38, float4(0.0, 0.0, 0.0, -1.0),
+                                         float4(face.n, dot(face.n, face.centre) + size), hit_t, hit, hit_at);
+            }
+        }
+        g_sunny[at_face] = sun ? 1u : 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    // Its lamps, a face's shared out among as many threads as there are for it (two or more); the last of them also
+    // looks for the day through closed crowns.
+    const uint shares = count > 0u ? k_gather_threads / count : 1u;
+    const uint share = count > 0u ? lane / count : shares;
+    if (share < shares) {
+        const uint at_face = lane % count;
+        const GatherFace face = gather_face(pool, index, g_faces[at_face], brick_min, size);
+        g_under = g_face_under[at_face].x;
+        g_buried = g_face_under[at_face].y;
+        if (share == shares - 1u) {
+            const float2 turn = cone_turn(brick * 8 + int3(int(face.at & 7u), int((face.at >> 3) & 7u), int(face.at >> 6)), face.n);
+            float leaves = 0.0; // what the cones met of trees' voxels above, and the one that met the most
+            float most = 0.0;
+            float3 up = float3(0.0, 1.0, 0.0);
+            for (uint k = 0; k < k_cones; ++k) {
+                const float met = g_cones[at_face * k_cones + k].w;
+                const float3 dir = cone_way(face.n, turn, k);
+                if (dir.y > 0.1) {
+                    leaves += met;
+                    if (met * dir.y > most) {
+                        most = met * dir.y;
+                        up = dir;
+                    }
+                }
+            }
+            g_wood[at_face] = wood_light(w, f, face.origin, float4(face.n, dot(face.n, face.centre + face.n * size)), level, leaves, up);
+        }
+        if (push.lamps_on != 0u) {
+            float3 lamp = float3(0.0, 0.0, 0.0);
+            float3 glow = float3(0.0, 0.0, 0.0);
+            float3 own = float3(0.0, 0.0, 0.0);
+            ByteAddressBuffer lamps = read_buffer(push.lamp_lights);
+            for (uint k = share; k < head.w; k += shares) {
+                const uint entry = lamps.Load(push.lamp_entries_offset + (head.z + k) * 4);
+                const uint lamp_at = push.lamp_lights_offset + (entry & 0x7FFFFFFFu) * k_light_bytes;
+                const LocalLight source = load_light(lamps, lamp_at);
+                if (entry >= 0x80000000u) { // (gpu::k_lamp_entry_own: what it sends is in another's light)
+                    own = max(own, own_glow(source, face.centre, face.n, size));
+                    continue;
+                }
+                const float3 sent = lamp_on_voxel(w, source, face.centre, face.n, size, face.origin, level);
+                // (A glowing surface's is no lamp's: what is near takes it from here, as bounce light.)
+                const uint glows_as = lamps.Load(lamp_at + k_light_glow_at);
+                if (glows_as != 0u) {
+                    glow += sent;
+                    if (glows_as == 2u) {
+                        continue; // (several as one: on no surface, gpu::k_light_glows_together)
+                    }
+                    own = max(own, own_glow(source, face.centre, face.n, size));
+                } else {
+                    lamp += sent;
+                }
+            }
+            g_lamp_part[lane * 3u] = lamp;
+            g_lamp_part[lane * 3u + 1u] = glow;
+            g_lamp_part[lane * 3u + 2u] = own;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (lane < count) {
+        const GatherFace face = gather_face(pool, index, g_faces[lane], brick_min, size);
+        const float3 n = face.n;
+        const float3 centre = face.centre;
+        const float3 origin = face.origin;
+        float3 bounce = g_wood[lane];
+        for (uint k = 0; k < k_cones; ++k) {
+            bounce += g_cones[lane * k_cones + k].rgb;
+        }
+        bounce /= float(k_cones);
+        // Its bodies (see above).
+        float body_through = 1.0;                      // of its ambient light, past the far share they hide
+        float3 body_back = float3(0.0, 0.0, 0.0);      // of what they hide, the share given back, by colour
+        float3 body_sunlit = float3(0.0, 0.0, 0.0);    // the sunlight on them, sent on
+        float body_hidden = 0.0;                       // what they hide, summed
+        float body_open = 1.0;                         // ...and multiplied (overlapping capsules hide the same sky)
+        float body_most = 0.0;
+        float3 body_towards = float3(0.0, 0.0, 0.0);
+        float body_gap = 0.0;
+        for (uint q = 0; q < body_count; ++q) {
+            const VoxelBody body = load_body(
+                bodies, push.bodies_offset + bodies.Load(push.body_entries_offset + (body_first + q) * 4) * k_voxel_body_bytes);
+            const float3 to = body_axis_point(body, origin) - origin;
+            const float d = max(length(to), 1e-4);
+            const float3 dir = to / d;
+            const float r = body.radius;
+            const float out_of_reach = saturate((8.0 * r - d) / (2.0 * r));
+            // (Inside it: less the deeper, as the pixels' pass has it.)
+            const float solid = d >= r ? (r * r) / (d * d) : (d * d) / (r * r);
+            const float hidden = min(saturate(dot(n, dir)) * solid, 0.9) * out_of_reach;
+            if (hidden <= 0.0) {
+                continue;
+            }
+            const float far_share = hidden * saturate(d / r - 3.0);
+            body_through *= 1.0 - far_share;
+            body_back += body.albedo * (0.5 * far_share);
+            body_hidden += hidden;
+            body_open *= 1.0 - hidden;
+            if (sun_up) {
+                body_sunlit += body.albedo * (g_body_sun[q] * lit_ball(dot(sun_dir, -dir)) * hidden);
+            }
+            if (hidden > body_most) {
+                body_most = hidden;
+                body_towards = dir;
+                body_gap = d - r;
+            }
+        }
+        if (body_most > 1e-4) {
+            // Only where the voxel world lets the one hiding most be seen (a wall between: as if none).
+            bool seen = true;
+            if (body_gap > size) {
+                float hit_t;
+                uint hit;
+                uint hit_at;
+                seen = !march_voxels_from(w, origin, body_towards, level, size * 0.5, body_gap, float4(0.0, 0.0, 0.0, -1.0),
+                                          float4(n, dot(n, centre) + size), hit_t, hit, hit_at);
+            }
+            if (seen) {
+                // (Capsules one behind another hide the same sky: their light counts once.)
+                const float once = min(1.0, (1.0 - body_open) / max(body_hidden, 1e-6));
+                bounce = bounce * (body_through + min(body_back, float3(1.0, 1.0, 1.0) * (1.0 - body_through))) +
+                         body_sunlit * f.sun_light.rgb * (once / k_gi_pi);
+            }
+        }
+        float3 glow = float3(0.0, 0.0, 0.0);
+        if (push.lamps_on != 0u) {
+            float3 lamp = float3(0.0, 0.0, 0.0);
+            float3 own = float3(0.0, 0.0, 0.0);
+            for (uint s = 0; s < shares; ++s) {
+                const uint of = (s * count + lane) * 3u;
+                lamp += g_lamp_part[of];
+                glow += g_lamp_part[of + 1u];
+                own = max(own, g_lamp_part[of + 2u]);
+            }
+            // (Its own light in the lamps' place only where that is what is seen of it: a floor that glows
+            // faintly under a bright lamp still sends the lamp's light on.)
+            const float own_most = max(own.x, max(own.y, own.z));
+            const bool glows = own_most > 0.001 && own_most > 0.25 * max(lamp.x, max(lamp.y, lamp.z));
+            write_buffer(push.lamps).Store(light_slot(index, face.at, face.back) * 4, pack_light(glows ? own : lamp, glows)); // (k_lamp_glows)
+        }
+        write_buffer(push.gathered).Store((job * k_light_slots + g_faces[lane]) * 4, pack_light(bounce + glow, g_sunny[lane] != 0u));
+    }
+}
+
+// One group per brick, 256 threads: its faces are listed again (in order within each wave), and what cs_gather found
+// for each is averaged with those round it.
+static const uint k_light_threads = 256;
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+    if (group.x >= push.count) {
+        return;
+    }
+    ByteAddressBuffer jobs = read_buffer(push.jobs);
+    const uint at = push.jobs_offset + group.x * 48;
+    const uint index = jobs.Load(at);
+    const uint level = jobs.Load(at + 4) & 0x7fffffffu;
+    const int3 brick = asint(jobs.Load4(at + 16)).xyz;
     ByteAddressBuffer pool = read_buffer(push.pool);
     RWByteAddressBuffer light = write_buffer(push.light);
     const uint base = index * k_brick_bytes;
@@ -551,175 +867,11 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
 
     const Frame f = load_frame(push.frame, push.frame_offset);
-    VoxelWorld w;
-    w.pool = push.pool;
-    w.table = push.table;
-    w.levels = push.levels;
-    w.levels_offset = push.levels_offset;
-    w.level_count = push.level_count;
-    w.bricks_per_axis = push.bricks_per_axis;
-    w.stand_ins = fallen_leaves(f.bare.x); // everything casts and bounces, but leaves that have fallen
-    w.lamps = push.lamps;
-    w.lamps_on = push.lamps_on;
     const Level l = load_level(read_buffer(push.levels), push.levels_offset, level);
-    const float3 brick_min = l.origin + float3(brick - l.brick) * l.brick_size;
-    const float size = l.brick_size / 8.0;
-    const float3 sun_dir = f.sun_direction.xyz;
-    const bool sun_up = dot(sun_dir, sun_dir) > 0.5;
-    // Its bodies: whether the sun reaches each (one march a body a brick:
-    // from just outside its end nearest the sun, through the voxel world at
-    // its finest; and none of the brick's much wider capsules, a giant's
-    // leg, in the way).
-    const uint body_word = jobs.Load(at + 28);
-    const uint body_first = body_word >> 4;
-    const uint body_count = min(body_word & 15u, k_max_voxel_bodies);
-    ByteAddressBuffer bodies = read_buffer(push.bodies);
-    if (lane < body_count) {
-        float lit = 0.0;
-        if (sun_up) {
-            const VoxelBody body = load_body(
-                bodies, push.bodies_offset + bodies.Load(push.body_entries_offset + (body_first + lane) * 4) * k_voxel_body_bytes);
-            const float finest = load_level(read_buffer(push.levels), push.levels_offset, 0u).brick_size / 8.0;
-            const float3 end = dot(body.b - body.a, sun_dir) > 0.0 ? body.b : body.a;
-            const float3 from = end + sun_dir * (body.radius + finest);
-            float hit_t;
-            uint hit;
-            uint hit_at;
-            lit = march_voxels_from(w, from, sun_dir, 0u, 0.0, 3.0e38, float4(0.0, 0.0, 0.0, -1.0),
-                                    float4(0.0, 0.0, 0.0, 0.0), hit_t, hit, hit_at)
-                      ? 0.0
-                      : 1.0;
-            for (uint o = 0; o < body_count && lit > 0.0; ++o) {
-                const VoxelBody other = load_body(
-                    bodies, push.bodies_offset + bodies.Load(push.body_entries_offset + (body_first + o) * 4) * k_voxel_body_bytes);
-                if (o != lane && other.radius >= 2.0 * body.radius && body_blocks(other, from, sun_dir)) {
-                    lit = 0.0;
-                }
-            }
-        }
-        g_body_sun[lane] = lit;
-    }
-    GroupMemoryBarrierWithGroupSync();
     const uint count = g_count;
+    RWByteAddressBuffer gathered = write_buffer(push.gathered);
     for (uint j = lane; j < count; j += k_light_threads) {
-        const uint i = g_filled[j] & (k_brick_voxels - 1u);
-        const bool back = g_filled[j] >= k_brick_voxels; // (a thin voxel's back face)
-        const uint packed = g_packed[i];
-        const float3 centre = brick_min + (float3(float(i & 7u), float((i >> 3) & 7u), float(i >> 6)) + 0.5) * size;
-        const float3 n = back ? -unpack_normal(packed) : unpack_normal(packed);
-        const uint slot = light_slot(index, i, back);
-        // Out of its own voxel first, along the normal.
-        const float3 origin = centre + n * size;
-        // How far under the land it starts: from a voxel's depth on (a wall's foot at the ground's level is
-        // not), at two all of it (LightJob::ground: the land's
-        // height over the brick's corners).
-        const float2 across = saturate((origin.xz - brick_min.xz) / l.brick_size);
-        const float land = lerp(lerp(over.x, over.y, across.x), lerp(over.z, over.w, across.x), across.y);
-        g_under = saturate((land - (origin.y - brick_min.y)) / size - 1.0);
-        g_buried = buried(centre, size, land - (centre.y + 0.5 * size - brick_min.y), (head.y >> 31) != 0u);
-        g_under = max(g_under, g_buried);
-        bool sun = false;
-        // Its bodies (see above).
-        bool body_shade = false;
-        float body_through = 1.0;                      // of its ambient light, past the far share they hide
-        float3 body_back = float3(0.0, 0.0, 0.0);      // of what they hide, the share given back, by colour
-        float3 body_sunlit = float3(0.0, 0.0, 0.0);    // the sunlight on them, sent on
-        float body_hidden = 0.0;                       // what they hide, summed
-        float body_open = 1.0;                         // ...and multiplied (overlapping capsules hide the same sky)
-        float body_most = 0.0;
-        float3 body_towards = float3(0.0, 0.0, 0.0);
-        float body_gap = 0.0;
-        for (uint q = 0; q < body_count; ++q) {
-            const VoxelBody body = load_body(
-                bodies, push.bodies_offset + bodies.Load(push.body_entries_offset + (body_first + q) * 4) * k_voxel_body_bytes);
-            body_shade = body_shade || (sun_up && body_blocks(body, origin, sun_dir));
-            const float3 to = body_axis_point(body, origin) - origin;
-            const float d = max(length(to), 1e-4);
-            const float3 dir = to / d;
-            const float r = body.radius;
-            const float out_of_reach = saturate((8.0 * r - d) / (2.0 * r));
-            // (Inside it: less the deeper, as the pixels' pass has it.)
-            const float solid = d >= r ? (r * r) / (d * d) : (d * d) / (r * r);
-            const float hidden = min(saturate(dot(n, dir)) * solid, 0.9) * out_of_reach;
-            if (hidden <= 0.0) {
-                continue;
-            }
-            const float far_share = hidden * saturate(d / r - 3.0);
-            body_through *= 1.0 - far_share;
-            body_back += body.albedo * (0.5 * far_share);
-            body_hidden += hidden;
-            body_open *= 1.0 - hidden;
-            if (sun_up) {
-                body_sunlit += body.albedo * (g_body_sun[q] * lit_ball(dot(sun_dir, -dir)) * hidden);
-            }
-            if (hidden > body_most) {
-                body_most = hidden;
-                body_towards = dir;
-                body_gap = d - r;
-            }
-        }
-        if (!body_shade && dot(n, sun_dir) > 0.0 && sun_up) {
-            float hit_t;
-            uint hit;
-            uint hit_at;
-            // The voxel's own surface is left out: a plane a voxel above its
-            // centre, as a surface on a voxel boundary fills a voxel on each
-            // side, and the inner one's must not shade it.
-            sun = !march_voxels_from(w, origin, sun_dir, level, size * 0.5, 3.0e38, float4(0.0, 0.0, 0.0, -1.0),
-                                     float4(n, dot(n, centre) + size), hit_t, hit, hit_at);
-        }
-        float3 bounce = gather_cones(w, light, f, origin, n, centre + n * size, level, size,
-                                     cone_turn(brick * 8 + int3(int(i & 7u), int((i >> 3) & 7u), int(i >> 6)), n));
-        if (body_most > 1e-4) {
-            // Only where the voxel world lets the one hiding most be seen (a wall between: as if none).
-            bool seen = true;
-            if (body_gap > size) {
-                float hit_t;
-                uint hit;
-                uint hit_at;
-                seen = !march_voxels_from(w, origin, body_towards, level, size * 0.5, body_gap, float4(0.0, 0.0, 0.0, -1.0),
-                                          float4(n, dot(n, centre) + size), hit_t, hit, hit_at);
-            }
-            if (seen) {
-                // (Capsules one behind another hide the same sky: their light counts once.)
-                const float once = min(1.0, (1.0 - body_open) / max(body_hidden, 1e-6));
-                bounce = bounce * (body_through + min(body_back, float3(1.0, 1.0, 1.0) * (1.0 - body_through))) +
-                         body_sunlit * f.sun_light.rgb * (once / k_gi_pi);
-            }
-        }
-        float3 glow = float3(0.0, 0.0, 0.0);
-        if (push.lamps_on != 0u) {
-            float3 lamp = float3(0.0, 0.0, 0.0);
-            float3 own = float3(0.0, 0.0, 0.0);
-            ByteAddressBuffer lamps = read_buffer(push.lamp_lights);
-            for (uint k = 0; k < head.w; ++k) {
-                const uint entry = lamps.Load(push.lamp_entries_offset + (head.z + k) * 4);
-                const uint at = push.lamp_lights_offset + (entry & 0x7FFFFFFFu) * k_light_bytes;
-                const LocalLight source = load_light(lamps, at);
-                if (entry >= 0x80000000u) { // (gpu::k_lamp_entry_own: what it sends is in another's light)
-                    own = max(own, own_glow(source, centre, n, size));
-                    continue;
-                }
-                const float3 sent = lamp_on_voxel(w, source, centre, n, size, origin, level);
-                // (A glowing surface's is no lamp's: what is near takes it from here, as bounce light.)
-                const uint glows_as = lamps.Load(at + k_light_glow_at);
-                if (glows_as != 0u) {
-                    glow += sent;
-                    if (glows_as == 2u) {
-                        continue; // (several as one: on no surface, gpu::k_light_glows_together)
-                    }
-                    own = max(own, own_glow(source, centre, n, size));
-                } else {
-                    lamp += sent;
-                }
-            }
-            // (Its own light in the lamps' place only where that is what is seen of it: a floor that glows
-            // faintly under a bright lamp still sends the lamp's light on.)
-            const float own_most = max(own.x, max(own.y, own.z));
-            const bool glows = own_most > 0.001 && own_most > 0.25 * max(lamp.x, max(lamp.y, lamp.z));
-            write_buffer(push.lamps).Store(slot * 4, pack_light(glows ? own : lamp, glows)); // (k_lamp_glows)
-        }
-        g_gathered[g_filled[j]] = pack_light(bounce + glow, sun);
+        g_gathered[g_filled[j]] = gathered.Load((group.x * k_light_slots + g_filled[j]) * 4);
     }
     // Each face's own gather, averaged with its neighbours' (the brick's own are all here), and what that made
     // of them again.
