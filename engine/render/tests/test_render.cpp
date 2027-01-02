@@ -13146,7 +13146,9 @@ GIANT_TEST("render: exposure, bloom and tone mapping after shading; auto exposur
     GIANT_CHECK(!s.draw(frame).bloom);
     frame.settings.bloom_strength = NAN;
     GIANT_CHECK(!s.draw(frame).bloom);
-    // Local exposure: off by default; on with something to do; nothing with both amounts 0 or nonsense.
+    // Local exposure: on by default (RenderSettings; off in the measured frame); on with something to do;
+    // nothing with both amounts 0 or nonsense.
+    GIANT_CHECK(RenderSettings{}.local_exposure);
     GIANT_CHECK(!s.draw(frame).local_exposure);
     frame.settings.local_exposure = true;
     GIANT_CHECK(s.draw(frame).local_exposure);

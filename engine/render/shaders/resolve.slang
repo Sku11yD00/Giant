@@ -4705,6 +4705,14 @@ groupshared uint2 gs_bounce_vis[25]; // the point's triangle (vis), 0: nothing
 groupshared uint gs_bounce_misses;  // pixels no point fits, queued
 groupshared float4 gs_bounce_miss_at[64];
 groupshared uint gs_bounce_miss_pixel[64];
+// Leaves and blades (bounce_shared): which point is one (1), and of the misses the first earlier one
+// close by and facing alike (itself: none), the light each miss that looks its own up found, and
+// those that look, packed.
+groupshared uint gs_bounce_soft[25];
+groupshared uint gs_bounce_first[64];
+groupshared float4 gs_bounce_found[64];
+groupshared uint gs_bounce_lookups;
+groupshared uint gs_bounce_lookup[64];
 
 // Set by cs_bounce_glass (a constant false in cs_bounce): the surfaces are glass's.
 static bool g_glass_bounce = false;
@@ -4819,8 +4827,24 @@ float bounce_weight(uint2 odd, uint k) {
     return across * down;
 }
 
+// Whether miss `b` (at, pixel bits as gs_bounce_miss_*) may take the light miss `a` found: both
+// leaves or blades, as close and as alike as a point is to the pixels about it.
+bool misses_alike(float4 a, uint a_bits, float4 b, uint b_bits) {
+    if ((a_bits & 448u) != (b_bits & 448u) || (b_bits & 256u) == 0u) {
+        return false; // (solid, flat, soft: each as the other; soft alone)
+    }
+    const float most = max(k_bounce_near, k_bounce_far * length(b.xyz));
+    return length(a.xyz - b.xyz) <= most &&
+           dot(unpack_vertex_normal(asuint(a.w)), unpack_vertex_normal(asuint(b.w))) >= k_bounce_leaf;
+}
+
 void bounce_group(uint3 group, uint3 thread, uint index) {
     const Frame f = load_frame(push.frame, push.frame_offset);
+    // RenderSettings::bounce_shared (renderer.cpp, in a field this pass has no other use for): 1, a leaf's or a
+    // blade's pixel no point about it fits takes one of the group's farther points that does, or what another
+    // such pixel close by and facing alike looked up; 2 (for timing alone), any point's with light, none
+    // looked up. 0: each looks its own up.
+    const uint shared = uint(push.background.w + 0.5);
     const Extras extras = load_extras(push.extras, push.extras_offset);
     const VoxelWorld w = bounce_world(f, extras);
     // (In this pass's push the land's heights stand in fields it has no other use for: renderer.cpp.)
@@ -4836,7 +4860,7 @@ void bounce_group(uint3 group, uint3 thread, uint index) {
         float3 p;
         float3 pn;
         bool unused;
-        bool solid;
+        bool solid = true;
         bool flat;
         float4 light = float4(0.0, 0.0, 0.0, 0.0);
         float4 where = float4(0.0, 0.0, 0.0, 0.0);
@@ -4852,9 +4876,11 @@ void bounce_group(uint3 group, uint3 thread, uint index) {
         }
         gs_bounce_light[index] = light;
         gs_bounce_at[index] = where;
+        gs_bounce_soft[index] = solid ? 0u : 1u;
     }
     if (index == 0u) {
         gs_bounce_misses = 0u;
+        gs_bounce_lookups = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
     const uint2 pixel = first + thread.xy;
@@ -4933,6 +4959,25 @@ void bounce_group(uint3 group, uint3 thread, uint index) {
                 trust += got.w * near;
                 count += near;
             }
+            if (count == 0.0 && shared != 0u && !solid) {
+                // A leaf's or a blade's: the nearest of the group's other points close enough and facing alike
+                // (among leaves the four about it often lie on others, a hand's breadth behind).
+                float best = shared == 2u ? 1e30 : most;
+                [loop] for (uint i = 0; i < 25u; ++i) {
+                    const float4 at = gs_bounce_at[i];
+                    const float4 got = gs_bounce_light[i];
+                    if (asuint(at.w) == 0u || got.w <= 0.0 || gs_bounce_soft[i] == 0u) {
+                        continue;
+                    }
+                    const float apart = length(at.xyz - world);
+                    if (apart <= best && (shared == 2u || dot(unpack_vertex_normal(asuint(at.w)), n) >= facing)) {
+                        best = apart;
+                        sum = got.rgb * got.w; // (one point: its light as it is)
+                        trust = got.w;
+                        count = 1.0;
+                    }
+                }
+            }
             if (count > 0.0) {
                 const float4 bounce = float4(sum / trust, trust / count);
                 target[pixel] = bounce_given(bounce, under_land(land, world));
@@ -4941,18 +4986,48 @@ void bounce_group(uint3 group, uint3 thread, uint index) {
                 uint slot;
                 InterlockedAdd(gs_bounce_misses, 1u, slot);
                 gs_bounce_miss_at[slot] = float4(world, asfloat(pack_vertex_normal(n) | 1u));
-                gs_bounce_miss_pixel[slot] = index | (solid ? 64u : 0u) | (flat ? 128u : 0u);
+                gs_bounce_miss_pixel[slot] = index | (solid ? 64u : 0u) | (flat ? 128u : 0u) | (solid ? 0u : 256u);
             }
         } else if (g_glass_bounce) {
             target[pixel] = float4(0.0, 0.0, 0.0, -1.0);
         }
     }
     GroupMemoryBarrierWithGroupSync();
-    if (index < gs_bounce_misses) {
-        const float4 at = gs_bounce_miss_at[index];
-        const uint who = gs_bounce_miss_pixel[index] & 63u;
-        const bool solid = (gs_bounce_miss_pixel[index] & 64u) != 0u;
-        const bool flat = (gs_bounce_miss_pixel[index] & 128u) != 0u;
+    // Of the misses, a leaf's or a blade's close by and facing alike an earlier one's takes what that one looks
+    // up (one that itself takes another's looks its own up: no chains). The rest look theirs up, packed.
+    const uint misses = gs_bounce_misses;
+    if (index < misses) {
+        uint from = index;
+        if (shared == 1u) {
+            const float4 at = gs_bounce_miss_at[index];
+            const uint bits = gs_bounce_miss_pixel[index];
+            [loop] for (uint j = 0; j < index; ++j) {
+                if (misses_alike(gs_bounce_miss_at[j], gs_bounce_miss_pixel[j], at, bits)) {
+                    from = j;
+                    break;
+                }
+            }
+        }
+        gs_bounce_first[index] = from;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    bool takes = false;
+    if (index < misses) {
+        const uint from = gs_bounce_first[index];
+        takes = from != index && gs_bounce_first[from] == from;
+        if (!takes) {
+            uint slot;
+            InterlockedAdd(gs_bounce_lookups, 1u, slot);
+            gs_bounce_lookup[slot] = index;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (index < gs_bounce_lookups) {
+        const uint miss = gs_bounce_lookup[index];
+        const float4 at = gs_bounce_miss_at[miss];
+        const uint who = gs_bounce_miss_pixel[miss] & 63u;
+        const bool solid = (gs_bounce_miss_pixel[miss] & 64u) != 0u;
+        const bool flat = (gs_bounce_miss_pixel[miss] & 128u) != 0u;
         const float deep = under_land(land, at.xyz);
         g_deep = deep;
         const uint2 to = uint2(who % 8u, who / 8u);
@@ -4961,7 +5036,14 @@ void bounce_group(uint3 group, uint3 thread, uint index) {
         if (bounce.w <= 0.0 && deep > 0.0) {
             bounce = points_beside(to >> 1u, at.xyz);
         }
+        gs_bounce_found[miss] = bounce;
         target[first + to] = bounce_given(bounce, deep);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (takes) {
+        const float4 at = gs_bounce_miss_at[index];
+        const uint who = gs_bounce_miss_pixel[index] & 63u;
+        target[first + uint2(who % 8u, who / 8u)] = bounce_given(gs_bounce_found[gs_bounce_first[index]], under_land(land, at.xyz));
     }
 }
 

@@ -8540,7 +8540,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         // (And the land's heights, for what lies under it: cs_bounce's `land`, in fields it does not read otherwise.)
         const rhi::TransientMemory land = land_heights(cmd, frame);
         const bool land_on = land.data != nullptr;
-        bounce.background[0] = bounce.background[1] = bounce.background[3] = 0.0f;
+        bounce.background[0] = bounce.background[1] = 0.0f;
+        bounce.background[3] = static_cast<float>(std::min(frame.settings.bounce_shared, 2u)); // (cs_bounce's `shared`)
         if (land_on) m_land_map->corner(frame.view.position, bounce.background[0], bounce.background[1]);
         bounce.background[2] = land_on ? 1.0f : 0.0f;
         bounce.depth = land_on ? land.descriptor : 0u;

@@ -1549,6 +1549,12 @@ struct RenderSettings {
     // nearest match works its own out. The same light (it changes over metres), a quarter of the
     // lookups, and out of the shading pass. Off: shading works each pixel's out itself.
     bool half_size_bounce = true;
+    // In that pass, a leaf's or a grass blade's pixel none of whose nearest match (among leaves they
+    // often lie on others, a hand's breadth behind) takes the nearest of its 8 x 8 pixels' points that
+    // does, or what another such pixel close by and facing alike works out: one lookup for the pixels
+    // of a leaf, not one each. 1: so (default); 0: each works its own out; 2, for timing alone: any
+    // point's light, none worked out (the picture is wrong at leaves' edges).
+    u32 bounce_shared = 1;
     // Contact shadows (lit views): the small shadows the sun's shadow maps
     // are too coarse for (a cup on a table, grass blades on the ground,
     // the crease under a rock), from this frame's depth marched towards
@@ -1717,7 +1723,7 @@ struct RenderSettings {
     // a bilateral grid made each frame: no history, no halo at the edge between them).
     // local_exposure_highlights: of each stop a place is over middle grey, how much is taken back
     // (0 to 1); local_exposure_shadows: of each stop under it, how much is given (0 to 1).
-    bool local_exposure = false;
+    bool local_exposure = true; // (on by default: the owner, 2027-01-02; under 0.1 ms at 4K on an RTX 5090)
     float local_exposure_highlights = 0.25f;
     float local_exposure_shadows = 0.1f;
     // Bloom (lit views): light spread round bright things as a lens does,
@@ -2569,7 +2575,7 @@ struct RenderStats {
     // -16 to 8, exposure.h). For tuning the metering from a script; all 0 before the first.
     std::array<u32, 64> exposure_bins{};
     bool bloom = false;
-    bool local_exposure = false; // bright and dark places in the view each brought towards middle grey
+    bool local_exposure = true; // (on by default: the owner, 2027-01-02; under 0.1 ms at 4K on an RTX 5090) // bright and dark places in the view each brought towards middle grey
     // HDR output (this frame): drawn into an HDR10 target, with the peak
     // and paper white used (nits).
     bool hdr = false;
