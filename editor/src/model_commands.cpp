@@ -149,7 +149,7 @@ CommandResult apply(EditorState& state, CommandContext& context, const Entity& b
         }
     };
     const std::string name = model.name;
-    context.record(scene_change(
+    context.record(again_change(
         state, [set, before, had, name] { set(before, had, name); }, [set, after, model, name] { set(after, model, name); }));
     return CommandResult::success(model_json(after, model, false));
 }

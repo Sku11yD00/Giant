@@ -28,6 +28,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <random>
 #include <string>
@@ -716,6 +717,8 @@ GIANT_TEST("game logic: blocks and models a game makes or reshapes are as they w
     Stage s;
     MeshLibrary meshes{nullptr};
     s.state.meshes = &meshes;
+    ai::CommandRegistry spare; // (registered once more: it is what tells the meshes where the models are)
+    register_model_commands(spare, s.state);
     const auto block = [&](double x) {
         const ai::CommandResult r = s.run("add_block", {{"shape", "box"}, {"size", {2.0, 2.0, 2.0}}, {"position", {x, 0.0, 10.0}}});
         GIANT_CHECK(r.ok);
@@ -728,12 +731,11 @@ GIANT_TEST("game logic: blocks and models a game makes or reshapes are as they w
     };
     const std::string before = s.level();
     // The game alone.
-    GIANT_CHECK(s.run("play").ok);
+    GIANT_CHECK(s.run("play", {{"on", true}}).ok);
     s.frames(3);
     GIANT_CHECK(s.game("set_block", {{"id", plain}, {"push", {{"face", "+y"}, {"by", 1.0}}}}).ok);
     ai::CommandResult r = s.game("edit_model", raise(model, 0.5));
-    if (!r.ok) std::printf("    %s\n", r.error.c_str());
-    GIANT_CHECK(r.ok && s.game("make_model", {{"id", plain}}).ok && s.game("add_block", {{"shape", "ramp"}, {"position", {-5.0, 0.0, 10.0}}}).ok);
+    GIANT_CHECK(r.ok && s.game("make_model", {{"id", plain}}).ok && s.game("add_block", {{"shape", "ramp"}, {"size", {1.0, 1.0, 1.0}}, {"position", {-5.0, 0.0, 10.0}}}).ok);
     s.frames(3);
     GIANT_CHECK(s.level() != before && s.state.scene.models.size() == 3);
     GIANT_CHECK(s.run("play", {{"on", false}}).ok);
@@ -742,7 +744,7 @@ GIANT_TEST("game logic: blocks and models a game makes or reshapes are as they w
     // The person's work meanwhile, on one the game reshapes too, is what it would have been without the game.
     GIANT_CHECK(s.run("edit_model", raise(both, 0.25)).ok);
     const std::string wanted = s.level();
-    GIANT_CHECK(s.run("undo").ok && s.level() == before && s.run("play").ok);
+    GIANT_CHECK(s.run("undo").ok && s.level() == before && s.run("play", {{"on", true}}).ok);
     s.frames(3);
     GIANT_CHECK(s.game("edit_model", raise(both, 1.0)).ok && s.run("edit_model", raise(both, 0.25)).ok && s.game("edit_model", raise(model, 1.0)).ok);
     GIANT_CHECK(s.run("play", {{"on", false}}).ok);
@@ -750,6 +752,128 @@ GIANT_TEST("game logic: blocks and models a game makes or reshapes are as they w
     GIANT_CHECK(s.level() == wanted);
     GIANT_CHECK(s.run("undo").ok && s.level() == before);
     s.state.meshes = nullptr;
+}
+
+// The same for what is modelled: a game and a person work on the same blocks, models and living buildings at random.
+// (A building's pieces are judged by what stands: those a person's step makes anew get numbers of their own.)
+GIANT_TEST("game logic: blocks, models and living buildings a person and a game both work on are as the person's work alone makes them") {
+    const auto standing = [](const Stage& s) {
+        Json j = Json::parse(s.level());
+        std::map<u64, std::string> names; // (a building made again has another number, its name is its own)
+        for (Json& b : j["buildings"]) {
+            names[b["id"].get<u64>()] = b["name"].get<std::string>();
+            b.erase("id");
+        }
+        std::vector<std::string> things;
+        for (Json& e : j["entities"]) {
+            if (e.contains("building")) {
+                e.erase("id");
+                e["building"]["id"] = names[e["building"]["id"].get<u64>()];
+            }
+            things.push_back(e.dump());
+        }
+        std::sort(things.begin(), things.end());
+        j.erase("entities");
+        std::string out = j.dump(1);
+        for (const std::string& t : things) out += "\n" + t;
+        return out;
+    };
+    const auto asked = environment_path("GIANT_LOGIC_ROUNDS");
+    const int rounds = asked.empty() ? 6 : std::stoi(asked.string());
+    for (int round = 0; round < rounds; ++round) {
+        MeshLibrary meshes{nullptr}, twins{nullptr};
+        ai::CommandRegistry spare;
+        ai::CommandRegistry other;
+        Stage s, twin;
+        s.state.meshes = &meshes;
+        twin.state.meshes = &twins;
+        register_model_commands(spare, s.state); // (registered once more: it is what tells the meshes where the models are)
+        register_model_commands(other, twin.state);
+        std::mt19937 rng(static_cast<u32>(round) + 2000);
+        const auto pick = [&rng](int n) { return static_cast<int>(rng() % static_cast<u32>(n)); };
+        std::vector<u64> blocks, models;
+        for (Stage* one : {&s, &twin}) {
+            blocks.clear();
+            models.clear();
+            for (int i = 0; i < 4; ++i) {
+                const ai::CommandResult r = one->run("add_block", {{"shape", "box"}, {"size", {2.0, 2.0, 2.0}}, {"position", {10.0 * i, 0.0, 10.0}}});
+                GIANT_CHECK(r.ok);
+                (i < 2 ? blocks : models).push_back(r.value["id"].get<u64>());
+            }
+            for (const u64 id : models) GIANT_CHECK(one->run("make_model", {{"id", id}}).ok);
+            GIANT_CHECK(one->run("make_grey_box_set").ok);
+            for (const double x : {40.0, 70.0}) {
+                const Json points{{x, 0.0, 0.0}, {x, 0.0, 8.0}, {x + 12.0, 0.0, 8.0}, {x + 12.0, 0.0, 0.0}};
+                GIANT_CHECK(one->run("add_building", {{"set", "grey box"}, {"points", points}, {"storeys", 2}, {"roof", "gable"}}).ok);
+            }
+        }
+        const std::string before = s.level();
+        GIANT_CHECK(before == twin.level());
+        GIANT_CHECK(s.run("play", {{"on", true}}).ok);
+        s.frame();
+        usize steps = 0;
+        u64 group = 0;
+        std::string last;
+        const bool buildings_too = round % 2 == 0; // (else the game leaves them alone)
+        const auto person = [&](const char* name, const Json& args, bool drag) {
+            if (!drag || last != name) ++group;
+            last = name;
+            if (!s.commands.execute(name, args, {drag ? group : 0, true}).ok) return;
+            const ai::CommandResult alone = twin.commands.execute(name, args, {drag ? group : 0, true});
+            if (!alone.ok) std::printf("  round %d: %s %s alone: %s\n", round, name, args.dump().c_str(), alone.error.c_str());
+            GIANT_CHECK(alone.ok);
+            ++steps;
+        };
+        const auto raise = [](u64 id, double by) { return Json{{"id", id}, {"op", "transform"}, {"points", {0, 1}}, {"offset", {0.0, by, 0.0}}}; };
+        for (int step = 0; step < 40; ++step) {
+            const u64 block = blocks[static_cast<usize>(pick(2))], model = models[static_cast<usize>(pick(2))];
+            const std::string building = pick(2) == 0 ? "Building 1" : "Building 2";
+            const double unique = 0.001 * (step + 1);
+            u64 piece = 0;
+            for (const world::Entity& e : s.state.scene.entities())
+                if (e.building.building != 0 && e.id < world::k_made_entity_base && pick(40) == 0) piece = e.id;
+            switch (pick(14)) {
+            case 0: (void)s.game("set_block", {{"id", block}, {"push", {{"face", "+y"}, {"by", 0.5 + unique}}}}); break;
+            case 1: GIANT_CHECK(s.game("edit_model", raise(model, 0.5 + unique)).ok); break;
+            case 2: // (not there: the person's undo went back past it)
+                if (buildings_too && s.run("get_buildings").value.dump().find(building) != std::string::npos)
+                    GIANT_CHECK(s.game("set_building", {{"building", building}, {"storeys", 1 + pick(4)}, {"seed", 5000 + step}}).ok);
+                break;
+            case 3: if (buildings_too && piece != 0) GIANT_CHECK(s.game("delete_entities", {{"ids", {piece}}}).ok); break;
+            case 4: if (buildings_too && piece != 0) GIANT_CHECK(s.game("set_entity", {{"id", piece}, {"visible", false}}).ok); break;
+            case 5: (void)s.game("make_model", {{"id", block}}); break; // (no block any more: a model)
+            case 6: person("set_block", {{"id", block}, {"push", {{"face", "+x"}, {"by", 0.1 + unique}}}}, pick(2) == 0); break;
+            case 7:
+            case 8: person("edit_model", raise(model, 0.1 + unique), pick(2) == 0); break;
+            case 9: person("set_building", {{"building", building}, {"seed", step + 1}, {"storeys", 1 + pick(4)}}, pick(2) == 0); break;
+            case 10: person("set_building", {{"building", building}, {"push", {{"side", 2}, {"by", 0.5 + unique}}}}, pick(2) == 0); break;
+            case 11: person("duplicate_building", {{"building", building}, {"same", true}}, false); break;
+            case 12: if (steps > 0) person(pick(3) != 0 ? "undo" : "redo", Json::object(), false); break;
+            default: s.frame(); break;
+            }
+        }
+        GIANT_CHECK(s.run("play", {{"on", false}}).ok);
+        s.frames(2);
+        const auto same = [&](const char* when, int i) {
+            const std::string is = standing(s), should = standing(twin);
+            if (is == should) return true;
+            std::printf("  round %d, %s %d: not as without the game\n", round, when, i);
+            tell_apart(is, should);
+            return false;
+        };
+        bool all = same("stopped", 0);
+        for (const char* way : {"undo", "redo", "undo"}) {
+            for (int i = 0; i < 100 && all; ++i) {
+                const bool went = s.run(way).ok;
+                GIANT_CHECK(went == twin.run(way).ok);
+                if (!went) break;
+                all = same(way, i);
+            }
+        }
+        GIANT_CHECK(all);
+        s.state.meshes = nullptr;
+        twin.state.meshes = nullptr;
+    }
 }
 
 GIANT_TEST("game logic: a world is opened while a game plays without asking about what only the game changed") {

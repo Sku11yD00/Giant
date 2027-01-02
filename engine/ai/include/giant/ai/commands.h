@@ -199,6 +199,9 @@ public:
     };
     void keep_play(PlayKeeper keeper);
     void take_back_play();
+    // Told by PlayKeeper::take_back: the game changed this part (Change::part) by other commands than its own.
+    // `part`: a literal.
+    void game_changed(std::string_view part) { m_parts.push_back(part); }
     // The play's changes stay (another scene came meanwhile: they were of the one before).
     void forget_play();
     bool keeping_play() const { return m_keeping; }

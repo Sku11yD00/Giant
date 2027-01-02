@@ -430,7 +430,7 @@ void register_blockout_commands(ai::CommandRegistry& registry, EditorState& stat
                  }
              };
              set(after);
-             context.record(scene_change(state, [set, before] { set(before); }, [set, after] { set(after); }));
+             context.record(again_change(state, [set, before] { set(before); }, [set, after] { set(after); }));
              return CommandResult::success(entity_block_json(after, b));
          }});
 

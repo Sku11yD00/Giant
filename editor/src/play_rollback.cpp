@@ -8,6 +8,7 @@
 // else by the changes the commands record (ai::CommandRegistry::keep_play).
 #include "editor_commands.h"
 
+#include "living_building.h"
 #include "play_state.h"
 
 #include <memory>
@@ -28,9 +29,15 @@ void leave_level_as_it_was(ai::CommandRegistry& registry, EditorState& state) {
         if (!state.logic.loading) state.logic.happened("game.started");
         using By = ai::CommandRegistry::By;
         registry.keep_play({[&state](By by) { state.scene.keep_entities(by != By::nobody, by == By::game); },
-                            [&state] {
+                            [&registry, &state] {
                                 const PhysicsState::GroundAsSaved as_authored(state.physics, state.scene);
-                                state.scene.take_back_entities();
+                                world::Scene::Journal was = state.scene.take_journal();
+                                for (const auto& [id, kept] : was.kept) {
+                                    if (!kept.by_game || !kept.before || kept.before->building.building == 0) continue;
+                                    registry.game_changed(k_living_buildings);
+                                    break;
+                                }
+                                state.scene.put_back(std::move(was));
                                 if (state.scene.find(state.selected) == nullptr) state.selected = 0;
                             },
                             [&state](const ai::Change& step) -> std::optional<ai::Change> {
