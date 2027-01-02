@@ -475,26 +475,56 @@ GIANT_TEST("blockout: the export is metres, Y up, one node a thing at its place,
     GIANT_CHECK(sidecar["things"][0]["id"] == a);
 }
 
-GIANT_TEST("blockout: what a block asks of the player: walk up a step, jump up, climb; stairs too tall, ramps too steep") {
-    const PlayerReach reach{0.4f, 1.27f};
+GIANT_TEST("blockout: what a block asks of the player: walk, jump or climb up; stairs by step, ramps by slope, openings") {
+    const PlayerReach reach{1.8f, 0.4f, 1.27f, 50.0f};
     GIANT_CHECK(reach_of(0.4f, reach) == PlayerCan::walk && reach_of(0.41f, reach) == PlayerCan::jump && reach_of(1.27f, reach) == PlayerCan::jump &&
                 reach_of(1.3f, reach) == PlayerCan::climb && reach_of(-1.0f, reach) == PlayerCan::walk);
+    const auto says = [&](const Block& b) { return reach_text(b, reach); };
     Block b;
     b.size = {2.0f, 0.25f, 2.0f};
-    GIANT_CHECK(reach_text(b, reach) == "walk up");
+    GIANT_CHECK(says(b).text == "walk up" && says(b).can == PlayerCan::walk);
     b.size.y = 1.0f;
-    GIANT_CHECK(reach_text(b, reach) == "jump up");
+    GIANT_CHECK(says(b).text == "jump up" && says(b).can == PlayerCan::jump);
     b.size.y = 3.0f;
-    GIANT_CHECK(reach_text(b, reach) == "climb up");
-    b.shape = BlockShape::stairs; // (as many steps as a walkable height needs)
-    GIANT_CHECK(reach_text(b, reach) == "walk up");
-    b.steps = 4; // 75 cm each
-    GIANT_CHECK(reach_text(b, reach).starts_with("steps too tall to walk (75 cm"));
+    GIANT_CHECK(says(b).text == "climb up" && says(b).can == PlayerCan::climb);
+    b.shape = BlockShape::cylinder;
+    GIANT_CHECK(says(b).can == PlayerCan::climb);
+    b.shape = BlockShape::stairs; // (as many steps as a comfortable rise needs)
+    GIANT_CHECK(says(b).text == "walk up");
+    b.steps = 4; // 75 cm each: jumped
+    GIANT_CHECK(says(b).can == PlayerCan::jump && says(b).text.starts_with("jump each step (75 cm"));
+    b.steps = 2; // 1.5 m: climbed
+    GIANT_CHECK(says(b).can == PlayerCan::climb);
     b.shape = BlockShape::ramp;
+    b.steps = 0;
     b.size = {4.0f, 3.0f, 2.0f}; // about 37 degrees
-    GIANT_CHECK(reach_text(b, reach) == "walk up");
-    b.size.x = 1.0f; // 72 degrees
-    GIANT_CHECK(reach_text(b, reach) == "climb up");
+    GIANT_CHECK(says(b).text == "walk up");
+    b.size.x = 1.0f; // 72 degrees, 3 m
+    GIANT_CHECK(says(b).can == PlayerCan::climb && says(b).text.starts_with("too steep to walk (72 deg)"));
+    b.size = {0.2f, 0.3f, 2.0f}; // steep but a step high
+    GIANT_CHECK(says(b).text == "walk up");
+    // The player's own slope: a steeper walker walks it.
+    b.size = {1.0f, 1.5f, 2.0f}; // 56 degrees
+    GIANT_CHECK(says(b).can == PlayerCan::climb);
+    GIANT_CHECK(reach_text(b, PlayerReach{1.8f, 0.4f, 1.27f, 60.0f}).text == "walk up");
+    // Openings: a doorway (2.1 m by default) walks through; a low arch does not; a window by its sill; a room says nothing.
+    Block door;
+    door.shape = BlockShape::doorway;
+    door.size = {3.0f, 3.0f, 0.2f};
+    GIANT_CHECK(says(door).text == "walk through");
+    door.opening_height = 1.5f;
+    GIANT_CHECK(says(door).text == "too low to walk through");
+    Block window;
+    window.shape = BlockShape::window;
+    window.size = {3.0f, 3.0f, 0.2f};
+    window.sill = 1.0f;
+    GIANT_CHECK(says(window).text == "jump through");
+    window.sill = 0.3f;
+    GIANT_CHECK(says(window).text == "walk through");
+    Block room;
+    room.shape = BlockShape::room;
+    room.size = {6.0f, 3.0f, 6.0f};
+    GIANT_CHECK(says(room).text.empty());
 }
 
 GIANT_TEST("blockout: an export in the background writes what the scene was when asked, the same bytes, one at a time") {

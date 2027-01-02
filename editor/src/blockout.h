@@ -73,16 +73,24 @@ Block resolved(const Block& block);
 std::string block_problem(const Block& block);
 
 // What the player can do at a height over where it stands (Blockd's and Godot CSG Blockout's player gauges): walk
-// up it as a step, jump onto it, or only climb it. `step` and `jump` in metres (the player's step height, and the
-// height its jump reaches: jump speed squared over twice gravity).
+// up it as a step, jump onto it, or only climb it. In metres, from the player's own settings: its height, step
+// height, the height its jump reaches (jump speed squared over twice gravity) and the steepest slope it walks.
 struct PlayerReach {
+    float height = 1.8f;
     float step = 0.4f;
     float jump = 1.27f;
+    float slope_degrees = 50.0f;
 };
 enum class PlayerCan { walk, jump, climb };
 PlayerCan reach_of(float rise, const PlayerReach& reach);
-// "walk up", "jump up" or "climb up", and for stairs whose steps the player cannot walk, why.
-std::string reach_text(const Block& block, const PlayerReach& reach);
+// What a block asks of the player standing at its foot, and the words for it: "walk up", "jump up", "climb up";
+// stairs by each step; a ramp by its slope; a doorway or an arch by whether it walks through its opening, a
+// window by its sill. A room says nothing (text empty).
+struct ReachSaid {
+    PlayerCan can = PlayerCan::walk;
+    std::string text;
+};
+ReachSaid reach_text(const Block& block, const PlayerReach& reach);
 
 // Its triangles, normals, uvs (metres from its low corner, k_block_grid_image's cells) and tangents, one
 // material: as MeshLibrary imports a file. `block` must have no problem.

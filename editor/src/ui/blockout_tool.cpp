@@ -133,8 +133,8 @@ std::string size_text(const Block& b) {
 // The player's reach as it is set (its step height, and how high its jump takes it).
 PlayerReach player_reach(const EditorState& state) {
     const PlayerSettings p = state.play != nullptr ? state.play->settings() : PlayerSettings{};
-    constexpr float k_gravity = 9.81f; // (the physics world's)
-    return {p.body.step_height, p.jump_speed * p.jump_speed / (2.0f * k_gravity)};
+    constexpr float k_gravity = 9.81f; // (sim::PhysicsSettings' gravity, which play keeps)
+    return {p.body.height, p.body.step_height, p.jump_speed * p.jump_speed / (2.0f * k_gravity), p.body.max_slope_degrees};
 }
 
 // Draws into the viewport (under the panels).
@@ -188,16 +188,13 @@ struct Pen {
             line(feet + up * y - r * 0.35, feet + up * y + r * 0.35, colour, 2.0f);
             if (const auto p = at(feet + up * y + r * 0.35)) draw->AddText(ImVec2(p->x + 4.0f * ui, p->y - ImGui::GetFontSize() * 0.5f), colour, text);
         };
-        char text[48];
-        std::snprintf(text, sizeof text, "step %.2g m", static_cast<double>(reach.step));
-        tick(reach.step, walk, text);
-        std::snprintf(text, sizeof text, "jump %.2g m", static_cast<double>(reach.jump));
-        tick(reach.jump, jump, text);
+        tick(reach.step, walk, ("step " + metres_text(reach.step) + " m").c_str());
+        tick(reach.jump, jump, ("jump " + metres_text(reach.jump) + " m").c_str());
     }
-    // What a block's top (or steps) asks of the player, in its colour: walk, jump or climb.
-    ImU32 reach_colour(const std::string& what) const {
-        if (what == "walk up") return IM_COL32(120, 220, 130, 240);
-        if (what == "jump up") return IM_COL32(235, 200, 90, 240);
+    // What a block asks of the player, in its colour: walk, jump or climb.
+    static ImU32 reach_colour(PlayerCan can) {
+        if (can == PlayerCan::walk) return IM_COL32(120, 220, 130, 240);
+        if (can == PlayerCan::jump) return IM_COL32(235, 200, 90, 240);
         return IM_COL32(240, 140, 90, 240);
     }
 };
@@ -353,8 +350,17 @@ void ViewportTools::draw_blockout(bool in_view) {
         pen.box(block, e->transform.position, e->transform.rotation, quiet, 1.0f);
         const std::array<DVec3, 8> c = corners(block, e->transform.position, e->transform.rotation);
         pen.label_at((c[0] + c[1]) * 0.5, metres_text(block.size.x) + " m", quiet);
-        const std::string up = reach_text(block, pen.reach);
-        pen.label_at((c[0] + c[2]) * 0.5, metres_text(block.size.y) + " m  " + up, pen.reach_colour(up));
+        pen.label_at((c[0] + c[2]) * 0.5, metres_text(block.size.y) + " m", quiet);
+        // What it asks of the player, over its top: as it stands (its scale), upright ones only (a block on its side
+        // is not climbed as drawn). (Measured from its own foot: the ground under it is not looked for.)
+        const Vec3 up_now = rotate(e->transform.rotation, Vec3{0.0f, 1.0f, 0.0f});
+        if (up_now.y > 0.999f) {
+            Block as = block;
+            const Vec3 sc = e->transform.scale;
+            as.size = {as.size.x * std::abs(sc.x), as.size.y * std::abs(sc.y), as.size.z * std::abs(sc.z)};
+            const ReachSaid said = reach_text(as, pen.reach);
+            if (!said.text.empty()) pen.label_at((c[2] + c[3] + c[6] + c[7]) * 0.25, said.text, Pen::reach_colour(said.can));
+        }
         pen.label_at((c[0] + c[4]) * 0.5, metres_text(block.size.z) + " m", quiet);
         for (usize i = 0; i < k_block_faces; ++i) {
             const FaceAt face = face_at(block, e->transform, static_cast<BlockFace>(i));
@@ -475,8 +481,8 @@ void ViewportTools::draw_blockout(bool in_view) {
         pen.label(ImVec2(mouse.x + ImGui::GetFontSize() * 1.2f, mouse.y - ImGui::GetFontSize() * 1.6f),
                   size_text(d.block) + (problem.empty() ? "   click to place, Esc to drop" : "   " + problem), problem.empty() ? drawing : pushing);
         if (problem.empty()) {
-            const std::string up = reach_text(d.block, pen.reach);
-            pen.label(ImVec2(mouse.x + ImGui::GetFontSize() * 1.2f, mouse.y - ImGui::GetFontSize() * 0.2f), up, pen.reach_colour(up));
+            const ReachSaid said = reach_text(d.block, pen.reach);
+            if (!said.text.empty()) pen.label(ImVec2(mouse.x + ImGui::GetFontSize() * 1.2f, mouse.y + ImGui::GetFontSize() * 0.1f), said.text, Pen::reach_colour(said.can));
         }
         if (in_view && !typing && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter))) {
             ai::Json args = {{"shape", to_string(shape)},
@@ -614,7 +620,9 @@ void draw_blockout_options(ai::CommandRegistry& commands, EditorState& state) {
     item_help("Grid", "Blocks are drawn and their faces pushed in steps of this many metres ([ and ] halve and double it; Ctrl held: off the grid).", "[ ]");
     bool figure = tool.blockout_figure;
     if (ImGui::Checkbox("Person for scale", &figure)) run("set_viewport_tool", {{"blockout_figure", figure}});
-    item_help("Person for scale", "Draws a person 1.8 m tall beside what is drawn, so doors, steps and ceilings are sized for someone.");
+    item_help("Person for scale", "Draws a person 1.8 m tall beside what is drawn, with the player's step and jump heights marked on it, so doors, "
+                                  "steps and ceilings are sized for someone. (Whatever this says, a drawn or picked block says what it asks of the "
+                                  "player: walk up, jump up or climb up, each step of stairs, a ramp's slope, a doorway's opening, a window's sill.)");
     ImGui::SeparatorText("Blender");
     if (ImGui::Selectable("Export the blockout to Blender")) {
         const ai::CommandResult r = ask("export_blockout", {{"background", true}});

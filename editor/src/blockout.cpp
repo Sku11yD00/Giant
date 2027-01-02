@@ -172,24 +172,41 @@ PlayerCan reach_of(float rise, const PlayerReach& reach) {
     return rise > reach.jump + 1e-4f ? PlayerCan::climb : PlayerCan::jump;
 }
 
-std::string reach_text(const Block& block, const PlayerReach& reach) {
+ReachSaid reach_text(const Block& block, const PlayerReach& reach) {
     const Block r = resolved(block);
-    // (Stairs go by their steps, the rest by their top.)
-    if (r.shape == BlockShape::stairs && r.steps > 0) {
-        const float rise = r.size.y / static_cast<float>(r.steps);
-        if (reach_of(rise, reach) == PlayerCan::walk) return "walk up";
-        char text[96];
-        std::snprintf(text, sizeof text, "steps too tall to walk (%.0f cm, most %.0f cm)", rise * 100.0f, reach.step * 100.0f);
-        return text;
+    char text[96];
+    const auto said = [&](PlayerCan can, const char* what) {
+        static const char* const k_ways[] = {"walk", "jump", "climb"};
+        std::snprintf(text, sizeof text, what, k_ways[static_cast<usize>(can)]);
+        return ReachSaid{can, text};
+    };
+    switch (r.shape) {
+    case BlockShape::room: return {};
+    case BlockShape::stairs: {
+        const float rise = r.size.y / static_cast<float>(std::max<u32>(r.steps, 1));
+        const PlayerCan can = reach_of(rise, reach);
+        if (can == PlayerCan::walk) return {can, "walk up"};
+        std::snprintf(text, sizeof text, "%s each step (%.0f cm; walks %.0f cm)", can == PlayerCan::jump ? "jump" : "climb", rise * 100.0f,
+                      reach.step * 100.0f);
+        return {can, text};
     }
-    // (A ramp walks up however high, when not too steep: the player's 50 degrees.)
-    if (r.shape == BlockShape::ramp && r.size.y <= r.size.x * 1.19f) return "walk up";
-    switch (reach_of(r.size.y, reach)) {
-    case PlayerCan::walk: return "walk up";
-    case PlayerCan::jump: return "jump up";
-    case PlayerCan::climb: break;
+    case BlockShape::ramp: {
+        const float degrees = std::atan2(r.size.y, std::max(r.size.x, 1e-4f)) * 57.29578f;
+        if (degrees <= reach.slope_degrees + 1e-3f) return {PlayerCan::walk, "walk up"};
+        const PlayerCan can = reach_of(r.size.y, reach);
+        if (can == PlayerCan::walk) return {can, "walk up"}; // (low enough to step onto)
+        std::snprintf(text, sizeof text, "too steep to walk (%.0f deg): %s up", degrees, can == PlayerCan::jump ? "jump" : "climb");
+        return {can, text};
     }
-    return "climb up";
+    case BlockShape::doorway:
+    case BlockShape::arch:
+        if (r.opening_height + 1e-4f >= reach.height) return {PlayerCan::walk, "walk through"};
+        return {PlayerCan::climb, "too low to walk through"};
+    case BlockShape::window: return said(reach_of(r.sill, reach), "%s through");
+    case BlockShape::box:
+    case BlockShape::cylinder: break;
+    }
+    return said(reach_of(r.size.y, reach), "%s up");
 }
 
 std::string block_problem(const Block& block) {
