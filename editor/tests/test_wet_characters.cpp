@@ -190,7 +190,7 @@ GIANT_TEST("wet characters: wet_character sets it, refuses what it cannot, and a
     c.step(0.1);
     GIANT_CHECK(about(static_cast<double>(c.wet.find(id)->line), 1.0, 1e-6));
     GIANT_CHECK(c.run("wet_character", {{"entity", id}, {"dry", true}}).ok && c.wet.find(id)->dry(c.dry));
-    c.run("wet_character", {{"entity", id}, {"water", 1.0}});
+    GIANT_CHECK(c.run("wet_character", {{"entity", id}, {"water", 1.0}}).ok);
     c.wet.clear();
     c.step(0.1);
     GIANT_CHECK(c.wet.all(c.dry).empty());
@@ -222,7 +222,7 @@ GIANT_TEST("wet characters: a crowd in a river: each in turn, none left waiting,
         most = std::max(most, c.wet.soaks());
     }
     usize wet = 0;
-    for (const world::EntityId id : ids) wet += c.wet.find(id) != nullptr && c.wet.find(id)->line > 0.9f ? 1 : 0;
+    for (const world::EntityId id : ids) wet += c.wet.find(id) != nullptr && c.wet.find(id)->line > 0.9f ? 1u : 0u;
     GIANT_CHECK(wet == c.animation->animated() && wet > 50);
     GIANT_CHECK(most <= WetCharacters::k_soaks_a_frame);
     (void)longest;
