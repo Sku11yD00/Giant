@@ -2578,12 +2578,10 @@ float open_sky_for(Sky s, float3 p, float3 n, bool falling, bool plain = false) 
         if (keep.y > 0.0) ragged += (weather_noise(at, 0.125, 73u) - 0.5) * 0.3 * keep.y;
     }
     // (By a share: a turned roof's edge has the texels' own even waves, a hand deep and half a
-    // metre long, and they were plain to see until these were as deep.)
-    float open = 0.0;
-    [loop] for (int j = 0; j < 3; ++j) {
-        open += shares[j] * smoothstep(0.1, 0.24, cover_past_things(open_by[j]) * (1.0 + ragged));
-    }
-    return open;
+    // metre long, and they were plain to see until these were as deep. Where one square fades into the next
+    // it is what they say that is blended, not each one's line: those lay side by side, a grey band between.)
+    const float2 said = open_by[0] * shares.x + open_by[1] * shares.y + open_by[2] * shares.z;
+    return smoothstep(0.1, 0.24, cover_past_things(said) * (1.0 + ragged));
 }
 
 float open_sky(Sky s, float3 p, float3 n) {
