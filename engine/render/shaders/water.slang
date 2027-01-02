@@ -1546,11 +1546,11 @@ ObstacleField obstacle_one(float4 o0, float4 o1, float2 xz, bool foamed) {
         }
         const float fade_across = saturate((side - abs(py)) / (1.5 * r));
         const float strength = 2.0 * u0 * 2.0 * r;
-        [unroll] for (int s = 0; s < 2; ++s) {
+        [loop] for (int s = 0; s < 2; ++s) { // (loops: written out, twelve eddies were a good part of this shader)
             const float sign = s == 0 ? 1.0 : -1.0;
             const float ph = frac(s == 0 ? o1.z : o1.z + 0.5);
             const float k0 = floor((px - r) / spacing - ph);
-            [unroll] for (int j = 0; j < 2; ++j) {
+            [loop] for (int j = 0; j < 2; ++j) {
                 const float kk = k0 + float(j);
                 if (kk < 0.0 || kk >= k_obstacle_eddies) {
                     continue;
@@ -3815,7 +3815,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     float through = 1.0;
     float3 color = own;
     float3 air = float3(0.0, 0.0, 0.0);
-    // (Over both at once where what lies under the water shows, `air` being what is taken off that: the clouds and
+    // (Over both at once, whether what lies under the water shows or not, `air` being what is taken off that: the clouds and
     // the fog looked up twice over were half a millisecond and more of a screen of water, PC water_cost2, water_mouthcost1.)
     if (sky_on && (parts_off & k_off_air) == 0u) {
         under_sky_lit(sky, e, f, color, air, v, distance, uint2(pixel), through);

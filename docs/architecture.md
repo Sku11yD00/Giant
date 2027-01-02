@@ -235,7 +235,7 @@ follow without touching the renderer.
   the device waited for the busy driver, 2 s and more at a time. Closing the window meanwhile ends the program
   at once (`platform::end_process_now`): the driver cannot be stopped, and
   finishing what it had under way took 50 s. The log says how long it took,
-  on how many threads, and the three longest. `--pipeline-threads N` sets
+  on how many threads, their work added up, and the ten longest. `--pipeline-threads N` sets
   the threads, to see a smaller processor's first start on a large one. A
   new pipeline goes on the list in `init`; its handle is none until the
   list is made, so what depends on whether one was made comes after that.
