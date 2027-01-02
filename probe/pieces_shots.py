@@ -320,6 +320,55 @@ def main():
                 cost(f"wave {k}")
         say("frame " + json.dumps(tool("get_render_settings").get("last_frame", {}).get("sky", {}))[:600])
 
+    def school():
+        """Fish where they are (fish_schools.cpp's own squares worked out here), pads from among them, and a splash by night."""
+        m64 = (1 << 64) - 1
+
+        def mixed(v):
+            v &= m64
+            v ^= v >> 30
+            v = v * 0xBF58476D1CE4E5B9 & m64
+            v ^= v >> 27
+            v = v * 0x94D049BB133111EB & m64
+            return v ^ (v >> 31)
+
+        def home(sx, sz):
+            key = mixed(((sx & m64) * 0x1F123BB5 & m64) ^ mixed(sz & m64))
+            part = [(mixed(key + n * 0x9E3779B97F4A7C15) >> 40) / 16777216.0 for n in (1, 2)]
+            return [(sx + 0.2 + 0.6 * part[0]) * 20.0, (sz + 0.2 + 0.6 * part[1]) * 20.0]
+
+        land()
+        lv = place("lake", "mountain_lake")["level"]
+        tool("set_water", {"name": "lake", "fish": 1.0})
+        look([0.0, lv + 3.0, 0.0], [0.0, lv - 1.0, -4.0])
+        wait(6.0)
+        for tag, square in (("silver", (0, -1)), ("olive", (-1, -1))):
+            x, z = home(*square)
+            look([x + 1.0, lv + 2.2, z + 2.2], [x, lv - 0.8, z])
+            wait(1.5)
+            shot(f"school_{tag}_above")
+            look([x + 0.6, lv - 0.7, z + 2.0], [x, lv - 0.9, z])
+            wait(1.5)
+            shot(f"school_{tag}_under")
+        tool("simulate", {"on": True})
+        for k in range(4):
+            wait(1.5)
+            shot(f"school_swims_{k}")
+        tool("simulate", {"on": False})
+        land()
+        lv = place("pond", "calm_pond")["level"]
+        for k, at in enumerate(([12.0, lv, 0.0], [-8.0, lv, 8.0], [0.0, lv, -12.0])):
+            look([0.0, lv + 1.6, 0.0], at)
+            wait(1.5)
+            shot(f"school_pads_{k}")
+        tool("set_time", {"on": True, "hours": 0.5, "speed": 0})
+        tool("simulate", {"on": True})
+        look([5.0, lv + 2.2, 5.0], [0.0, lv, 0.0])
+        crate("stir", [0.0, lv + 4.0, 0.0], [0.7, 0.7, 0.7], 120.0)
+        for k in range(8):
+            wait(0.25)
+            shot(f"school_night_{k}")
+
     def rain():
         """Rain and snow before clear water, ground and sky, at noon: the picture and the cost (shaders with what falls in loops)."""
         land()
@@ -336,7 +385,7 @@ def main():
 
     try:
         set_resolution(editor, WIDE, WIDE * 9 // 16)
-        for name, run in (("under", under), ("splash", splash), ("wet", wet), ("stripe", stripe), ("float", floats), ("plants", plants), ("fish", fish), ("tides", tides), ("giants", giants), ("rain", rain)):
+        for name, run in (("under", under), ("splash", splash), ("wet", wet), ("stripe", stripe), ("float", floats), ("plants", plants), ("fish", fish), ("tides", tides), ("giants", giants), ("rain", rain), ("school", school)):
             attempt(name, run)
         log = str(tool("get_log"))
         say("errors: " + str([l for l in log.split("\\n") if "[error" in l][:8]))
