@@ -1973,7 +1973,7 @@ GIANT_TEST("render: d3d12 grime's blotches lie in the world without a seam at it
     std::vector<Material> materials(1);
     materials[0].base_color = {0.4f, 0.4f, 0.4f};
     materials[0].roughness = 0.9f;
-    materials[0].grime_noise_size = 3.0f; // (1365 cells round the wrap: no power of two)
+    materials[0].grime_noise_size = 3.0f; // (1365 cells round the wrap, a period of 455: no power of two)
     std::vector<Instance> instances(1);
     instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
     instances[0].scale = {40.0f, 1.0f, 40.0f};
@@ -1990,14 +1990,14 @@ GIANT_TEST("render: d3d12 grime's blotches lie in the world without a seam at it
     frame.lighting.sun_light = {2.0f, 2.0f, 2.0f};
     frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
     frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
-    // The plate at `at`, seen from 6 m over it.
-    const auto draw = [&](const DVec3& at, float noise, Blotches blotches) {
+    // The plate at `at`, seen from `high` metres over it.
+    const auto draw = [&](const DVec3& at, float noise, Blotches blotches, double high = 6.0) {
         materials[0].grime_noise = noise;
         instances[0].position = at;
         instances[0].blotches = blotches;
         frame.materials = materials;
         frame.instances = instances;
-        frame.view.position = at + DVec3{0.0, 6.0, 0.0};
+        frame.view.position = at + DVec3{0.0, high, 0.0};
         for (int i = 0; i < 8; ++i) {
             rhi::CommandList* cmd = device->begin_frame(nullptr);
             GIANT_CHECK(cmd != nullptr);
@@ -2055,6 +2055,35 @@ GIANT_TEST("render: d3d12 grime's blotches lie in the world without a seam at it
     const auto moved = draw(origin + DVec3{3.0, 0.0, 0.0}, 1.0f, Blotches::world);
     const auto own = draw(origin, 1.0f, Blotches::own);
     const auto own_moved = draw(origin + DVec3{3.0, 0.0, 0.0}, 1.0f, Blotches::own);
+    // From 18 m over it, its cells side by side: no grid along the axes. Each column's change to the next, gathered by
+    // where in a 3 m cell it lies (sixths): along a grid's own lines it all but stops (0.3 to 0.6 of the mean with the
+    // cells along the axes, 0.8 and over with them turned).
+    const auto wide = draw(origin, 1.0f, Blotches::world, 18.0);
+    const auto gridded = [&](const std::vector<u8>& p) {
+        double sum[6] = {}, all = 0.0;
+        int n[6] = {};
+        if (p.size() != usize{k_w} * k_h * 4) return 0.0;
+        const double pixel = 2.0 * 18.0 * std::tan(degrees_to_radians(frame.view.vertical_fov_degrees) * 0.5) / k_h;
+        for (u32 x = 0; x + 1 < k_w; ++x) {
+            const double cells = x * pixel / 3.0;
+            const usize k = std::min<usize>(5, static_cast<usize>((cells - std::floor(cells)) * 6.0));
+            for (u32 y = 0; y < k_h; ++y) {
+                const usize i = (usize{y} * k_w + x) * 4;
+                sum[k] += std::abs(int{p[i + 4]} - int{p[i]});
+                ++n[k];
+            }
+        }
+        double least = 1e9;
+        for (usize k = 0; k < 6; ++k) {
+            const double mean = n[k] > 0 ? sum[k] / n[k] : 0.0;
+            least = std::min(least, mean);
+            all += mean / 6.0;
+        }
+        return all > 0.0 ? least / all : 0.0;
+    };
+    const double even = gridded(wide);
+    std::printf("grime noise: least change along a cell %.2f of the mean\n", even);
+    GIANT_CHECK(even >= 0.7 && spread(wide) >= 25);
     GIANT_CHECK(plain.size() == k_w * k_h * 4 && dirty.size() == plain.size());
     if (plain.size() == k_w * k_h * 4 && dirty.size() == plain.size()) {
         // (1 m across, 6 m below the eye, is this many pixels; a seam would leave no slide that fits.)

@@ -389,10 +389,10 @@ gpu::MaterialGrime grime_of(const Material& m, u32 flags) {
     if ((flags & k_grime_own_look) != 0u) return g;
     g.copy_tone = std::isfinite(m.copy_tone) ? std::clamp(m.copy_tone, 0.0f, 1.0f) : 0.0f;
     g.noise = std::isfinite(m.grime_noise) ? std::clamp(m.grime_noise, 0.0f, 1.0f) : 0.0f;
-    // A whole number of cells across the wrap, so the world's wrapped place shows no seam.
+    // A whole number of cells across the wrap, three times the period: the world's wrapped place shows no seam.
     const float size = std::isfinite(m.grime_noise_size) ? std::clamp(m.grime_noise_size, 0.25f, 64.0f) : 3.0f;
-    g.noise_period = std::max(1u, static_cast<u32>(std::lround(gpu::k_grime_wrap / size)));
-    g.noise_frequency = static_cast<float>(g.noise_period / gpu::k_grime_wrap);
+    g.noise_period = static_cast<u32>(std::lround(gpu::k_grime_wrap / (3.0 * size)));
+    g.noise_frequency = static_cast<float>(3.0 * g.noise_period / gpu::k_grime_wrap);
     g.ground = std::isfinite(m.grime_ground) ? std::clamp(m.grime_ground, 0.0f, 1.0f) : 0.0f;
     g.ground_height = std::isfinite(m.grime_ground_height) ? std::clamp(m.grime_ground_height, 0.05f, 10.0f) : 0.6f;
     const auto byte = [](float v) { return static_cast<u32>(std::lround((std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f) * 255.0f)); };
